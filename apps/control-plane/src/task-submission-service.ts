@@ -41,19 +41,12 @@ export interface TaskSubmissionDeps {
   readonly workspaceIdForTopic?: (topic: Topic) => Promise<string | undefined> | string | undefined
   /** Optional hard-scope Workspace lookup used for default Agent validation. */
   readonly workspaces?: Pick<WorkspaceRepository, 'get'>
-  /** @deprecated Topic labels are optional; no placeholder is written. */
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface TaskSubmissionModelReadiness {
   readonly ready: boolean
   readonly reason?: string
   readonly detail?: string
-}
-
-function commentExcerpt(value: string): string {
-  const text = value.replace(/\s+/g, ' ').trim()
-  return Array.from(text).slice(0, 32).join('') || 'PWA Chat'
 }
 
 function modelNotReadyMessage(
@@ -86,9 +79,7 @@ export interface InternalTaskSubmissionOptions {
   readonly connectorAgentPreset?: string
   /** Per-user task quota re-checked inside the submission transaction. */
   readonly userConcurrencyQuota?: {
-    /** Legacy conversation prefix retained until all entries are Workspace-scoped. */
-    readonly conversationKeyPrefix: string
-    /** Hard Workspace scope for label-free user tasks. */
+    /** Hard Workspace scope for user tasks. */
     readonly workspaceId?: string
     /** Optional Agent filter so quota is charged per bound Agent. */
     readonly agentId?: string
@@ -168,27 +159,21 @@ export class TaskSubmissionService {
       || task.status === 'waiting_approval'
       || task.status === 'waiting_resource'
       || task.status === 'waiting_job'
-    let active = 0
     const quotaWorkspaceId = quota.workspaceId?.trim()
-    if (quotaWorkspaceId !== undefined) {
-      // Label-free Tasks cannot be found through Topic conversation keys.
-      // Charge the principal-scoped route's hard Workspace (optionally one
-      // bound Agent) so quota cannot be bypassed by omitting a Topic label.
-      const workspaceTasks = this.deps.tasks.listByWorkspace !== undefined
-        ? await this.deps.tasks.listByWorkspace(quotaWorkspaceId)
-        : (await this.deps.tasks.listAll()).filter(task => task.workspaceId === quotaWorkspaceId)
-      active = workspaceTasks
+    // Charge the principal-scoped route's hard Workspace (optionally one
+    // bound Agent) so quota cannot be bypassed by omitting a Topic label.
+    // Without a Workspace scope, fail conservative by counting every charged
+    // task for the bound Agent instead of under-counting.
+    const scopedTasks = quotaWorkspaceId !== undefined
+      ? (this.deps.tasks.listByWorkspace !== undefined
+          ? await this.deps.tasks.listByWorkspace(quotaWorkspaceId)
+          : (await this.deps.tasks.listAll()).filter(task => task.workspaceId === quotaWorkspaceId))
+      : (await this.deps.tasks.listAll())
         .filter(task => quota.agentId === undefined || task.agentId === quota.agentId)
-        .filter(charged)
-        .length
-    } else {
-      const topics = (await this.deps.topics.listAll())
-        .filter(topic => topic.conversationKey.startsWith(quota.conversationKeyPrefix))
-      for (const topic of topics) {
-        const topicTasks = await this.deps.tasks.listByTopic(topic.id)
-        active += topicTasks.filter(charged).length
-      }
-    }
+    const active = scopedTasks
+      .filter(task => quota.agentId === undefined || task.agentId === quota.agentId)
+      .filter(charged)
+      .length
     if (active >= quota.maxConcurrentTasks) {
       throw new TopicManagementError(
         'conflict',
@@ -209,11 +194,11 @@ export class TaskSubmissionService {
       if (existing !== undefined) return this.deduplicatedResponse(existing, input)
     }
     const explicitTopicId = input.topicId?.trim() || undefined
-    const conversationKey = input.conversationKey?.trim() || undefined
     const explicitWorkspaceId = input.workspaceId?.trim() || undefined
-    if (explicitTopicId === undefined && conversationKey === undefined
-      && explicitWorkspaceId === undefined && internal.teamGroupId === undefined) {
-      throw new TopicManagementError('invalid_request', 'workspaceId, topicId, teamGroupId or conversationKey is required')
+    const explicitParentTaskId = input.parentTaskId?.trim() || undefined
+    if (explicitTopicId === undefined && explicitWorkspaceId === undefined
+      && internal.teamGroupId === undefined && explicitParentTaskId === undefined) {
+      throw new TopicManagementError('invalid_request', 'workspaceId, topicId, teamGroupId or parentTaskId is required')
     }
     const explicitWorkspace = explicitWorkspaceId !== undefined && this.deps.workspaces !== undefined
       ? await this.deps.workspaces.get(explicitWorkspaceId)
@@ -221,13 +206,10 @@ export class TaskSubmissionService {
     if (explicitWorkspaceId !== undefined && this.deps.workspaces !== undefined && explicitWorkspace === undefined) {
       throw new TopicManagementError('not_found', `workspace not found: ${explicitWorkspaceId}`)
     }
-    // Workspace-scoped input is authoritative and never re-derives a Topic
-    // label from a legacy conversation binding (for example after `/tag clear`).
-    const initialTopic: Topic | undefined = explicitTopicId !== undefined
-      ? await this.deps.topics.get(explicitTopicId)
-      : (conversationKey === undefined || explicitWorkspaceId !== undefined
-          ? undefined
-          : await this.deps.topics.findActiveByConversation(conversationKey))
+    // A Topic label never creates or resolves itself from a conversation key.
+    const initialTopic: Topic | undefined = explicitTopicId === undefined
+      ? undefined
+      : await this.deps.topics.get(explicitTopicId)
     if (explicitTopicId !== undefined && initialTopic === undefined) {
       throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
     }
@@ -326,11 +308,6 @@ export class TaskSubmissionService {
       }
       let sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
 
-      // Re-check durable quotas inside the write transaction so concurrent
-      // submissions cannot both pass an out-of-transaction preflight.
-      if (internal.userConcurrencyQuota !== undefined) {
-        await this.assertUserConcurrencyQuota(internal.userConcurrencyQuota)
-      }
       if (input.target?.kind === 'worker_group' && this.deps.workerGroupRouter !== undefined) {
         await this.deps.workerGroupRouter.assertCapacity({
           groupId: input.target.groupId,
@@ -356,26 +333,6 @@ export class TaskSubmissionService {
       ? this.deps.ids.next('communication')
       : undefined
 
-    if (topic === undefined && conversationKey !== undefined
-      && explicitWorkspaceId === undefined && parentTask?.workspaceId === undefined) {
-      // The preflight lookup ran outside the write transaction. Re-check here
-      // so two concurrent first messages reuse one Topic instead of racing to
-      // create duplicate bindings.
-      const concurrentTopic = await this.deps.topics.findActiveByConversation(conversationKey)
-      if (concurrentTopic !== undefined && concurrentTopic.status === 'active') topic = concurrentTopic
-    }
-    if (topic === undefined) {
-      // Legacy conversationKey-only inputs still materialize a conversation
-      // Topic until Phase 4 removes the entry path. Workspace-scoped inputs
-      // leave the Topic label absent instead of writing a hidden placeholder.
-      if (conversationKey !== undefined && explicitWorkspaceId === undefined && parentTask?.workspaceId === undefined) {
-        topic = await this.deps.topicManagement.createTopic({
-          title: input.title?.trim() || commentExcerpt(request),
-          conversationKey,
-          defaultAgentId: agent.id,
-        })
-      }
-    }
     const resolvedWorkspaceId = explicitWorkspaceId
       ?? parentTask?.workspaceId
       ?? (topic === undefined ? undefined : await this.deps.workspaceIdForTopic?.(topic))
@@ -395,6 +352,15 @@ export class TaskSubmissionService {
     if (resolvedWorkspaceId === undefined && topic === undefined
       && internal.teamGroupId === undefined && parentTask === undefined) {
       throw new TopicManagementError('invalid_request', 'workspaceId, topicId, teamGroupId or parentTaskId is required')
+    }
+    // Re-check durable quotas inside the write transaction after resolving the
+    // authoritative Workspace/Topic/Task scope. This closes the race with a
+    // concurrent submission and prevents omitting a label from bypassing quota.
+    if (internal.userConcurrencyQuota !== undefined) {
+      await this.assertUserConcurrencyQuota({
+        ...internal.userConcurrencyQuota,
+        ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
+      })
     }
 
     let session = input.agentSessionId?.trim()
@@ -506,6 +472,12 @@ export class TaskSubmissionService {
         ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
         ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),
       })
+    }
+    if (session.workspaceId === undefined && resolvedWorkspaceId !== undefined) {
+      // Reused legacy sessions are normalized to the resolved hard Workspace
+      // before preference/task writes, matching the explicit-session path.
+      session = { ...session, workspaceId: resolvedWorkspaceId }
+      await this.deps.sessions.save(session)
     }
     if (resolvedWorkspaceId !== undefined) {
       await this.deps.sessionPreferences?.save({

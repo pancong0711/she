@@ -91,7 +91,7 @@ async function setup(
   const bindings = new InMemoryConversationBindingRepository()
   let now = 1_000
   await topics.save({
-    id: 'topic-alpha', conversationKey: 'pwa:team-alpha', title: 'Team Alpha',
+    id: 'topic-alpha', title: 'Team Alpha',
     status: 'active',
     createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
   })
@@ -186,15 +186,9 @@ async function setup(
   const approvalGrants = new InMemoryApprovalGrantStore()
   const approvalAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrants, clock: { now: () => now } })
   let repliedPermission = 0
-  await topics.save({
-    id: 'topic-system-unfiled', conversationKey: '__unfiled__', title: '未归类',
-    status: 'active',
-    createdAt: 900, updatedAt: 900, lastActiveAt: 900,
-  })
   const service = new TeamToolService({
     clock: { now: () => now },
     ids,
-    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
     groups,
     sessions,
     communications,
@@ -979,7 +973,7 @@ describe('TeamToolService', () => {
   it('supports Secretary federation send and automatic federated reply routing', async () => {
     const { service, groups, sessions, topics, federation, teamLeadGrantService } = await setup()
     await topics.save({
-      id: 'topic-beta', conversationKey: 'pwa:team-beta', title: 'Team Beta',
+      id: 'topic-beta', title: 'Team Beta',
       status: 'active',
       createdAt: 2_000, updatedAt: 2_000, lastActiveAt: 2_000,
     })

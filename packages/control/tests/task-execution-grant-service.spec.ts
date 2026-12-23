@@ -207,7 +207,6 @@ describe('TaskExecutionGrant authorizer and service', () => {
       proposals,
       clock,
       ids: new SequentialIdGenerator(),
-      ensureUnfiledTopicId: async () => 'topic-system-unfiled',
     })
     const created = await service.create({
       granteeAgentId: 'leader-1',

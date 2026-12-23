@@ -36,7 +36,6 @@ describe('TaskProposalService', () => {
       proposals,
       clock: { now: () => 100 },
       ids: new SequentialIdGenerator(),
-      ensureUnfiledTopicId: async () => 'topic-system-unfiled',
       resolveWorkspaceId: async () => 'workspace-derived',
     })
     const draft = await service.create({

@@ -449,6 +449,7 @@ async function main(): Promise<void> {
   const deferredCommunicationWorker = new DeferredCommunicationWorker({
     communications: store.communications,
     sessions: store.agentSessions,
+    tasks: store.tasks,
     service: communicationService,
     clock,
     pollIntervalMs: config.workerPollIntervalMs,
@@ -728,7 +729,7 @@ async function main(): Promise<void> {
           () => agentWorkScheduler.effectiveConcurrency(task.agentId ?? ''),
         )
       }
-      // Best-effort scheduler reservation; TopicQueue still checks persisted running counts.
+      // Best-effort scheduler reservation; TaskQueue still checks persisted running counts.
       await agentWorkScheduler.reserve(task).catch(() => false)
     },
   })
@@ -856,7 +857,6 @@ async function main(): Promise<void> {
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
-        queueMode: config.workerQueueMode,
         workspaceWriteLock: config.workerWorkspaceWriteLock,
         cancellations: taskCancellations,
         diagnostics: migrationDiagnostics,
@@ -1472,11 +1472,9 @@ async function main(): Promise<void> {
     if (agentId === undefined || agentId === '') return undefined
     const agent = await agentRuntime.get(agentId)
     if (agent === undefined) return undefined
-    // An existing ConversationRoute is authoritative even when its Topic
-    // label is absent. Only stores without a route may read a legacy Topic.
-    const topic = route !== undefined
-      ? (route.topicId === undefined ? undefined : await store.topics.get(route.topicId))
-      : await store.topics.findActiveByConversation(command.conversation.id)
+    // ConversationRoute is authoritative. A missing Topic label is normal and
+    // never re-derived from legacy ConversationBinding rows.
+    const topic = route?.topicId === undefined ? undefined : await store.topics.get(route.topicId)
     const preferredSession = route?.activeAgentSessionId === undefined
       ? undefined
       : await store.agentSessions.get(route.activeAgentSessionId)
@@ -1575,7 +1573,6 @@ async function main(): Promise<void> {
       readonly agentId?: string
     },
   ): {
-    readonly conversationKeyPrefix: string
     readonly workspaceId?: string
     readonly agentId?: string
     readonly maxConcurrentTasks: number
@@ -1583,14 +1580,6 @@ async function main(): Promise<void> {
     const access = route.access
     if (access?.kind !== 'user' || access.grantId === undefined || access.maxConcurrentTasks === undefined) return undefined
     return {
-      conversationKeyPrefix: [
-        'connector',
-        encodeURIComponent(access.connectorId),
-        'user',
-        encodeURIComponent(access.principalId),
-        'conversation',
-        '',
-      ].join(':'),
       ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
       ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
       maxConcurrentTasks: access.maxConcurrentTasks,
@@ -1893,12 +1882,10 @@ async function main(): Promise<void> {
         // such as `/model` and `/session` immediately follow the Agent that
         // `/connect` just selected, instead of reading the previous route.
         const previousRoute = await conversationRouteService.get(connectorId, command.conversation.id)
-        // Existing routes are authoritative: never re-read a legacy
-        // conversation Topic after `/tag clear`. A Workspace-only route is
-        // still kept in sync when `/connect` selects a new Agent.
-        const activeTopicId = previousRoute !== undefined
-          ? previousRoute.topicId
-          : (await store.topics.findActiveByConversation(command.conversation.id))?.id
+        // Existing routes are authoritative. A Workspace-only route is still
+        // kept in sync when `/connect` selects a new Agent; no Topic is
+        // inferred from ConversationBinding.
+        const activeTopicId = previousRoute?.topicId
         if (previousRoute !== undefined || activeTopicId !== undefined) {
           await conversationRouteService.remember({
             connectorId,
@@ -2010,9 +1997,7 @@ async function main(): Promise<void> {
       const connectorId = command.connectorId?.trim() || undefined
       await authorizeConnectorOwner(connectorId, command.actor.id)
       const currentRoute = await conversationRouteService.get(connectorId, command.conversation.id)
-      const topic = currentRoute !== undefined
-        ? (currentRoute.topicId === undefined ? undefined : await store.topics.get(currentRoute.topicId))
-        : await store.topics.findActiveByConversation(command.conversation.id)
+      const topic = currentRoute?.topicId === undefined ? undefined : await store.topics.get(currentRoute.topicId)
       const workspaceId = currentRoute?.workspaceId
       if (topic === undefined && workspaceId === undefined) {
         throw new TopicManagementError('not_found', '当前会话还没有关联 Workspace 或 Topic 标签；请先发送一条普通消息。')
@@ -2082,9 +2067,7 @@ async function main(): Promise<void> {
       const attachments = await resolveTaskAttachments(message.attachments, attachmentConnectorScope(auth))
       const submitted = await taskSubmission.submit({
         ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
-        conversationKey: route.conversationKey ?? message.conversation.id,
         ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
-        workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
         request: message.text,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
@@ -2121,8 +2104,6 @@ async function main(): Promise<void> {
       const submitted = await taskSubmission.submit({
         ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
         ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
-        conversationKey: route.conversationKey ?? command.conversation.id,
-        workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
         request,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
@@ -2398,16 +2379,32 @@ async function main(): Promise<void> {
       readonly agentId?: string
       readonly conversationKey?: string
     }) => {
-      const topicId = query.topicId ?? (query.conversationKey === undefined
-        ? undefined
-        : (await store.topics.findActiveByConversation(query.conversationKey))?.id)
-      let sessions = query.workspaceId !== undefined && store.agentSessions.listByWorkspace !== undefined
-        ? await store.agentSessions.listByWorkspace(query.workspaceId)
-        : topicId === undefined
-          ? query.agentId === undefined
-            ? await store.agentSessions.listAll()
-            : await store.agentSessions.listByAgent(query.agentId)
-          : await store.agentSessions.listByTopic(topicId)
+      let sessions: readonly import('@she/core').AgentSession[]
+      if (query.workspaceId !== undefined && store.agentSessions.listByWorkspace !== undefined) {
+        sessions = await store.agentSessions.listByWorkspace(query.workspaceId)
+      } else if (query.topicId !== undefined) {
+        sessions = await store.agentSessions.listByTopic(query.topicId)
+      } else if (query.conversationKey !== undefined) {
+        // ConversationRoute is the authority for conversation scope. Resolve
+        // the route's Workspace/Session instead of a deleted Topic lookup key.
+        const routes = (await store.conversationRoutes.listAll())
+          .filter(route => route.conversationKey === query.conversationKey)
+        const byId = new Map<string, import('@she/core').AgentSession>()
+        for (const route of routes) {
+          if (route.activeAgentSessionId !== undefined) {
+            const session = await store.agentSessions.get(route.activeAgentSessionId)
+            if (session !== undefined) byId.set(session.id, session)
+          }
+          if (route.workspaceId !== undefined && store.agentSessions.listByWorkspace !== undefined) {
+            for (const session of await store.agentSessions.listByWorkspace(route.workspaceId)) byId.set(session.id, session)
+          }
+        }
+        sessions = [...byId.values()]
+      } else if (query.agentId !== undefined) {
+        sessions = await store.agentSessions.listByAgent(query.agentId)
+      } else {
+        sessions = await store.agentSessions.listAll()
+      }
       if (query.agentId !== undefined) sessions = sessions.filter(session => session.agentId === query.agentId)
       return sessions.map(topicSessionView)
     },
@@ -2912,7 +2909,6 @@ async function main(): Promise<void> {
     listScheduleRuns: (scheduleId: string): Promise<readonly ScheduleRunView[]> => scheduleService.listRuns(scheduleId),
   }
   const eventAccess = createEventStreamAccess({
-    topics: store.topics,
     entryRoutes: store.conversationEntryRoutes,
     routes: conversationRouteService,
     tasks: store.tasks,

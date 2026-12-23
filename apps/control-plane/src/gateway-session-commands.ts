@@ -57,8 +57,6 @@ export interface GatewaySessionCommandDeps {
   readonly diagnostics?: { increment(name: string, by?: number): void }
   /** Resolve/derive Workspace for legacy Topic-only targets. */
   readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** Transitional hidden Topic when `/session new` has no user Topic label. */
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 interface RequiredSessionTarget extends GatewaySessionCommandTarget {
@@ -189,12 +187,9 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const routeKey = userScoped ? conversationKey : command.conversation.id
     const route = await this.deps.routes.get(connectorId, routeKey)
     const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
-    // An existing route is authoritative even when its Topic label is absent.
-    // Only legacy stores without a route fall back to a conversation binding.
-    const topic = route === undefined
-      ? await this.deps.topics.findActiveByConversation(conversationKey)
-      : undefined
-    const topicId = route !== undefined ? route.topicId : topic?.id
+    // ConversationRoute is the only route authority. A missing Topic label is
+    // normal; ConversationBinding never seeds a Topic after Stage 4.
+    const topicId = route?.topicId
     if (topicId !== undefined) this.deps.diagnostics?.increment('legacy_topic_reads')
     const workspaceId = route?.workspaceId
       ?? bound?.workspaceId

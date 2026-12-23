@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   InMemoryAgentGroupRepository,
+  InMemoryAgentSessionPreferenceRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
@@ -20,7 +21,6 @@ import {
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { WorkerGroupRouter } from '../src/worker-group-router.js'
-import { ensureUnfiledTopic } from '../src/unfiled-topic.js'
 
 const workerAgent: AgentInstanceView = {
   id: 'sandbox:sbx-worker:opencode',
@@ -30,7 +30,6 @@ const workerAgent: AgentInstanceView = {
   runtime: 'sandbox',
   endpoint: 'http://127.0.0.1:49124',
   sandboxName: 'sbx-worker',
-  workspaceKey: 'workspace',
   health: 'healthy',
   enabled: true,
   version: '2.4.2',
@@ -47,7 +46,6 @@ const groupWorkerA: AgentInstanceView = {
   runtime: 'sandbox',
   endpoint: 'http://127.0.0.1:49131',
   sandboxName: 'sbx-group-a',
-  workspaceKey: 'workspace',
   health: 'healthy',
   enabled: true,
   capabilities: ['agent.prompt', 'workspace.write'],
@@ -63,7 +61,6 @@ const groupWorkerB: AgentInstanceView = {
   runtime: 'sandbox',
   endpoint: 'http://127.0.0.1:49132',
   sandboxName: 'sbx-group-b',
-  workspaceKey: 'workspace',
   health: 'healthy',
   enabled: true,
   capabilities: ['agent.prompt', 'workspace.write'],
@@ -79,7 +76,6 @@ const dshAcpAgent: AgentInstanceView = {
   runtime: 'sandbox',
   endpoint: 'http://127.0.0.1:4103',
   sandboxName: 'sbx-dsh-acp',
-  workspaceKey: 'workspace',
   health: 'healthy',
   enabled: true,
   capabilities: ['agent.prompt', 'agent.session.resume'],
@@ -96,7 +92,6 @@ const sandboxAgent: AgentInstanceView = {
   runtime: 'sandbox',
   endpoint: 'http://127.0.0.1:49123',
   sandboxName: 'sbx-research',
-  workspaceKey: 'workspace',
   health: 'healthy',
   enabled: true,
   version: '2.4.2',
@@ -118,10 +113,15 @@ function harness(overrides: TaskSubmissionOverrides = {}) {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
+  const sessionPreferences = new InMemoryAgentSessionPreferenceRepository()
   const communications = new InMemoryCommunicationRepository()
   const groups = new InMemoryAgentGroupRepository()
   const workerGrants = new InMemoryWorkerGrantRepository()
   const workspaces = new InMemoryWorkspaceRepository()
+  void workspaces.save({
+    id: 'workspace-test', name: 'Test Workspace', ownerPrincipalId: 'owner',
+    status: 'active', createdAt: 1, updatedAt: 1,
+  })
   const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB, dshAcpAgent].find(agent => agent.id === agentId)
   const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, workerGrants, getAgent, now: () => clock.now() })
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
@@ -132,6 +132,7 @@ function harness(overrides: TaskSubmissionOverrides = {}) {
     tasks,
     sessions,
     preferences,
+    sessionPreferences,
     topicManagement,
     getAgent,
     workerGroupRouter,
@@ -140,50 +141,43 @@ function harness(overrides: TaskSubmissionOverrides = {}) {
     ids,
     events,
     workspaces,
-    ensureUnfiledTopicId: async () => (await ensureUnfiledTopic({
-      clock,
-      ids,
-      topics,
-      events,
-    })).id,
     ...overrides,
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups, workerGrants, workspaces }
+  return { service, topics, tasks, sessions, bindings, preferences, sessionPreferences, topicManagement, communications, events, groups, workerGrants, workspaces }
 }
 
 describe('TaskSubmissionService', () => {
-  it('creates a topic, durable session and sandbox agent task target from Chat', async () => {
-    const { service, topics, tasks, sessions, bindings } = harness()
+  it('creates a durable Workspace session and sandbox agent task without auto-creating a Topic', async () => {
+    const { service, topics, tasks, sessions } = harness()
     const result = await service.submit({
       request: 'inspect the workspace',
-      conversationKey: 'pwa:local',
-      workspaceKey: 'pwa',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })
 
     expect(result).toMatchObject({
-      topicId: result.task.topicId,
       sessionMode: 'new',
       deduplicated: false,
     })
+    expect(result.topicId).toBeUndefined()
     expect(result.agentSessionId).toBeTruthy()
     expect(result.task).toMatchObject({
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sandboxName: 'sbx-research',
       agentSessionId: result.agentSessionId,
     })
-    const topic = await topics.get(result.topicId)
-    expect(topic).toMatchObject({ title: 'inspect the workspace', defaultAgentId: sandboxAgent.id })
-    expect(await bindings.findActiveByConversation('pwa:local')).toMatchObject({ topicId: result.topicId })
+    expect(result.task.topicId).toBeUndefined()
+    expect(await topics.listAll()).toHaveLength(0)
     const session = await sessions.get(result.agentSessionId!)
     expect(session).toMatchObject({
-      topicId: result.topicId,
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sandboxName: 'sbx-research',
-      workspaceKey: 'workspace',
       state: 'idle',
     })
+    expect(session?.topicId).toBeUndefined()
     expect((await tasks.get(result.task.taskId))?.agentSessionId).toBe(result.agentSessionId)
   })
 
@@ -192,7 +186,7 @@ describe('TaskSubmissionService', () => {
     const { service } = harness()
     await expect(service.submit({
       request: 'no target',
-      conversationKey: 'pwa:no-target',
+      workspaceId: 'workspace-test',
       sessionMode: 'new',
     })).rejects.toThrow(/agentId is required/)
   })
@@ -201,7 +195,7 @@ describe('TaskSubmissionService', () => {
     const { service, communications, events } = harness()
     const result = await service.submit({
       request: 'assignment message',
-      conversationKey: 'pwa:local',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })
@@ -213,7 +207,7 @@ describe('TaskSubmissionService', () => {
       state: 'queued',
       sender: { role: 'user' },
       recipient: { role: 'secretary', agentId: sandboxAgent.id },
-      correlation: { topicId: result.topicId, taskId: result.task.taskId },
+      correlation: { taskId: result.task.taskId },
       payload: { type: 'text', text: 'assignment message' },
     })
     expect((await events.readAfter(null)).events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
@@ -224,13 +218,13 @@ describe('TaskSubmissionService', () => {
     const { service, communications, tasks } = harness()
     const parent = await service.submit({
       request: 'design and delegate',
-      conversationKey: 'pwa:parent',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })
     const child = await service.submit({
       request: 'execute worker task',
-      topicId: parent.topicId,
+      workspaceId: 'workspace-test',
       agentId: workerAgent.id,
       sessionMode: 'new',
       parentTaskId: parent.task.taskId,
@@ -258,46 +252,46 @@ describe('TaskSubmissionService', () => {
   it('reuses the selected durable session for follow-up Chat tasks', async () => {
     const { service, sessions } = harness()
     const first = await service.submit({
-      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'first', workspaceId: 'workspace-test', agentId: sandboxAgent.id, sessionMode: 'new',
     })
     const second = await service.submit({
-      request: 'second', topicId: first.topicId, agentId: sandboxAgent.id,
+      request: 'second', workspaceId: 'workspace-test', agentId: sandboxAgent.id,
       agentSessionId: first.agentSessionId, sessionMode: 'reuse',
     })
     expect(second.agentSessionId).toBe(first.agentSessionId)
     expect(second.task.agentSessionId).toBe(first.agentSessionId)
-    expect(await sessions.listByTopic(first.topicId)).toHaveLength(1)
+    expect(await sessions.listByWorkspace('workspace-test')).toHaveLength(1)
   })
 
   it('uses the persisted preferred session instead of the latest session', async () => {
-    const { service, sessions, preferences, topicManagement } = harness()
+    const { service, sessions, sessionPreferences, topicManagement } = harness()
     const first = await service.submit({
-      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'first', workspaceId: 'workspace-test', agentId: sandboxAgent.id, sessionMode: 'new',
     })
-    const preferred = await preferences.get(first.topicId, sandboxAgent.id)
+    const preferred = await sessionPreferences.get(sandboxAgent.id, 'workspace-test')
     expect(preferred?.sessionId).toBe(first.agentSessionId)
 
-    const newer = await topicManagement.createSession(first.topicId, {
+    const newer = await topicManagement.createSession(undefined, {
       agentId: sandboxAgent.id,
+      workspaceId: 'workspace-test',
       adapterId: sandboxAgent.adapterId,
       sandboxName: sandboxAgent.sandboxName,
-      workspaceKey: 'workspace',
       state: 'idle',
     })
     await sessions.save({ ...newer, updatedAt: newer.updatedAt + 10_000 })
 
     const reused = await service.submit({
-      request: 'second', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'reuse',
+      request: 'second', workspaceId: 'workspace-test', agentId: sandboxAgent.id, sessionMode: 'reuse',
     })
     expect(reused.agentSessionId).toBe(first.agentSessionId)
-    expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
+    expect(await sessions.listByWorkspace('workspace-test')).toHaveLength(2)
   })
 
   it('captures an explicit dsh preset on a new session and keeps it fixed on reuse', async () => {
     const { service, sessions } = harness()
     const first = await service.submit({
       request: 'minimal turn',
-      conversationKey: 'pwa:dsh-mode',
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       sessionMode: 'new',
       agentPreset: 'minimal',
@@ -307,7 +301,7 @@ describe('TaskSubmissionService', () => {
 
     const reused = await service.submit({
       request: 'follow-up',
-      topicId: first.topicId,
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       agentSessionId: first.agentSessionId,
       sessionMode: 'reuse',
@@ -318,7 +312,7 @@ describe('TaskSubmissionService', () => {
 
     const defaulted = await service.submit({
       request: 'agent default turn',
-      topicId: first.topicId,
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       sessionMode: 'new',
     })
@@ -329,7 +323,7 @@ describe('TaskSubmissionService', () => {
     const { service, sessions } = harness()
     const connectorDefault = await service.submit({
       request: 'connector mode',
-      conversationKey: 'pwa:dsh-connector',
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       sessionMode: 'new',
     }, { connectorAgentPreset: 'minimal' })
@@ -337,7 +331,7 @@ describe('TaskSubmissionService', () => {
 
     const explicitWins = await service.submit({
       request: 'explicit mode',
-      topicId: connectorDefault.topicId,
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       sessionMode: 'new',
       agentPreset: 'standard',
@@ -349,14 +343,14 @@ describe('TaskSubmissionService', () => {
     const { service } = harness()
     await expect(service.submit({
       request: 'bad mode',
-      conversationKey: 'pwa:dsh-bad',
+      workspaceId: 'workspace-test',
       agentId: dshAcpAgent.id,
       sessionMode: 'new',
       agentPreset: 'turbo',
     })).rejects.toMatchObject({ code: 'invalid_request' })
     await expect(service.submit({
       request: 'wrong agent',
-      conversationKey: 'pwa:dsh-wrong',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
       agentPreset: 'minimal',
@@ -366,13 +360,13 @@ describe('TaskSubmissionService', () => {
   it('rejects unavailable sandbox agents before enqueueing a task', async () => {
     const { service } = harness()
     await expect(service.submit({
-      request: 'should fail', conversationKey: 'pwa:local', agentId: 'sandbox:missing:opencode', sessionMode: 'new',
+      request: 'should fail', workspaceId: 'workspace-test', agentId: 'sandbox:missing:opencode', sessionMode: 'new',
     })).rejects.toMatchObject({ code: 'not_found' })
   })
   it('deduplicates task submission before creating another agent session', async () => {
     const { service, sessions } = harness()
     const input = {
-      request: 'scheduled work', conversationKey: 'pwa:local', agentId: sandboxAgent.id,
+      request: 'scheduled work', workspaceId: 'workspace-test', agentId: sandboxAgent.id,
       sessionMode: 'new' as const, idempotencyKey: 'schedule:s1:123',
     }
     const first = await service.submit(input)
@@ -380,14 +374,14 @@ describe('TaskSubmissionService', () => {
     expect(second.deduplicated).toBe(true)
     expect(second.task.taskId).toBe(first.task.taskId)
     expect(second.agentSessionId).toBe(first.agentSessionId)
-    expect(await sessions.listByTopic(first.topicId)).toHaveLength(1)
+    expect(await sessions.listByWorkspace('workspace-test')).toHaveLength(1)
     expect(await service.submit({ ...input, scheduleId: 'schedule-1' })).toMatchObject({ deduplicated: true })
   })
 
   it('persists scheduleId on the standard task and keeps idempotency stable', async () => {
     const { service, tasks } = harness()
     const result = await service.submit({
-      request: 'scheduled task', conversationKey: 'pwa:local', agentId: sandboxAgent.id,
+      request: 'scheduled task', workspaceId: 'workspace-test', agentId: sandboxAgent.id,
       sessionMode: 'new', idempotencyKey: 'schedule:s1:1000', scheduleId: 'schedule-1',
     })
     expect((await tasks.get(result.task.taskId))?.scheduleId).toBe('schedule-1')
@@ -404,7 +398,7 @@ describe('TaskSubmissionService', () => {
     await groups.saveMember({ groupId: 'wg-build', agentId: groupWorkerB.id, enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_002 })
 
     const parent = await service.submit({
-      request: 'delegate build', conversationKey: 'pwa:group-parent', agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'delegate build', workspaceId: 'workspace-test', agentId: sandboxAgent.id, sessionMode: 'new',
     })
     const result = await service.submit({
       request: 'build the project',
@@ -447,7 +441,7 @@ describe('TaskSubmissionService', () => {
       visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
     })
     await expect(service.submit({
-      request: 'no worker', conversationKey: 'pwa:empty-group', target: { kind: 'worker_group', groupId: 'wg-empty', selection: 'one' },
+      request: 'no worker', workspaceId: 'workspace-test', target: { kind: 'worker_group', groupId: 'wg-empty', selection: 'one' },
     })).rejects.toMatchObject({ code: 'conflict' })
 
     await groups.save({
@@ -455,7 +449,7 @@ describe('TaskSubmissionService', () => {
       visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
     })
     await expect(service.submit({
-      request: 'public worker', conversationKey: 'pwa:public-group', target: { kind: 'worker_group', groupId: 'wg-public', selection: 'one' },
+      request: 'public worker', workspaceId: 'workspace-test', target: { kind: 'worker_group', groupId: 'wg-public', selection: 'one' },
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
@@ -464,7 +458,7 @@ describe('TaskSubmissionService', () => {
     for (let index = 0; index < 5; index += 1) {
       const accepted = await service.submit({
         request: `queued task ${String(index)}`,
-        conversationKey: 'pwa:queue-full',
+      workspaceId: 'workspace-test',
         agentId: sandboxAgent.id,
         sessionMode: 'new',
       })
@@ -472,7 +466,7 @@ describe('TaskSubmissionService', () => {
     }
     await expect(service.submit({
       request: 'one too many',
-      conversationKey: 'pwa:queue-full',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })).rejects.toThrow(/agent_queue_full.*retryAfterMs=1000/)
@@ -492,7 +486,7 @@ describe('TaskSubmissionService', () => {
     })
     const result = await service.submit({
       request: 'use public worker',
-      conversationKey: 'pwa:public-opt-in',
+      workspaceId: 'workspace-test',
       target: {
         kind: 'worker_group', groupId: 'wg-public', selection: 'one',
         grantId: 'grant-public', publicWorkerOptIn: true,
@@ -508,40 +502,39 @@ describe('TaskSubmissionService', () => {
   })
 
   it('treats paused or archived Topics as labels for all interactive submits', async () => {
-    const { service, topics, tasks, workspaces } = harness()
-    await workspaces.save({
-      id: 'workspace-1', name: 'Workspace 1', ownerPrincipalId: 'owner',
-      status: 'active', createdAt: 1, updatedAt: 1,
-    })
+    const { service, topics, tasks, topicManagement } = harness()
+    const topic = await topicManagement.createTopic({ title: 'Label only', defaultAgentId: sandboxAgent.id })
     const first = await service.submit({
-      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'first', topicId: topic.id, workspaceId: 'workspace-test',
+      agentId: sandboxAgent.id, sessionMode: 'new',
     })
-    const topic = await topics.get(first.topicId)
-    await topics.save({ ...topic!, status: 'paused' })
+    await topics.save({ ...topic, status: 'paused' })
     const paused = await service.submit({
-      request: 'paused label', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'paused label', topicId: topic.id, workspaceId: 'workspace-test',
+      agentId: sandboxAgent.id, sessionMode: 'new',
     })
-    expect(await tasks.get(paused.task.taskId)).toMatchObject({ topicId: first.topicId, status: 'queued' })
+    expect(await tasks.get(paused.task.taskId)).toMatchObject({ topicId: topic.id, status: 'queued' })
 
-    await topics.save({ ...topic!, status: 'archived' })
+    await topics.save({ ...topic, status: 'archived' })
     const archived = await service.submit({
-      request: 'archived label', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+      request: 'archived label', topicId: topic.id, workspaceId: 'workspace-test',
+      agentId: sandboxAgent.id, sessionMode: 'new',
     })
-    expect(await tasks.get(archived.task.taskId)).toMatchObject({ topicId: first.topicId, status: 'queued' })
+    expect(await tasks.get(archived.task.taskId)).toMatchObject({ topicId: topic.id, status: 'queued' })
 
     // Explicit Schedule and approved WorkTask dispatches remain supported too.
     const workTaskExecution = await service.submit({
       request: 'execute approved work task',
-      topicId: first.topicId,
-      workspaceId: 'workspace-1',
+      topicId: topic.id,
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       agentSessionId: first.agentSessionId ?? undefined,
       sessionMode: 'reuse',
       workTaskId: 'wt-1',
     })
     expect(await tasks.get(workTaskExecution.task.taskId)).toMatchObject({
-      topicId: first.topicId,
-      workspaceId: 'workspace-1',
+      topicId: topic.id,
+      workspaceId: 'workspace-test',
       workTaskId: 'wt-1',
       status: 'queued',
     })
@@ -550,13 +543,13 @@ describe('TaskSubmissionService', () => {
 
   it('rotates a stale Team collaboration session into a fresh session on reuse', async () => {
     let stale = false
-    const { service, sessions, preferences } = harness({
+    const { service, sessions, sessionPreferences } = harness({
       isSessionReusable: () => !stale,
       teamSessionMetadata: async () => ({ 'teamRoleEpoch:team-a': '2' }),
     })
     const first = await service.submit({
       request: 'first team turn',
-      conversationKey: 'pwa:team-rotation',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })
@@ -566,7 +559,7 @@ describe('TaskSubmissionService', () => {
     stale = true
     const rotated = await service.submit({
       request: 'after coordinator switch',
-      topicId: first.topicId,
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       agentSessionId: first.agentSessionId,
       sessionMode: 'reuse',
@@ -574,8 +567,8 @@ describe('TaskSubmissionService', () => {
     expect(rotated.agentSessionId).toBeTruthy()
     expect(rotated.agentSessionId).not.toBe(first.agentSessionId)
     expect(rotated.sessionMode).toBe('new')
-    expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
-    expect((await preferences.get(first.topicId, sandboxAgent.id))?.sessionId).toBe(rotated.agentSessionId)
+    expect(await sessions.listByWorkspace('workspace-test')).toHaveLength(2)
+    expect((await sessionPreferences.get(sandboxAgent.id, 'workspace-test'))?.sessionId).toBe(rotated.agentSessionId)
   })
 
   it('forwards inbound attachments into Task.attachments and the task.assignment communication', async () => {
@@ -590,7 +583,7 @@ describe('TaskSubmissionService', () => {
     }]
     const result = await service.submit({
       request: 'review the attached brief',
-      conversationKey: 'pwa:attachment',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
       attachments,
@@ -612,7 +605,7 @@ describe('TaskSubmissionService', () => {
     })
     const explicit = await service.submit({
       request: 'write personal folder',
-      conversationKey: 'pwa:write-intent-explicit',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       workspaceId: 'workspace-1',
       sessionMode: 'new',
@@ -624,7 +617,7 @@ describe('TaskSubmissionService', () => {
     })
     const delegated = await service.submit({
       request: 'delegated root write',
-      conversationKey: 'pwa:write-intent-delegated',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       workspaceId: 'workspace-1',
       sessionMode: 'new',
@@ -639,7 +632,7 @@ describe('TaskSubmissionService', () => {
     const { service, tasks } = harness()
     const result = await service.submit({
       request: 'low priority job',
-      conversationKey: 'pwa:local',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       priority: 'background',
       risk: 'read-only',
@@ -658,13 +651,13 @@ describe('TaskSubmissionService', () => {
     })
     await expect(service.submit({
       request: 'owner message',
-      conversationKey: 'connector:feishu-owner:chat-1',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     }, { requesterKind: 'owner' })).rejects.toThrow(/尚未配置可用模型.*\/model select/)
     await expect(service.submit({
       request: 'user message',
-      conversationKey: 'connector:feishu-user:chat-1',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     }, { requesterKind: 'user' })).rejects.toThrow(/请联系 owner/)
@@ -677,7 +670,7 @@ describe('TaskSubmissionService', () => {
     })
     await expect(service.submit({
       request: 'broken override',
-      conversationKey: 'pwa:broken-model',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })).rejects.toThrow(/配置的模型当前不可用/)
@@ -686,10 +679,10 @@ describe('TaskSubmissionService', () => {
 
   it('re-checks per-user concurrency quota inside the submission transaction', async () => {
     const { service, tasks } = harness()
-    const quota = { conversationKeyPrefix: 'connector:feishu-1:user:alice:conversation:', maxConcurrentTasks: 1 }
+    const quota = { agentId: sandboxAgent.id, maxConcurrentTasks: 1 }
     const first = await service.submit({
       request: 'first user task',
-      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     }, { userConcurrencyQuota: quota })
@@ -698,7 +691,7 @@ describe('TaskSubmissionService', () => {
     await tasks.save({ ...stored!, status: 'running' })
     await expect(service.submit({
       request: 'second user task',
-      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     }, { userConcurrencyQuota: quota })).rejects.toMatchObject({ code: 'conflict' })
@@ -712,7 +705,6 @@ describe('TaskSubmissionService', () => {
       status: 'active', createdAt: 1, updatedAt: 1,
     })
     const quota = {
-      conversationKeyPrefix: 'connector:feishu-1:user:alice:conversation:',
       workspaceId: 'workspace-quota',
       agentId: sandboxAgent.id,
       maxConcurrentTasks: 1,
@@ -733,26 +725,58 @@ describe('TaskSubmissionService', () => {
     }, { userConcurrencyQuota: quota })).rejects.toMatchObject({ code: 'conflict' })
   })
 
-  it('keeps legacy conversationKey-only and topicId-only submissions working (Phase 0 contract)', async () => {
+  it('rejects conversationKey-only submissions and keeps explicit topicId labels working', async () => {
     const { service, topics } = harness()
-    const byConversation = await service.submit({
+    await expect(service.submit({
       request: 'legacy conversation-key submission',
       conversationKey: 'legacy:conversation:1',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
-    })
-    expect(byConversation.topicId).toBeTruthy()
-    const topic = await topics.get(byConversation.topicId)
-    expect(topic).toMatchObject({ conversationKey: 'legacy:conversation:1' })
+    })).rejects.toThrow(/workspaceId, topicId, teamGroupId or parentTaskId is required/)
 
+    await topics.save({
+      id: 'topic-legacy', title: 'Legacy label', status: 'active',
+      createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+    })
     const byTopic = await service.submit({
-      request: 'legacy topic-id submission',
-      topicId: byConversation.topicId,
+      request: 'explicit topic label submission',
+      topicId: 'topic-legacy',
+      workspaceId: 'workspace-test',
       agentId: sandboxAgent.id,
       sessionMode: 'new',
     })
-    expect(byTopic.topicId).toBe(byConversation.topicId)
-    expect(byTopic.task.topicId).toBe(byConversation.topicId)
+    expect(byTopic.topicId).toBe('topic-legacy')
+    expect(byTopic.task.topicId).toBe('topic-legacy')
+  })
+
+  it('backfills workspaceId when reusing a legacy Topic-only session', async () => {
+    const { service, topics, sessions } = harness()
+    await topics.save({
+      id: 'topic-legacy-session', title: 'Legacy label', status: 'active',
+      createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+    })
+    await sessions.save({
+      id: 'session-legacy-label', topicId: 'topic-legacy-session', agentId: sandboxAgent.id,
+      adapterId: sandboxAgent.adapterId, workspaceKey: 'default', externalSessionId: 'ext-legacy',
+      state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    const result = await service.submit({
+      request: 'reuse legacy label session',
+      topicId: 'topic-legacy-session',
+      workspaceId: 'workspace-test',
+      agentId: sandboxAgent.id,
+      sessionMode: 'reuse',
+    })
+    expect(result.agentSessionId).toBe('session-legacy-label')
+    expect(await sessions.get('session-legacy-label')).toMatchObject({
+      workspaceId: 'workspace-test',
+      topicId: 'topic-legacy-session',
+    })
+    expect(result.task).toMatchObject({
+      workspaceId: 'workspace-test',
+      topicId: 'topic-legacy-session',
+      agentSessionId: 'session-legacy-label',
+    })
   })
 
   it('submits a Workspace-scoped task without creating a user-visible Topic', async () => {
@@ -784,12 +808,12 @@ describe('TaskSubmissionService', () => {
       status: 'active', createdAt: 1, updatedAt: 1,
     })
     await topics.save({
-      id: 'topic-label-a', conversationKey: 'pwa:label-a', title: 'Label A',
+      id: 'topic-label-a', workspaceId: 'workspace-test', title: 'Label A',
       status: 'archived',
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     })
     await topics.save({
-      id: 'topic-label-b', conversationKey: 'pwa:label-b', title: 'Label B',
+      id: 'topic-label-b', workspaceId: 'workspace-test', title: 'Label B',
       status: 'active',
       createdAt: 2, updatedAt: 2, lastActiveAt: 2,
     })
@@ -813,12 +837,12 @@ describe('TaskSubmissionService', () => {
       status: 'active', createdAt: 1, updatedAt: 1,
     })
     await topics.save({
-      id: 'topic-parent', conversationKey: 'pwa:parent-label', title: 'Parent Label',
+      id: 'topic-parent', workspaceId: 'workspace-test', title: 'Parent Label',
       status: 'active',
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     })
     await topics.save({
-      id: 'topic-child', conversationKey: 'pwa:child-label', title: 'Child Label',
+      id: 'topic-child', workspaceId: 'workspace-test', title: 'Child Label',
       status: 'archived',
       createdAt: 2, updatedAt: 2, lastActiveAt: 2,
     })

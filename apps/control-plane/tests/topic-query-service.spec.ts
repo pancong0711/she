@@ -30,15 +30,19 @@ describe('TopicQueryService', () => {
       requests: new InMemoryTaskRequestStore(),
       events: new InMemoryEventStore(),
     })
+    await topics.save({
+      id: 'topic-1', title: 'Test Project', status: 'active',
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
     const submitted = await service.submit({
-      conversationKey: 'feishu:chat-1',
-      workspaceKey: 'default',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
       request: 'test project topic',
       agentId: 'opencode',
     })
     await bindings.save({
       id: 'binding-1',
-      topicId: submitted.topic.id,
+      topicId: 'topic-1',
       conversationKey: 'feishu:chat-1',
       channel: 'feishu',
       active: true,
@@ -47,7 +51,7 @@ describe('TopicQueryService', () => {
     })
     await sessions.save({
       id: 'session-1',
-      topicId: submitted.topic.id,
+      topicId: 'topic-1',
       agentId: 'opencode',
       adapterId: 'opencode',
       workspaceKey: 'default',
@@ -57,7 +61,7 @@ describe('TopicQueryService', () => {
       updatedAt: 1_000,
     })
     await topicSessionPreferences.save({
-      topicId: submitted.topic.id,
+      topicId: 'topic-1',
       agentId: 'opencode',
       sessionId: 'session-1',
       updatedAt: 1_100,
@@ -67,11 +71,11 @@ describe('TopicQueryService', () => {
     const list = await query.listTopics()
     expect(list).toHaveLength(1)
     expect(list[0]).toMatchObject({
-      id: submitted.topic.id,
+      id: 'topic-1',
       counts: { agents: 1, sessions: 1, tasks: 1, runningTasks: 0 },
     })
 
-    const detail = await query.getTopic(submitted.topic.id)
+    const detail = await query.getTopic('topic-1')
     expect(detail?.bindings[0]?.conversationKey).toBe('feishu:chat-1')
     expect(detail?.sessions[0]?.externalSessionId).toBe('ses_external')
     expect(detail?.preferredSessions?.[0]).toMatchObject({ agentId: 'opencode', sessionId: 'session-1' })

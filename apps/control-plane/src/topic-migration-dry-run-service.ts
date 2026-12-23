@@ -22,7 +22,6 @@ import type {
   TopicMigrationDryRunReportView,
   TopicMigrationDryRunTopicView,
 } from '@she/protocol'
-import { UNFILED_TOPIC_ID } from './unfiled-topic.js'
 
 export interface TopicMigrationDryRunDeps {
   readonly clock: Clock
@@ -39,8 +38,11 @@ export interface TopicMigrationDryRunDeps {
   readonly runtimeDiagnostics?: () => Readonly<Record<string, number>>
 }
 
+const LEGACY_UNFILED_TOPIC_ID = 'topic-system-unfiled'
+
 function isSystemUnfiledTopic(topic: Topic): boolean {
-  return topic.id === UNFILED_TOPIC_ID || topic.conversationKey === '__unfiled__'
+  // Legacy marker only: no new write path creates this placeholder.
+  return topic.id === LEGACY_UNFILED_TOPIC_ID
 }
 
 function derivedWorkspaceId(topicId: string): string {
@@ -95,7 +97,6 @@ export class TopicMigrationDryRunService {
         topicId: topic.id,
         title: topic.title,
         status: topic.status,
-        conversationKey: topic.conversationKey,
         system: isSystemUnfiledTopic(topic),
         derivedWorkspaceId: derivedWorkspaceId(topic.id),
         derivedWorkspaceName: topic.title,
@@ -135,7 +136,6 @@ export class TopicMigrationDryRunService {
       + proposalCount + workTaskCount + grantCount + teamGroupsWithTopic
     const runtime = this.deps.runtimeDiagnostics?.() ?? {}
     const legacyTopicReads = runtime.legacy_topic_reads ?? 0
-    const legacyQueueClaims = runtime.legacy_queue_claims ?? 0
     const v2QueueClaims = runtime.v2_queue_claims ?? 0
 
     return {
@@ -162,10 +162,9 @@ export class TopicMigrationDryRunService {
         legacyTopicReferences,
       },
       diagnostics: [
-        metric('legacy_topic_reads', legacyTopicReads, 'In-process reads through legacy Topic entry points since control-plane start.'),
+        metric('legacy_topic_reads', legacyTopicReads, 'In-process reads through compatibility Topic query surfaces since control-plane start.'),
         metric('missing_workspace_id', missingWorkspaceId, 'Session/Task/Schedule/Proposal/WorkTask/TaskExecutionGrant rows still needing workspaceId backfill.'),
-        metric('legacy_queue_claims', legacyQueueClaims, 'Claims dispatched through the legacy per-Topic queue since control-plane start.'),
-        metric('v2_queue_claims', v2QueueClaims, 'Claims dispatched through the scope-based TaskQueue v2 since control-plane start.'),
+        metric('v2_queue_claims', v2QueueClaims, 'Claims dispatched through the scope-based TaskQueue since control-plane start.'),
         metric('legacy_topic_references', legacyTopicReferences, 'Stored records still carrying a Topic reference.'),
         metric('team_groups_without_topic', teamGroupsWithoutTopic, 'TeamGroups that no longer need a Topic after Phase 1 decoupling.'),
       ],

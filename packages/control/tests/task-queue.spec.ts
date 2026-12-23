@@ -50,14 +50,18 @@ function createHarness(options: { workspaceWriteLock?: boolean; defaultLeaseTtlM
 }
 
 describe('TaskQueue v2', () => {
-  it('claims a task even when its Topic is archived and the Topic queue would be blocked', async () => {
+  it('claims a task even when its Topic label is archived', async () => {
     const { service, queue, topics } = createHarness()
+    await topics.save({
+      id: 'topic-archived', title: 'Archived label', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+    })
     const submitted = await service.submit({
-      conversationKey: 'chat-archived',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-archived',
+      workspaceId: 'workspace-1',
       request: 'run without active topic',
     })
-    const topic = await topics.get(submitted.topic.id)
+    const topic = await topics.get('topic-archived')
     if (topic === undefined) throw new Error('topic expected')
     await topics.save({ ...topic, status: 'archived' })
 
@@ -69,7 +73,7 @@ describe('TaskQueue v2', () => {
 
   it('claims a task whose Topic row is missing entirely (topicId is a tag snapshot)', async () => {
     const { service, tasks, requests, queue, ids, clock } = createHarness()
-    const template = await service.submit({ conversationKey: 'chat-template', workspaceKey: 'workspace-1', request: 'template' })
+    const template = await service.submit({ workspaceId: 'workspace-1', request: 'template' })
     await service.cancelTask(template.task.id, 'template cleanup')
     const orphan: Task = {
       ...template.task,
@@ -91,13 +95,12 @@ describe('TaskQueue v2', () => {
   it('serializes the same AgentSession across different Topics and Workspaces', async () => {
     const { service, queue, clock } = createHarness()
     const first = await service.submit({
-      conversationKey: 'chat-s1', workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'session first', agentId: 'agent-a', agentSessionId: 'session-shared', sessionMode: 'reuse',
     })
     const second = await service.submit({
-      conversationKey: 'chat-s2', workspaceKey: 'workspace-2',
-      request: 'session second', agentId: 'agent-a', agentSessionId: 'session-shared', sessionMode: 'reuse',
       workspaceId: 'workspace-2',
+      request: 'session second', agentId: 'agent-a', agentSessionId: 'session-shared', sessionMode: 'reuse',
     })
 
     const claimed = await queue.claimNext({ ownerId: 'worker-1' })
@@ -111,17 +114,17 @@ describe('TaskQueue v2', () => {
   it('holds a Workspace write lock for active writers while read-only tasks may run', async () => {
     const { service, queue, clock } = createHarness()
     const writerOne = await service.submit({
-      conversationKey: 'chat-w1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'write one', agentId: 'agent-a', agentSessionId: 'session-a', sessionMode: 'reuse',
       risk: 'workspace-write',
     })
     const writerTwo = await service.submit({
-      conversationKey: 'chat-w2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'write two', agentId: 'agent-b', agentSessionId: 'session-b', sessionMode: 'reuse',
       risk: 'workspace-write',
     })
     const reader = await service.submit({
-      conversationKey: 'chat-r1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'read only', agentId: 'agent-c', agentSessionId: 'session-c', sessionMode: 'reuse',
       risk: 'read-only',
     })
@@ -145,22 +148,22 @@ describe('TaskQueue v2', () => {
   it('lets personal-shared-folder workers bypass the Workspace write lock while root writers stay serialized', async () => {
     const { service, queue } = createHarness()
     const rootOne = await service.submit({
-      conversationKey: 'chat-root-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'root writer one', agentId: 'agent-root-1', agentSessionId: 'session-root-1', sessionMode: 'reuse',
       workspaceWriteIntent: 'workspace-root',
     })
     const rootTwo = await service.submit({
-      conversationKey: 'chat-root-2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'root writer two', agentId: 'agent-root-2', agentSessionId: 'session-root-2', sessionMode: 'reuse',
       workspaceWriteIntent: 'workspace-root',
     })
     const workerOne = await service.submit({
-      conversationKey: 'chat-worker-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'worker personal folder one', agentId: 'agent-worker-1', agentSessionId: 'session-worker-1', sessionMode: 'reuse',
       workspaceWriteIntent: 'personal-shared-folder',
     })
     const workerTwo = await service.submit({
-      conversationKey: 'chat-worker-2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'worker personal folder two', agentId: 'agent-worker-2', agentSessionId: 'session-worker-2', sessionMode: 'reuse',
       workspaceWriteIntent: 'personal-shared-folder',
     })
@@ -184,11 +187,11 @@ describe('TaskQueue v2', () => {
   it('allows parallel writers in different Workspaces and with the lock disabled', async () => {
     const { service, queue } = createHarness()
     const one = await service.submit({
-      conversationKey: 'chat-p1', workspaceKey: 'workspace-1', workspaceId: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'workspace one', agentId: 'agent-a', agentSessionId: 'session-a', sessionMode: 'reuse',
     })
     const two = await service.submit({
-      conversationKey: 'chat-p2', workspaceKey: 'workspace-2', workspaceId: 'workspace-2',
+      workspaceId: 'workspace-2',
       request: 'workspace two', agentId: 'agent-b', agentSessionId: 'session-b', sessionMode: 'reuse',
     })
     expect((await queue.claimNext({ ownerId: 'worker-1' }))?.task.id).toBe(one.task.id)
@@ -196,11 +199,11 @@ describe('TaskQueue v2', () => {
 
     const unlocked = createHarness({ workspaceWriteLock: false })
     const u1 = await unlocked.service.submit({
-      conversationKey: 'chat-u1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'u1', agentId: 'agent-a', agentSessionId: 'session-a', sessionMode: 'reuse',
     })
     const u2 = await unlocked.service.submit({
-      conversationKey: 'chat-u2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      workspaceId: 'workspace-shared',
       request: 'u2', agentId: 'agent-b', agentSessionId: 'session-b', sessionMode: 'reuse',
     })
     expect((await unlocked.queue.claimNext({ ownerId: 'worker-1' }))?.task.id).toBe(u1.task.id)
@@ -210,11 +213,11 @@ describe('TaskQueue v2', () => {
   it('enforces per-Agent concurrency across different Topics', async () => {
     const { service, queue, clock } = createHarness()
     const one = await service.submit({
-      conversationKey: 'chat-cap-a', workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'topic a', agentId: 'agent-a', agentSessionId: 'session-a', sessionMode: 'reuse',
     })
     const two = await service.submit({
-      conversationKey: 'chat-cap-b', workspaceKey: 'workspace-2',
+      workspaceId: 'workspace-1',
       request: 'topic b', agentId: 'agent-a', agentSessionId: 'session-b', sessionMode: 'reuse',
     })
 
@@ -228,8 +231,8 @@ describe('TaskQueue v2', () => {
 
   it('prioritizes a ready resumed task and recovers expired leases into needs_attention', async () => {
     const { service, queue, clock } = createHarness()
-    const one = await service.submit({ conversationKey: 'chat-ready', workspaceKey: 'workspace-1', request: 'first', agentSessionId: 'session-1', sessionMode: 'reuse' })
-    const two = await service.submit({ conversationKey: 'chat-ready-2', workspaceKey: 'workspace-1', request: 'second', agentSessionId: 'session-2', sessionMode: 'reuse' })
+    const one = await service.submit({ workspaceId: 'workspace-1', request: 'first', agentSessionId: 'session-1', sessionMode: 'reuse' })
+    const two = await service.submit({ workspaceId: 'workspace-1', request: 'second', agentSessionId: 'session-2', sessionMode: 'reuse' })
 
     const claimed = await queue.claimNext({ ownerId: 'worker-1' })
     expect(claimed?.task.id).toBe(one.task.id)
@@ -254,8 +257,8 @@ describe('TaskQueue v2', () => {
   it('validates claim input and supports optional filters', async () => {
     const { service, queue } = createHarness()
     await expect(queue.claimNext({ ownerId: '  ' })).rejects.toBeInstanceOf(TaskServiceError)
-    const first = await service.submit({ conversationKey: 'chat-filter-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-1', request: 'one' })
-    const second = await service.submit({ conversationKey: 'chat-filter-2', workspaceKey: 'workspace-2', workspaceId: 'workspace-2', request: 'two' })
+    const first = await service.submit({ workspaceId: 'workspace-1', request: 'one' })
+    const second = await service.submit({ workspaceId: 'workspace-2', request: 'two' })
     const claimed = await queue.claimNext({ ownerId: 'worker-1', workspaceId: 'workspace-2' })
     expect(claimed?.task.id).toBe(second.task.id)
     expect((await service.getTask(first.task.id))?.status).toBe('queued')

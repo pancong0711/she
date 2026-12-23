@@ -63,20 +63,6 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
   const events = new InMemoryEventStore()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const getAgent = async (agentId: string) => agentId === worker.id ? worker : undefined
-  const ensureUnfiledTopicId = async (): Promise<string> => {
-    const existing = await topics.get('topic-system-unfiled')
-    if (existing !== undefined) return existing.id
-    await topics.save({
-      id: 'topic-system-unfiled',
-      conversationKey: '__unfiled__',
-      title: '未归类',
-      status: 'active',
-      createdAt: clock.now(),
-      updatedAt: clock.now(),
-      lastActiveAt: clock.now(),
-    })
-    return 'topic-system-unfiled'
-  }
   const workspaceIdForTopicId = async (topicId: string): Promise<string | undefined> =>
     await topics.get(topicId) === undefined ? undefined : `workspace-legacy-${topicId}`
   const topicManagement = new TopicManagementService({
@@ -98,7 +84,6 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
     ids,
     events,
     workspaceIdForTopicId,
-    ensureUnfiledTopicId,
   })
   const userConversationKey = 'connector:conn-1:user:user-a:conversation:chat-no-topic'
   const resolveBoundRoute = async (_invocation: GatewayCommandInvocation): Promise<GatewayMessageRoute | undefined> => accessKind === 'user'
@@ -133,7 +118,6 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
     authorizeOwner: async () => undefined,
     getAgent,
     workspaceIdForTopicId,
-    ensureUnfiledTopicId,
   })
   return {
     clock, topics, sessions, sessionPreferences, preferences, routeRepo, routes,
@@ -158,7 +142,7 @@ describe('GatewaySessionCommandService without a Topic', () => {
       activeAgentSessionId: first.sessionId,
     })
     expect((await setup.routeRepo.get('conn-owner', 'chat-no-topic'))?.topicId).toBeUndefined()
-    expect(await setup.topics.get('topic-system-unfiled')).toBeUndefined()
+    expect(await setup.topics.listAll()).toHaveLength(0)
 
     const second = await setup.service.create(command('owner-1', 'req-create-2'))
     expect(second.sessionId).not.toBe(first.sessionId)

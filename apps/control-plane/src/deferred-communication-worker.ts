@@ -1,12 +1,14 @@
 /** Binds deferred inbox messages to sessions that become available later. */
 
-import type { AgentSessionRepository, Clock, CommunicationRepository } from '@she/core'
+import type { AgentSessionRepository, Clock, CommunicationRepository, TaskRepository } from '@she/core'
 import type { DeferredCommunicationStatusView } from '@she/protocol'
 import type { CommunicationService } from './communication-service.js'
 
 export interface DeferredCommunicationWorkerOptions {
   readonly communications: CommunicationRepository
   readonly sessions: AgentSessionRepository
+  /** Optional durable task lookup used to resolve Workspace/Team hard scope. */
+  readonly tasks?: Pick<TaskRepository, 'get'>
   readonly service: CommunicationService
   readonly clock: Clock
   readonly pollIntervalMs: number
@@ -85,11 +87,29 @@ export class DeferredCommunicationWorker {
         continue
       }
       if (message.recipient.agentId === undefined) continue
-      const sessions = message.correlation.topicId === undefined
-        ? await this.options.sessions.listByAgent(message.recipient.agentId)
-        : (await this.options.sessions.listByTopic(message.correlation.topicId))
-          .filter(session => session.agentId === message.recipient.agentId)
-      const session = sessions
+      // Topic is only a label and must not choose a recipient session. Resolve
+      // the hard Workspace/Team scope from the correlated task first; messages
+      // without any hard scope stay deferred rather than crossing scopes.
+      const task = message.correlation.taskId === undefined
+        ? undefined
+        : await this.options.tasks?.get(message.correlation.taskId)
+      const workspaceId = task?.workspaceId?.trim() || undefined
+      const teamGroupId = task?.teamGroupId?.trim()
+        || message.recipient.groupId?.trim()
+        || undefined
+      if (workspaceId === undefined && teamGroupId === undefined) continue
+      const listed = workspaceId !== undefined && this.options.sessions.listByWorkspace !== undefined
+        ? await this.options.sessions.listByWorkspace(workspaceId)
+        : await this.options.sessions.listByAgent(message.recipient.agentId)
+      const related = [...listed]
+      if (task?.agentSessionId !== undefined && task.agentSessionId !== null) {
+        const taskSession = await this.options.sessions.get(task.agentSessionId)
+        if (taskSession !== undefined) related.push(taskSession)
+      }
+      const session = related
+        .filter(item => item.agentId === message.recipient.agentId)
+        .filter(item => workspaceId === undefined || item.workspaceId === workspaceId)
+        .filter(item => teamGroupId === undefined || item.metadata?.teamGroupId === teamGroupId)
         .filter(item => item.state !== 'closed')
         .filter(item => item.externalSessionId !== undefined && item.externalSessionId !== '')
         .sort((left, right) => right.updatedAt - left.updatedAt)[0]

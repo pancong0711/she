@@ -74,18 +74,6 @@ export class InMemoryTopicRepository implements TopicRepository {
     return this.topics.get(id)
   }
 
-  async findActiveByConversation(conversationKey: string): Promise<Topic | undefined> {
-    return [...this.topics.values()]
-      .filter(topic => topic.conversationKey === conversationKey && topic.status === 'active')
-      .sort((left, right) => right.createdAt - left.createdAt)[0]
-  }
-
-  async listByConversation(conversationKey: string): Promise<readonly Topic[]> {
-    return [...this.topics.values()]
-      .filter(topic => topic.conversationKey === conversationKey)
-      .sort((left, right) => left.createdAt - right.createdAt)
-  }
-
   async listAll(): Promise<readonly Topic[]> {
     return [...this.topics.values()].sort((left, right) => left.createdAt - right.createdAt)
   }

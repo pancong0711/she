@@ -166,6 +166,8 @@ describe('SheGatewayBridge', () => {
       tasks,
       events,
       clock,
+      resolveCommandRoute: async () => ({ workspaceId: 'workspace-1' }),
+      resolveMessageRoute: async () => ({ workspaceId: 'workspace-1' }),
     })
     const server = new ControlPlaneServer({
       socketPath,

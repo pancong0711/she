@@ -110,7 +110,7 @@ describe('TaskWorker concurrency', () => {
     }
   })
 
-  it('v2 queue claims tasks even when every Topic is archived', async () => {
+  it('claims tasks even when their Topic labels are archived', async () => {
     const clock = new SystemClock()
     const ids = new SequentialIdGenerator()
     const topics = new InMemoryTopicRepository()
@@ -121,10 +121,14 @@ describe('TaskWorker concurrency', () => {
     const leases = new InMemoryLeaseRepository()
     const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
     const commands = new TaskService(deps)
-    const submitted = await commands.submit({
-      conversationKey: 'chat-archived-topic', workspaceKey: 'workspace', request: 'archived-topic-task',
+    await topics.save({
+      id: 'topic-archived', title: 'Archived label', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
     })
-    const topic = await topics.get(submitted.topic.id)
+    const submitted = await commands.submit({
+      topicId: 'topic-archived', workspaceId: 'workspace', request: 'archived-topic-task',
+    })
+    const topic = await topics.get('topic-archived')
     if (topic === undefined) throw new Error('topic expected')
     await topics.save({ ...topic, status: 'archived' })
 
@@ -134,55 +138,12 @@ describe('TaskWorker concurrency', () => {
       resolveAgent: async () => ({ agent: agent as never, agentId: 'agent-fake', workspaceKey: 'workspace', workspacePath: '/workspace' }),
       workspacePath: '/workspace',
       pollIntervalMs: 10,
-      queueMode: 'v2',
     })
     worker.start()
     try {
       await waitFor(() => agent.started.includes('archived-topic-task'))
       agent.release('archived-topic-task')
       await waitFor(() => tasks.get(submitted.task.id).then(task => task?.status === 'succeeded'))
-    } finally {
-      await worker.stop()
-    }
-  })
-
-  it('legacy queue mode keeps per-Topic gating as the rollback path', async () => {
-    const clock = new SystemClock()
-    const ids = new SequentialIdGenerator()
-    const topics = new InMemoryTopicRepository()
-    const tasks = new InMemoryTaskRepository()
-    const artifacts = new InMemoryArtifactRepository()
-    const requests = new InMemoryTaskRequestStore()
-    const events = new InMemoryEventStore()
-    const leases = new InMemoryLeaseRepository()
-    const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
-    const commands = new TaskService(deps)
-    const archived = await commands.submit({
-      conversationKey: 'chat-legacy-archived', workspaceKey: 'workspace', request: 'legacy-archived-task',
-    })
-    const active = await commands.submit({
-      conversationKey: 'chat-legacy-active', workspaceKey: 'workspace', request: 'legacy-active-task',
-    })
-    const archivedTopic = await topics.get(archived.topic.id)
-    if (archivedTopic === undefined) throw new Error('topic expected')
-    await topics.save({ ...archivedTopic, status: 'archived' })
-
-    const agent = new GatedAgent()
-    const worker = new TaskWorker({
-      deps,
-      resolveAgent: async () => ({ agent: agent as never, agentId: 'agent-fake', workspaceKey: 'workspace', workspacePath: '/workspace' }),
-      workspacePath: '/workspace',
-      pollIntervalMs: 10,
-      queueMode: 'legacy',
-    })
-    worker.start()
-    try {
-      await waitFor(() => agent.started.includes('legacy-active-task'))
-      agent.release('legacy-active-task')
-      await waitFor(() => tasks.get(active.task.id).then(task => task?.status === 'succeeded'))
-      await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 50))
-      expect(agent.started).toEqual(['legacy-active-task'])
-      expect((await tasks.get(archived.task.id))?.status).toBe('queued')
     } finally {
       await worker.stop()
     }

@@ -147,7 +147,6 @@ export interface TopicMigrationDryRunTopicView {
   readonly topicId: string
   readonly title: string
   readonly status: TopicStatusView
-  readonly conversationKey: string
   readonly system: boolean
   readonly derivedWorkspaceId: string
   readonly derivedWorkspaceName: string
@@ -261,14 +260,12 @@ export interface WorkspaceMigrationShadowReportView {
   readonly diffs: readonly WorkspaceMigrationShadowDiffView[]
 }
 
-/** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */
+/** Create an independent project topic (optional grouping label). */
 export interface CreateTopicRequest {
   readonly title: string
   readonly description?: string
   readonly defaultAgentId?: string
   readonly tags?: readonly string[]
-  /** Optional legacy-compatible external conversation entry. */
-  readonly conversationKey?: string
 }
 
 /** Patch project metadata. `null` clears optional values. */
@@ -1090,9 +1087,15 @@ export interface SendCoordinationResult {
 
 export interface SubmitTaskRequest {
   readonly request: string
+  /** Optional Topic label; Topic is only a tag. */
   readonly topicId?: string
+  /**
+   * @deprecated Legacy source-conversation metadata. It no longer resolves or
+   * creates a Topic; callers must supply workspaceId/topicId/teamGroupId or a
+   * parent task for the hard execution scope.
+   */
   readonly conversationKey?: string
-  /** Additive hard project/file scope; legacy topicId/conversationKey still derive one. */
+  /** Hard project/file scope. */
   readonly workspaceId?: string
   /**
    * Explicit Workspace write intent. Omitted/`workspace-root` keeps the normal

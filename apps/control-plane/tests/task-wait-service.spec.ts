@@ -30,8 +30,7 @@ async function setup(options: { readonly maxWaitingPerAgent?: number } = {}) {
   const waits = new InMemoryTaskWaitRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const submitted = await commands.submit({
-    conversationKey: 'wait-topic',
-    workspaceKey: 'workspace',
+    workspaceId: 'workspace-1',
     request: 'Do work and wait',
     agentId: 'worker-1',
   })
@@ -139,7 +138,7 @@ describe('TaskWaitService', () => {
     })
     expect(resolved).toMatchObject({ status: 'resolved' })
     expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'ready' })
-    // Ready tasks are scheduled by TopicQueue; the resumed slot is acquired at claim time.
+    // Ready tasks are scheduled by TaskQueue; the resumed slot is acquired at claim time.
     expect(ctx.left).toEqual([])
     const resumed = await ctx.service.resumePromptForTask(ctx.taskId)
     expect(resumed).toContain('Here is the reply')

@@ -34,8 +34,8 @@ Schedule (durable)
 > 2026-12-23 更新：Topic 已降级为可选标签。Schedule 的硬目标为
 > `Workspace` + 可选 `TeamGroup` + Agent/Session；Topic 状态（pause/archive）
 > 不再级联暂停 Schedule，Schedule 创建与运行也不再要求 active Topic。
-> 调度并发由 TaskQueue v2 的 Session/Agent/Workspace 规则负责，Topic
-> concurrencyPolicy/lane 仅保留 legacy TopicQueue 回退用途。
+> 调度并发由 TaskQueue 的 Session/Agent/Workspace 规则负责；legacy
+> TopicQueue 与 `SHE_QUEUE_MODE=legacy` 已在 Phase 4.1d 移除。
 
 ## 2. 持久化模型
 

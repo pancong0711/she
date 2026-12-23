@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  InMemoryAgentSessionPreferenceRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryConversationBindingRepository,
@@ -62,6 +63,7 @@ function harness() {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
+  const sessionPreferences = new InMemoryAgentSessionPreferenceRepository()
   const routeRepo = new InMemoryConversationRouteRepository()
   const events = new InMemoryEventStore()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
@@ -91,6 +93,7 @@ function harness() {
     tasks,
     sessions,
     preferences,
+    sessionPreferences,
     topicManagement,
     getAgent,
     now: () => clock.now(),
@@ -102,6 +105,10 @@ function harness() {
     ['user-a', 'connector:conn-1:user:user-a:conversation:chat-1'],
     ['user-b', 'connector:conn-1:user:user-b:conversation:chat-1'],
   ])
+  const userWorkspaces = new Map<string, string>([
+    ['user-a', 'workspace-user-a'],
+    ['user-b', 'workspace-user-b'],
+  ])
   const resolveBoundRoute = async (invocation: GatewayCommandInvocation): Promise<GatewayMessageRoute | undefined> => {
     const connectorId = invocation.connectorId?.trim()
     if (connectorId === undefined) return undefined
@@ -109,6 +116,7 @@ function harness() {
       const access: GatewayAccessContext = { kind: 'owner', principalId: invocation.actor.id, connectorId }
       return {
         agentId: worker.id,
+        workspaceId: 'workspace-owner',
         connectorId,
         conversationKey: invocation.conversation.id,
         routeId: `connector:${connectorId}`,
@@ -125,6 +133,7 @@ function harness() {
     }
     return {
       agentId: worker.id,
+      workspaceId: userWorkspaces.get(invocation.actor.id)!,
       connectorId,
       conversationKey,
       routeId: `connector:${connectorId}`,
@@ -138,6 +147,7 @@ function harness() {
     topics,
     sessions,
     preferences,
+    sessionPreferences,
     routes,
     topicManagement,
     connectors: () => [],
@@ -152,6 +162,7 @@ function harness() {
     topics,
     sessions,
     preferences,
+    sessionPreferences,
     routeRepo,
     events,
     topicManagement,
@@ -163,47 +174,43 @@ function harness() {
 }
 
 describe('GatewaySessionCommandService', () => {
-  it('supports per-user session new/list/use without writing shared ConversationRoute', async () => {
+  it('supports per-user session new/list/use with principal-scoped Workspace routes', async () => {
     const setup = harness()
-    const topicA = await setup.topicManagement.createTopic({
-      title: 'User A',
-      workspaceKey: 'workspace',
-      conversationKey: setup.userKeys.get('user-a')!,
-      defaultAgentId: worker.id,
-    })
-    const topicB = await setup.topicManagement.createTopic({
-      title: 'User B',
-      workspaceKey: 'workspace',
-      conversationKey: setup.userKeys.get('user-b')!,
-      defaultAgentId: worker.id,
-    })
 
     const createdA = await setup.service.create(command({
       text: '/session new', actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-a-create',
     }))
     expect(createdA).toMatchObject({
-      topicId: topicA.id,
+      workspaceId: 'workspace-user-a',
       agentId: worker.id,
       state: 'idle',
       preferred: true,
     })
-    expect((await setup.preferences.get(topicA.id, worker.id))?.sessionId).toBe(createdA.sessionId)
+    expect(createdA.topicId).toBeUndefined()
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-user-a'))?.sessionId).toBe(createdA.sessionId)
     expect(await setup.routeRepo.get('conn-1', 'chat-1')).toBeUndefined()
+    expect(await setup.routeRepo.get('conn-1', setup.userKeys.get('user-a')!)).toMatchObject({
+      workspaceId: 'workspace-user-a',
+      activeAgentId: worker.id,
+      activeAgentSessionId: createdA.sessionId,
+    })
 
     const createdB = await setup.service.create(command({
       text: '/session new', actorId: 'user-b', connectorId: 'conn-1', requestId: 'req-b-create',
     }))
-    expect(createdB.topicId).toBe(topicB.id)
+    expect(createdB.workspaceId).toBe('workspace-user-b')
+    expect(createdB.topicId).toBeUndefined()
     expect(createdB.sessionId).not.toBe(createdA.sessionId)
 
     const listedA = await setup.service.list(command({
       text: '/session', actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-a-list',
     }))
     expect(listedA).toMatchObject({
-      topicId: topicA.id,
+      workspaceId: 'workspace-user-a',
       agentId: worker.id,
       preferredSessionId: createdA.sessionId,
     })
+    expect(listedA.topicId).toBeUndefined()
     expect(listedA.sessions).toEqual([expect.objectContaining({
       sessionId: createdA.sessionId,
       preferred: true,
@@ -212,20 +219,19 @@ describe('GatewaySessionCommandService', () => {
     const secondA = await setup.service.create(command({
       text: '/session new', actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-a-create-2',
     }))
-    expect((await setup.preferences.get(topicA.id, worker.id))?.sessionId).toBe(secondA.sessionId)
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-user-a'))?.sessionId).toBe(secondA.sessionId)
     await setup.service.use(command({
       text: `/session use ${createdA.sessionId}`, actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-a-use',
     }), createdA.sessionId)
-    expect((await setup.preferences.get(topicA.id, worker.id))?.sessionId).toBe(createdA.sessionId)
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-user-a'))?.sessionId).toBe(createdA.sessionId)
 
     await expect(setup.service.use(command({
       text: `/session use ${createdA.sessionId}`, actorId: 'user-b', connectorId: 'conn-1', requestId: 'req-b-steal',
     }), createdA.sessionId)).rejects.toBeInstanceOf(TopicManagementError)
-    expect((await setup.preferences.get(topicB.id, worker.id))?.sessionId).toBe(createdB.sessionId)
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-user-b'))?.sessionId).toBe(createdB.sessionId)
 
     const nextA = await setup.taskSubmission.submit({
-      conversationKey: setup.userKeys.get('user-a')!,
-      workspaceKey: 'workspace',
+      workspaceId: 'workspace-user-a',
       request: 'next message after session new',
       agentId: worker.id,
       sessionMode: 'reuse',
@@ -239,7 +245,7 @@ describe('GatewaySessionCommandService', () => {
     expect(audits[0]?.event.payload).toMatchObject({
       action: 'create',
       sessionId: createdA.sessionId,
-      topicId: topicA.id,
+      workspaceId: 'workspace-user-a',
       agentId: worker.id,
       connectorId: 'conn-1',
       principalId: 'user-a',
@@ -251,10 +257,17 @@ describe('GatewaySessionCommandService', () => {
   it('keeps owner ConversationRoute selection while still creating idle sessions', async () => {
     const setup = harness()
     const topic = await setup.topicManagement.createTopic({
-      title: 'Owner chat',
-      workspaceKey: 'workspace',
-      conversationKey: 'chat-owner',
+      title: 'Owner chat label',
       defaultAgentId: worker.id,
+    })
+    await setup.routeRepo.save({
+      connectorId: 'conn-owner',
+      conversationKey: 'chat-owner',
+      topicId: topic.id,
+      workspaceId: 'workspace-owner',
+      activeAgentId: worker.id,
+      selectedBy: { kind: 'user', id: 'owner-1' },
+      updatedAt: 1_000,
     })
     const created = await setup.service.create(command({
       text: '/session new',
@@ -263,9 +276,15 @@ describe('GatewaySessionCommandService', () => {
       conversationId: 'chat-owner',
       requestId: 'req-owner-create',
     }))
-    expect(created).toMatchObject({ topicId: topic.id, state: 'idle', preferred: true })
+    expect(created).toMatchObject({
+      topicId: topic.id,
+      workspaceId: 'workspace-owner',
+      state: 'idle',
+      preferred: true,
+    })
     await expect(setup.routeRepo.get('conn-owner', 'chat-owner')).resolves.toMatchObject({
       topicId: topic.id,
+      workspaceId: 'workspace-owner',
       activeAgentId: worker.id,
       activeAgentSessionId: created.sessionId,
     })
@@ -282,18 +301,15 @@ describe('GatewaySessionCommandService', () => {
     expect(listed.preferredSessionId).toBe(created.sessionId)
   })
 
-  it('never resolves a user session from another user scoped conversation key', async () => {
+  it('never resolves a user session from another user scoped Workspace', async () => {
     const setup = harness()
-    await setup.topicManagement.createTopic({
-      title: 'User A only',
-      workspaceKey: 'workspace',
-      conversationKey: setup.userKeys.get('user-a')!,
-      defaultAgentId: worker.id,
-    })
+    await setup.service.create(command({
+      text: '/session new', actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-a-create',
+    }))
     const listedB = await setup.service.list(command({
       text: '/session', actorId: 'user-b', connectorId: 'conn-1', requestId: 'req-b-list-empty',
     }))
-    expect(listedB.topicId).toBeUndefined()
+    expect(listedB.workspaceId).toBe('workspace-user-b')
     expect(listedB.sessions).toEqual([])
   })
 })

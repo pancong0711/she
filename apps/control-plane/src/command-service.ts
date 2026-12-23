@@ -536,7 +536,6 @@ export class SheCommandService implements ControlPlaneHandlers {
       ? {}
       : await this.deps.resolveCommandRoute(command)
     const access = route.access
-    const conversationKey = route.conversationKey ?? command.conversation.id
     const args = parseSheCommand(command.rawCommand)
     if (args === undefined) {
       return {
@@ -551,13 +550,13 @@ export class SheCommandService implements ControlPlaneHandlers {
     // same help card as `/help model`, `/help update`, `/help status`, ...
     const commandHelpCategory = helpCategoryForCommandHelp(args)
     if (commandHelpCategory !== undefined) return this.help(command.requestId, renderId, commandHelpCategory)
-    if (args === 'list') return this.list(command, renderId, access, conversationKey, route)
-    if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey, route)
+    if (args === 'list') return this.list(command, renderId, access, route)
+    if (args === 'stop') return this.stopLatest(command, renderId, access, route)
     if (args === 'status' || args.startsWith('status ')) {
-      return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey, route)
+      return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, route)
     }
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route, auth)
-    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, conversationKey, route)
+    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, route)
     if (args === 'agent' || args === 'model agent') {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能查看整个 TeamGroup 或切换 Agent。')
@@ -662,8 +661,8 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     const result = await this.deps.commands.submit({
-      conversationKey: route.conversationKey ?? effectiveMessage.conversation.id,
-      workspaceKey: route.workspaceKey?.trim() || effectiveMessage.workspaceKey?.trim() || 'default',
+      ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
+      ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
       request: effectiveMessage.text,
       ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
       ...(attachments.length === 0 ? {} : { attachments }),
@@ -1165,16 +1164,15 @@ export class SheCommandService implements ControlPlaneHandlers {
    * tasks. Topic conversation lookup is kept only for legacy callers whose
    * route carries neither a Workspace nor a Topic label.
    */
-  private async listRouteTasks(
-    route: GatewayMessageRoute,
-    conversationKey: string,
-  ): Promise<readonly Task[]> {
+  private async listRouteTasks(route: GatewayMessageRoute): Promise<readonly Task[]> {
     const collected = new Map<string, Task>()
     const add = (tasks: readonly Task[]): void => {
       for (const task of tasks) collected.set(task.id, task)
     }
     const workspaceId = route.workspaceId?.trim() || undefined
     const topicId = route.topicId?.trim() || undefined
+    const sessionId = route.agentSessionId?.trim() || undefined
+    const userScoped = route.access?.kind === 'user'
     if (workspaceId !== undefined) {
       if (this.deps.tasks.listByWorkspace !== undefined) {
         add(await this.deps.tasks.listByWorkspace(workspaceId))
@@ -1182,17 +1180,21 @@ export class SheCommandService implements ControlPlaneHandlers {
         add((await this.deps.tasks.listAll()).filter(task => task.workspaceId === workspaceId))
       }
     }
-    if (topicId !== undefined) {
+    if (sessionId !== undefined) {
+      add(await this.deps.tasks.listByAgentSession(sessionId))
+    }
+    // Topic is only a label. It may narrow an owner convenience view, but must
+    // never expand an external user's hard Workspace/Session scope.
+    if (topicId !== undefined && !userScoped) {
       add(await this.deps.tasks.listByTopic(topicId))
     }
-    if (workspaceId === undefined && topicId === undefined) {
-      add(await this.deps.commands.listTasks(conversationKey))
-    }
+    // No Workspace/Session/Topic scope means an unbound legacy route. Do not
+    // scan by deleted Topic.conversationKey; callers must establish a scope.
     return [...collected.values()]
   }
 
-  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
-    const tasks = (await this.listRouteTasks(route, conversationKey))
+  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
+    const tasks = (await this.listRouteTasks(route))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const card: CardRenderIntent = {
       kind: 'card',
@@ -1214,13 +1216,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     renderId: string,
     taskId: string,
     access: GatewayAccessContext | undefined,
-    conversationKey: string,
     route: GatewayMessageRoute,
   ): Promise<GatewayCommandResult> {
     if (taskId === '') {
       // Bare `/status` is intentionally functional: Feishu owners often use it
       // to inspect the current conversation instead of copying a long task id.
-      const tasks = (await this.listRouteTasks(route, conversationKey))
+      const tasks = (await this.listRouteTasks(route))
         .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
         .sort((left, right) => right.seq - left.seq)
       const recent = tasks.slice(0, 8)
@@ -1279,8 +1280,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
-    const tasks = (await this.listRouteTasks(route, conversationKey))
+  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
+    const tasks = (await this.listRouteTasks(route))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)
@@ -1324,8 +1325,6 @@ export class SheCommandService implements ControlPlaneHandlers {
         ? await this.deps.commands.submit({
             ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
             ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
-            conversationKey: route.conversationKey ?? command.conversation.id,
-            workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
             request: requestText,
             ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
             ...(command.attachments === undefined || command.attachments.length === 0
@@ -1383,7 +1382,6 @@ export class SheCommandService implements ControlPlaneHandlers {
     renderId: string,
     taskId: string,
     access: GatewayAccessContext | undefined,
-    conversationKey: string,
     route: GatewayMessageRoute,
   ): Promise<GatewayCommandResult> {
     if (taskId === '') return this.invalid(requestId, renderId, '/cancel <task-id>')
@@ -2774,10 +2772,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     // Workspace/Session that owns this user's conversation.
     if (route.workspaceId !== undefined && task.workspaceId === route.workspaceId) return undefined
     if (route.agentSessionId !== undefined && task.agentSessionId === route.agentSessionId) return undefined
-    if (task.topicId !== undefined) {
-      const topic = await this.deps.commands.getTopic(task.topicId)
-      if (topic !== undefined && topic.conversationKey === (route.conversationKey ?? '')) return undefined
-    }
+    // Topic is only a label and cannot grant access to another hard scope.
     return `普通 user 只能${action}自己会话中的任务。`
   }
 

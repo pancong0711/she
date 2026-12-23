@@ -51,7 +51,6 @@ import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { TaskWaitService } from '../src/task-wait-service.js'
 import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
-import { ensureUnfiledTopic } from '../src/unfiled-topic.js'
 import { TaskWorker } from '../src/worker.js'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -207,7 +206,7 @@ function waitFor(check: () => Promise<boolean>, timeoutMs = 8_000): Promise<void
 }
 
 describe('Topic-free Team runtime E2E', () => {
-  it('delegates from a Topic A Coordinator to an unfiled Worker, routes approval back through Team metadata, and resumes the Worker', async () => {
+  it('delegates from a Topic A Coordinator to a label-free Worker, routes approval back through Team metadata, and resumes the Worker', async () => {
     const clock = new SystemClock()
     const ids = new SequentialIdGenerator()
     const topics = new InMemoryTopicRepository()
@@ -229,14 +228,7 @@ describe('Topic-free Team runtime E2E', () => {
     const getAgent = async (agentId: string) => agents.get(agentId)
 
     const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
-    const topicA = await topicManagement.createTopic({
-      title: 'Topic A',
-      conversationKey: 'pwa:topic-a',
-      workspaceKey: 'workspace-a',
-    })
-    // The reserved placeholder is the only legal Topic for a TeamGroup without
-    // a Topic label when delegation has neither a parent Task nor a Team Topic.
-    await ensureUnfiledTopic({ clock, ids, topics, events })
+    const topicA = await topicManagement.createTopic({ title: 'Topic A' })
 
     await groups.save({
       id: 'team-alpha',
@@ -377,7 +369,6 @@ describe('Topic-free Team runtime E2E', () => {
       approvals,
       approvalGrants,
       approvalAuthorizer,
-      ensureUnfiledTopicId: async () => 'topic-system-unfiled',
       resolvePermissionApproval: async input => {
         if (resolvePermissionForTeamTool === undefined) throw new Error('permission resolver not configured')
         return await resolvePermissionForTeamTool(input)
@@ -511,7 +502,7 @@ describe('Topic-free Team runtime E2E', () => {
 
     // Drive the Coordinator through the real runtime protocol. The prompt has
     // no taskId/topicId, so the delegated child has no inherited Topic label;
-    // TeamGroup also has no Topic, forcing the reserved unfiled Topic.
+    // TeamGroup also has no Topic, so the label stays NULL.
     const coordinatorRuntimeSession = await coordinatorAdapter.createSession({
       adapterId: 'she-runtime',
       sessionKey: coordinatorSession.id,

@@ -29,7 +29,6 @@ async function harness() {
     proposals: new InMemoryTaskProposalRepository(),
     clock,
     ids: new SequentialIdGenerator(),
-    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
   })
   const actorSecret = 'actor-secret'
   const resolvePrincipal = (request: import('node:http').IncomingMessage) => resolveRequestApprovalPrincipal({

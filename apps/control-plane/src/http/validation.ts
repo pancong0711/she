@@ -39,7 +39,6 @@ export function isCreateTopicRequest(value: unknown): value is CreateTopicReques
   return typeof value.title === 'string'
     && (value.description === undefined || typeof value.description === 'string')
     && (value.defaultAgentId === undefined || typeof value.defaultAgentId === 'string')
-    && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
     && (value.tags === undefined || optionalStringArray(value.tags) !== undefined)
 }
 
@@ -76,6 +75,7 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
   if (!isRecord(value) || typeof value.request !== 'string' || value.request.trim() === '') return false
   return (value.topicId === undefined || typeof value.topicId === 'string')
     && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
+    && (value.workspaceId === undefined || (typeof value.workspaceId === 'string' && value.workspaceId.trim() !== ''))
     && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
     && (value.workspaceWriteIntent === undefined
       || value.workspaceWriteIntent === 'workspace-root'
@@ -104,6 +104,7 @@ function isAgentModelRef(value: unknown): boolean {
 export function isPutConversationRouteRequest(value: unknown): value is import('@she/protocol').PutConversationRouteRequest {
   if (!isRecord(value) || typeof value.agentId !== 'string') return false
   return (value.topicId === undefined || typeof value.topicId === 'string')
+    && (value.workspaceId === undefined || (typeof value.workspaceId === 'string' && value.workspaceId.trim() !== ''))
     && (value.agentSessionId === undefined || value.agentSessionId === null || typeof value.agentSessionId === 'string')
     && (value.selectedBy === undefined || (
       isRecord(value.selectedBy)
@@ -182,6 +183,7 @@ export function isCreateSessionRequest(value: unknown): value is CreateAgentSess
   const states = ['starting', 'ready', 'busy', 'idle', 'failed', 'closed']
   return (value.adapterId === undefined || typeof value.adapterId === 'string')
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
+    && (value.workspaceId === undefined || (typeof value.workspaceId === 'string' && value.workspaceId.trim() !== ''))
     && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
     && (value.externalSessionId === undefined || typeof value.externalSessionId === 'string')
     && (value.agentPreset === undefined || typeof value.agentPreset === 'string')

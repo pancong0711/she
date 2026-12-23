@@ -13,8 +13,9 @@ import {
 } from '@she/control'
 import { InMemoryTaskExecutionGrantStore } from '@she/control'
 import type { TaskProposal } from '@she/core'
-import { UNFILED_TOPIC_ID } from '../src/unfiled-topic.js'
 import { TopicMigrationDryRunService } from '../src/topic-migration-dry-run-service.js'
+
+const UNFILED_TOPIC_ID = 'topic-system-unfiled'
 
 describe('TopicMigrationDryRunService', () => {
   it('reports derived Workspaces, affected rows and runtime diagnostics without writing', async () => {
@@ -30,12 +31,12 @@ describe('TopicMigrationDryRunService', () => {
     const groups = new InMemoryAgentGroupRepository()
 
     await topics.save({
-      id: 'topic-1', conversationKey: 'feishu:chat-1', title: 'Project One',
+      id: 'topic-1', title: 'Project One',
       status: 'active',
       createdAt: 10, updatedAt: 10, lastActiveAt: 10,
     })
     await topics.save({
-      id: UNFILED_TOPIC_ID, conversationKey: '__unfiled__', title: '未归类',
+      id: UNFILED_TOPIC_ID, title: '未归类',
       status: 'active',
       createdAt: 20, updatedAt: 20, lastActiveAt: 20,
     })
@@ -97,7 +98,7 @@ describe('TopicMigrationDryRunService', () => {
       workTasks,
       executionGrants: grants,
       groups,
-      runtimeDiagnostics: () => ({ legacy_topic_reads: 7, legacy_queue_claims: 3 }),
+      runtimeDiagnostics: () => ({ legacy_topic_reads: 7, v2_queue_claims: 3 }),
     })
     const report = await service.run()
     expect(report).toMatchObject({
@@ -136,7 +137,7 @@ describe('TopicMigrationDryRunService', () => {
     expect(report.diagnostics).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'legacy_topic_reads', count: 7 }),
       expect.objectContaining({ name: 'missing_workspace_id', count: 6 }),
-      expect.objectContaining({ name: 'legacy_queue_claims', count: 3 }),
+      expect.objectContaining({ name: 'v2_queue_claims', count: 3 }),
       expect.objectContaining({ name: 'team_groups_without_topic', count: 1 }),
     ]))
   })

@@ -61,23 +61,18 @@ export function resolveChatScope(input: ResolveChatScopeInput): ChatScopeSelecti
 export interface ChatSubmitTarget {
   readonly workspaceId?: string
   readonly topicId?: string
-  readonly conversationKey?: string
 }
 
 /**
- * Build the submit scope fields. Workspace is the hard scope; Topic is an
- * optional label. The legacy conversationKey fallback is retained only when
- * neither a Workspace nor a Topic tag is selected.
+ * Build the submit scope fields. Workspace is the hard scope; Topic is only an
+ * optional label. The UI blocks submit until a Workspace is selected.
  */
 export function chatSubmitTarget(workspaceId: string, tagTopicId: string): ChatSubmitTarget {
   const workspace = workspaceId.trim()
   const tag = tagTopicId.trim()
-  if (workspace !== '') {
-    return {
-      workspaceId: workspace,
-      ...(tag === '' ? {} : { topicId: tag }),
-    }
+  if (workspace === '') return {}
+  return {
+    workspaceId: workspace,
+    ...(tag === '' ? {} : { topicId: tag }),
   }
-  if (tag !== '') return { topicId: tag }
-  return { conversationKey: 'pwa:local' }
 }

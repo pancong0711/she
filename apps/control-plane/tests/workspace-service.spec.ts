@@ -209,7 +209,7 @@ describe('WorkspaceService', () => {
     } = harness()
     const now = clock.now()
     await topics.save({
-      id: 'topic-legacy', conversationKey: 'chat-legacy', title: 'Legacy Project',
+      id: 'topic-legacy', title: 'Legacy Project',
       status: 'active',
       defaultAgentId: agent.id, createdAt: now, updatedAt: now, lastActiveAt: now,
     })
@@ -304,7 +304,7 @@ describe('WorkspaceService', () => {
     const { clock, topics, tasks, sessions, workspaceService } = harness()
     const now = clock.now()
     await topics.save({
-      id: 'topic-shadow', conversationKey: 'chat-shadow', title: 'Shadow',
+      id: 'topic-shadow', title: 'Shadow',
       status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
@@ -334,20 +334,16 @@ describe('WorkspaceService', () => {
     ]))
   })
 
-  it('dual-writes Workspace scope for topicId-only, conversationKey-only and explicit workspaceId submissions', async () => {
+  it('rejects conversationKey-only submits while deriving Workspace for topicId-only and honoring explicit workspaceId', async () => {
     const { taskSubmission, topicManagement, sessions, tasks, workspaces, workspaceService } = harness()
 
-    const conversationOnly = await taskSubmission.submit({
+    await expect(taskSubmission.submit({
       conversationKey: 'pwa:workspace-chat',
       request: 'first message',
       agentId: agent.id,
       sessionMode: 'new',
-    })
-    const derivedId = `workspace-legacy-${conversationOnly.topicId}`
-    expect(conversationOnly.task.workspaceId).toBe(derivedId)
-    expect(await workspaces.get(derivedId)).toMatchObject({ name: 'first message' })
-    expect(await sessions.get(conversationOnly.agentSessionId!)).toMatchObject({ workspaceId: derivedId })
-    expect(await tasks.get(conversationOnly.task.taskId)).toMatchObject({ workspaceId: derivedId })
+    })).rejects.toThrow(/workspaceId, topicId, teamGroupId or parentTaskId is required/)
+    expect(await tasks.listAll()).toHaveLength(0)
 
     const explicitTopic = await topicManagement.createTopic({
       title: 'Explicit topic', defaultAgentId: agent.id,
@@ -360,6 +356,9 @@ describe('WorkspaceService', () => {
     })
     expect(topicOnly.task.workspaceId).toBe(`workspace-legacy-${explicitTopic.id}`)
     expect(await workspaces.get(`workspace-legacy-${explicitTopic.id}`)).toBeDefined()
+    expect(await sessions.get(topicOnly.agentSessionId!)).toMatchObject({
+      workspaceId: `workspace-legacy-${explicitTopic.id}`,
+    })
 
     const explicitWorkspace = await workspaceService.create({ name: 'Explicit workspace' })
     const explicit = await taskSubmission.submit({
@@ -376,12 +375,12 @@ describe('WorkspaceService', () => {
   it('dual-writes workspaceId on proposals, WorkTasks and TaskExecutionGrants', async () => {
     const { clock, ids, topics, proposals, workTasks, proposalTaskLinks, executionGrants, workspaceService } = harness()
     const topic = await workspaceService.ensureForTopic({
-      id: 'topic-proposal-scope', conversationKey: 'chat-proposal-scope',
+      id: 'topic-proposal-scope',
       title: 'Proposal Project', status: 'active',
       createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
     }).then(async workspace => {
       await topics.save({
-        id: workspace.id.replace('workspace-legacy-', ''), conversationKey: 'chat-proposal-scope',
+        id: workspace.id.replace('workspace-legacy-', ''),
         title: 'Proposal Project', status: 'active',
         createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
       })

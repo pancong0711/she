@@ -22,20 +22,16 @@ Topic（项目）
 
 不同 session 的上下文、消息和 agent 原生 session 不共享。
 
-## 2. 并发规则
+## 2. 并发规则（2026-12-23 更新）
 
-`Topic.concurrencyPolicy` 决定跨 Task 的 lane：
+Topic 已降级为可选标签，不再保存并发策略。执行并发统一由 TaskQueue 按硬范围决定：
 
-| policy | 行为 |
-|---|---|
-| `serial` | 整个 Topic 同时只执行一个 task |
-| `per-agent` | 同一 agent 串行，不同 agent 可并行 |
-| `per-session` | **推荐**；同一 session 串行，不同 session 并行 |
-| `parallel` | 每个 task 独立 lane，仅适合无写入冲突场景 |
+- 同一 `AgentSession` 硬串行（含 waiting 状态占用 Session）；
+- 同一 Workspace 的活跃写任务互斥，read-only 与 `personal-shared-folder` 任务不占 Workspace 写锁；
+- per-Agent 并发由 AgentWorkScheduler / `countActiveByAgent` 限制；
+- Topic 标签不参与 claim、并发或 Session 归属判断。
 
-无论 policy 如何，TopicQueue 仍强制同一 AgentSession 不会同时运行两个 prompt。
-
-PWA Chat 在 Topic 仍为 `serial` 时显示提示和“切换为 per-session”按钮；已有 Topic 不会被静默改变策略。
+旧 `concurrencyPolicy` 字段已在 SQLite v38 删除，legacy `TopicQueue` 已在 Phase 4.1d 移除。
 
 ## 3. Chat UI
 

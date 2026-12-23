@@ -37,13 +37,6 @@ function deps(): EventAccessDeps {
     activeAgentSessionId: 'session-root',
   }]
   return {
-    topics: {
-      get: async id => id === 'topic-a'
-        ? { id, conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1' }
-        : id === 'topic-other'
-          ? { id, conversationKey: 'connector:feishu-1:user:bob:conversation:chat-2' }
-          : undefined,
-    },
     entryRoutes: {
       listByConnector: async connectorId => connectorId === 'feishu-1'
         ? [{ connectorId, platformUserId: 'alice', topicId: 'topic-a' }]

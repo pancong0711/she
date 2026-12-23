@@ -1,4 +1,4 @@
-/** Lane identity helpers for legacy queue and audit metadata. */
+/** Lane identity helpers for audit metadata. */
 
 import type { Task, Topic } from '@she/core'
 
@@ -11,10 +11,8 @@ export interface LaneTaskRef {
 /**
  * Resolve the audit lane key for a task.
  *
- * Topic no longer carries a concurrency policy. The scope-based TaskQueue v2
- * serializes by AgentSession, Workspace write lock and per-Agent concurrency;
- * `laneKey` remains audit metadata only. The legacy TopicQueue fallback still
- * treats each Topic as one serial lane until it is removed in TP4.1 Stage 4.
+ * The scope-based TaskQueue serializes by AgentSession, Workspace write lock
+ * and per-Agent concurrency. `laneKey` remains audit metadata only.
  */
 export function resolveTaskLane(topic: Topic | undefined, task: LaneTaskRef): string {
   if (topic !== undefined) return `topic:${topic.id}`

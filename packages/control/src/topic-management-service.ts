@@ -8,7 +8,6 @@ import type {
   ConversationBindingRepository,
   EventStore,
   IdGenerator,
-  SheDomainEvent,
   ScheduleRepository,
   TaskRepository,
   Topic,
@@ -94,20 +93,11 @@ export class TopicManagementService {
     const title = requiredText(input.title, 'title')
     const now = this.deps.clock.now()
     const id = this.deps.ids.next('topic')
-    const requestedConversationKey = optionalText(input.conversationKey)
-    if (requestedConversationKey !== undefined) {
-      const existingBinding = await this.deps.bindings.findActiveByConversation(requestedConversationKey)
-      if (existingBinding !== undefined) {
-        throw new TopicManagementError('conflict', `conversation is already bound to topic ${existingBinding.topicId}`)
-      }
-    }
-    const conversationKey = requestedConversationKey ?? `local:topic:${id}`
     const description = optionalText(input.description)
     const defaultAgentId = optionalText(input.defaultAgentId)
     const tags = normalizeTags(input.tags)
     const topic: Topic = {
       id,
-      conversationKey,
       title,
       status: 'active',
       ...(description === undefined ? {} : { description }),
@@ -118,47 +108,15 @@ export class TopicManagementService {
       lastActiveAt: now,
     }
     await this.deps.topics.save(topic)
-    const events: SheDomainEvent[] = [{
+    await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'topic',
       aggregateId: topic.id,
       type: 'topic.created',
       occurredAt: now,
-      payload: {
-        topicId: topic.id,
-        ...(requestedConversationKey === undefined ? {} : { conversationKey: requestedConversationKey }),
-      },
-    }]
-    let binding: ConversationBinding | undefined
-    if (requestedConversationKey !== undefined) {
-      binding = {
-        id: this.deps.ids.next('binding'),
-        topicId: topic.id,
-        conversationKey: requestedConversationKey,
-        channel: 'local',
-        active: true,
-        createdAt: now,
-        lastSeenAt: now,
-      }
-      await this.deps.bindings.save(binding)
-      events.push({
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'topic',
-        aggregateId: topic.id,
-        type: 'conversation_binding.changed',
-        occurredAt: now,
-        payload: {
-          bindingId: binding.id,
-          topicId: topic.id,
-          conversationKey: binding.conversationKey,
-          channel: binding.channel,
-          active: true,
-        },
-      })
-    }
-    await this.deps.events.append(events)
+      payload: { topicId: topic.id },
+    }])
     return topic
-  
     })}
 
   async updateTopic(topicId: string, input: UpdateTopicRequest): Promise<Topic> {
@@ -180,7 +138,6 @@ export class TopicManagementService {
     const now = this.deps.clock.now()
     const persisted: Topic = {
       id: current.id,
-      conversationKey: current.conversationKey,
       title,
       status: input.status ?? current.status,
       ...(description === undefined ? {} : { description }),

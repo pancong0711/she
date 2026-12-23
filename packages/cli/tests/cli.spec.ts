@@ -178,7 +178,7 @@ describe('she CLI', () => {
     let submitted: Record<string, unknown> | undefined
     let listUrl = ''
     const snapshot = {
-      taskId: 'task-cli-1', topicId: 'topic-system-unfiled', workspaceId: 'ws-1',
+      taskId: 'task-cli-1', workspaceId: 'ws-1',
       seq: 1, status: 'queued', priority: 'interactive', risk: 'workspace-write',
       excerpt: 'do work', createdAt: 1, updatedAt: 1,
     }
@@ -208,7 +208,6 @@ describe('she CLI', () => {
           submitted = input as unknown as Record<string, unknown>
           return {
             task: { ...snapshot, taskId: 'task-cli-created' },
-            topicId: 'topic-system-unfiled',
             agentSessionId: 'session-cli-1',
             sessionMode: 'new',
             deduplicated: false,

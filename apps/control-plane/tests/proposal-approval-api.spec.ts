@@ -41,7 +41,6 @@ async function harness() {
     proposals,
     clock,
     ids,
-    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
   })
   const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
   const approvalService = new ApprovalService({ kernel })

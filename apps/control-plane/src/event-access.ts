@@ -9,11 +9,6 @@
 
 import type { ControlPlaneAuthContext, EventAuthorizationInput, EventStreamScope } from './server.js'
 
-export interface EventAccessTopic {
-  readonly id: string
-  readonly conversationKey: string
-}
-
 export interface EventAccessRoute {
   readonly connectorId?: string
   readonly conversationKey: string
@@ -54,14 +49,10 @@ export interface EventAccessConnector {
 }
 
 export interface EventAccessDeps {
-  readonly topics: {
-    get(topicId: string): Promise<EventAccessTopic | undefined>
-  }
   readonly entryRoutes: {
     listByConnector(connectorId: string): Promise<readonly EventAccessEntryRoute[]>
   }
   readonly routes: {
-    get(connectorId: string | undefined, conversationKey: string): Promise<EventAccessRoute | undefined>
     listAll(): Promise<readonly EventAccessRoute[]>
   }
   readonly tasks?: {
@@ -154,23 +145,18 @@ function entryRouteAllowsAuth(
 
 function legacyTopicAllowsAuth(
   auth: ControlPlaneAuthContext,
-  topic: EventAccessTopic,
+  topicId: string,
   connector: EventAccessConnector | undefined,
   entryRoutes: readonly EventAccessEntryRoute[],
   routes: readonly EventAccessRoute[],
 ): boolean {
   if (auth.kind !== 'connector' || auth.connectorId === undefined || auth.connectorId === '') return false
-  const userPrefix = auth.principalId === undefined
-    ? `connector:${encodeURIComponent(auth.connectorId)}:user:`
-    : `connector:${encodeURIComponent(auth.connectorId)}:user:${encodeURIComponent(auth.principalId)}:conversation:`
-  if (auth.principalId === undefined && topic.conversationKey.startsWith(userPrefix)) return true
-  if (auth.principalId !== undefined && topic.conversationKey.startsWith(userPrefix)) return true
-  if (entryRoutes.some(route => route.topicId !== undefined && route.topicId === topic.id && entryRouteAllowsAuth(auth, route, connector))) {
+  if (entryRoutes.some(route => route.topicId !== undefined && route.topicId === topicId && entryRouteAllowsAuth(auth, route, connector))) {
     return true
   }
   // ConversationRoute is authoritative for new records; Topic on the route is
   // only a label, so this fallback is limited to records that lack hard scope.
-  return routes.some(route => route.topicId !== undefined && route.topicId === topic.id && routeAllowsAuth(auth, route, connector))
+  return routes.some(route => route.topicId !== undefined && route.topicId === topicId && routeAllowsAuth(auth, route, connector))
 }
 
 export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandlers {
@@ -213,11 +199,8 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
       if (await authorizeTaskTree(auth, ancestorId, connector, routes, visited)) return true
     }
     if (!hasHardScope && task.topicId !== undefined) {
-      const topic = await deps.topics.get(task.topicId)
-      if (topic !== undefined) {
-        const entryRoutes = auth.connectorId === undefined ? [] : await deps.entryRoutes.listByConnector(auth.connectorId)
-        if (legacyTopicAllowsAuth(auth, topic, connector, entryRoutes, routes)) return true
-      }
+      const entryRoutes = auth.connectorId === undefined ? [] : await deps.entryRoutes.listByConnector(auth.connectorId)
+      if (legacyTopicAllowsAuth(auth, task.topicId, connector, entryRoutes, routes)) return true
     }
     return false
   }
@@ -252,13 +235,6 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
     if (topicId !== undefined) {
       const byTopic = candidates.find(route => route.topicId === topicId)
       if (byTopic !== undefined) return byTopic
-      if (auth.kind === 'connector' && auth.connectorId !== undefined && auth.principalId === undefined) {
-        const topic = await deps.topics.get(topicId)
-        if (topic !== undefined) {
-          const legacyRoute = await deps.routes.get(auth.connectorId, topic.conversationKey)
-          if (legacyRoute !== undefined) return legacyRoute
-        }
-      }
     }
     return undefined
   }
@@ -288,11 +264,8 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
       return true
     }
     if (input.topicId !== undefined) {
-      const topic = await deps.topics.get(input.topicId)
-      if (topic !== undefined) {
-        const entryRoutes = await deps.entryRoutes.listByConnector(auth.connectorId)
-        if (legacyTopicAllowsAuth(auth, topic, connector, entryRoutes, routes)) return true
-      }
+      const entryRoutes = await deps.entryRoutes.listByConnector(auth.connectorId)
+      if (legacyTopicAllowsAuth(auth, input.topicId, connector, entryRoutes, routes)) return true
     }
     return false
   }
@@ -313,18 +286,8 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
           conversationKey: route.conversationKey,
         }
       }
-      const topicId = input.topicId ?? task?.topicId
-      const topic = topicId === undefined ? undefined : await deps.topics.get(topicId)
-      if (topic !== undefined) {
-        const parsed = parsePrincipalConversationKey(topic.conversationKey)
-        const connectorId = auth.connectorId ?? parsed?.connectorId
-        const principalId = auth.principalId ?? parsed?.principalId
-        return {
-          ...(connectorId === undefined || connectorId === '' ? {} : { connectorId }),
-          ...(principalId === undefined || principalId === '' ? {} : { principalId }),
-          conversationKey: topic.conversationKey,
-        }
-      }
+      // No route could be resolved. Topic no longer stores a conversation key,
+      // so emit only the authenticated connector/principal metadata.
       if (auth.kind === 'connector' && auth.connectorId !== undefined) {
         return {
           connectorId: auth.connectorId,

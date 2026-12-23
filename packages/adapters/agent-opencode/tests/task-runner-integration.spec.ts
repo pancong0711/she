@@ -104,12 +104,10 @@ describe('OpenCode adapter + TaskRunner integration', () => {
     }, { defaultLeaseTtlMs: 10_000 })
 
     const submitted = await service.submit({
-      conversationKey: 'chat-integration',
-      workspaceKey: 'workspace-integration',
+      workspaceId: 'workspace-integration',
       request: 'implement the integration',
     })
     const result = await runner.runNext({
-      topicId: submitted.topic.id,
       ownerId: 'worker-integration',
       workspacePath: workspace,
     })

@@ -1,5 +1,7 @@
 # Topic 中心的可视化管理与执行模型
 
+> ⚠️ 历史设计文档（2026-11-27）。2026-12-23 Phase 4.1d 后，Topic 已降级为可选归类标签，不再承担执行、队列、权限、Team 或文件边界。当前口径见 `docs/TOPIC-SESSION-RELATION.md`、`docs/STORE-SQLITE.md` 与 `docs/20261223-Topic降级-Phase4.1d-Stage4-Contract收口与代码审核.md`。
+
 > 日期：2026-11-27
 > 状态：总体规划，先于实现
 > 目标读者：SHE 维护者、PWA/CLI/协议开发者

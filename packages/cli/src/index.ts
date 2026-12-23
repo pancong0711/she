@@ -642,7 +642,6 @@ async function main(): Promise<void> {
         ...(options.description === undefined ? {} : { description: options.description }),
         ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
         ...(tags === undefined ? {} : { tags }),
-        ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
       })
       output(options, 'topic.create', topic)
       return
@@ -931,8 +930,8 @@ async function main(): Promise<void> {
       if (options.prompt === undefined || options.prompt.trim() === '') {
         throw new SheClientError('invalid_request', 'task submit requires --prompt <text>')
       }
-      if (options.topic === undefined && options.conversation === undefined && options.workspace === undefined) {
-        throw new SheClientError('invalid_request', 'task submit requires --workspace <workspace-id>, --topic <topic-id> or --conversation <key>')
+      if (options.topic === undefined && options.workspace === undefined) {
+        throw new SheClientError('invalid_request', 'task submit requires --workspace <workspace-id> or --topic <topic-id>')
       }
       const sessionMode = options.mode === undefined
         ? (options.session === undefined ? 'new' : 'reuse')
@@ -943,7 +942,6 @@ async function main(): Promise<void> {
       const result = await client.submitTask({
         request: options.prompt,
         ...(options.topic === undefined ? {} : { topicId: options.topic }),
-        ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
         ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
         ...(options.agent === undefined ? {} : { agentId: options.agent }),
         ...(options.session === undefined ? {} : { agentSessionId: options.session }),

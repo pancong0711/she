@@ -20,7 +20,7 @@ class FixedClock {
 
 function topic(now: number): Topic {
   return {
-    id: 'topic-1', conversationKey: 'pwa:test', title: 'Project',
+    id: 'topic-1', title: 'Project',
     status: 'active',
     createdAt: now, updatedAt: now, lastActiveAt: now,
   }
@@ -46,7 +46,6 @@ function response(taskId: string): SubmitTaskResponse {
 }
 
 async function harness(overrides: {
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
   readonly workspaces?: InMemoryWorkspaceRepository
   readonly groups?: { get(id: string): Promise<{ readonly id: string } | undefined> }
   readonly workspaceIdForTopic?: (topic: { readonly id: string }) => Promise<string | undefined> | string | undefined
@@ -77,7 +76,6 @@ async function harness(overrides: {
       },
     },
     missedGraceMs: 60_000,
-    ...(overrides.ensureUnfiledTopicId === undefined ? {} : { ensureUnfiledTopicId: overrides.ensureUnfiledTopicId }),
     ...(overrides.workspaces === undefined ? {} : { workspaces: overrides.workspaces }),
     ...(overrides.groups === undefined ? {} : { groups: overrides.groups }),
     ...(overrides.workspaceIdForTopic === undefined ? {} : { workspaceIdForTopic: overrides.workspaceIdForTopic }),
@@ -282,15 +280,7 @@ describe('ScheduleService', () => {
   })
 
   it('allows attaching an archived Topic label on create and clears/updates scope for tags', async () => {
-    const { clock, service, topics, schedules } = await harness({
-      ensureUnfiledTopicId: () => 'topic-system-unfiled',
-    })
-    await topics.save({
-      ...topic(clock.now()),
-      id: 'topic-system-unfiled',
-      conversationKey: '__unfiled__',
-      title: '未归类',
-    })
+    const { clock, service, topics, schedules } = await harness()
     const secondTopic = { ...topic(clock.now()), id: 'topic-2', title: 'Other', status: 'archived' as const }
     await topics.save(secondTopic)
     const detail = await service.create({

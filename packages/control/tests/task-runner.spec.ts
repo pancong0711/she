@@ -191,6 +191,12 @@ function createHarness(
   const ids = new SequentialIdGenerator()
   const events = new InMemoryEventStore()
   const topics = new InMemoryTopicRepository()
+  // TaskRunner no longer depends on Topic for scheduling; tests that assert
+  // label snapshots use this shared optional label.
+  void topics.save({
+    id: 'topic-1', title: 'Test Topic', status: 'active',
+    createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+  })
   const tasks = new InMemoryTaskRepository()
   const artifacts = new InMemoryArtifactRepository()
   const requests = new InMemoryTaskRequestStore()
@@ -242,12 +248,11 @@ describe('TaskRunner', () => {
   it('runs a queued task through a fake agent to succeeded', async () => {
     const { service, runner, tasks, requests, leases, events, agentRuns } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'please do the thing',
     })
 
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.agentSessionId).toBe(`session-${submitted.topic.id}`)
     expect(result?.agentEvents.map(event => event.event.kind)).toEqual(['text-delta', 'turn-end'])
@@ -300,12 +305,11 @@ describe('TaskRunner', () => {
       },
     )
     const submitted = await service.submit({
-      conversationKey: 'chat-attachment',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'read the uploaded report',
       attachments: [attachment],
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(calls).toHaveLength(1)
     expect(agent.prompts[0]).toContain('[SHE task attachments]')
@@ -318,8 +322,7 @@ describe('TaskRunner', () => {
   it('fails the task when attachments exist but no materializer is configured', async () => {
     const { service, runner } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-attachment-missing',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'read the uploaded report',
       attachments: [{
         id: 'att-00000000-0000-0000-0000-000000000002',
@@ -329,7 +332,7 @@ describe('TaskRunner', () => {
         source: 'upload',
       }],
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error?.message).toContain('no attachment materializer')
   })
@@ -337,11 +340,10 @@ describe('TaskRunner', () => {
   it('persists structured permission-request events for control-plane handling', async () => {
     const { service, runner, events } = createHarness('permission-request', undefined, async () => undefined)
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'run a permissioned tool',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     const page = await events.readAfter(null)
     const permissionEvent = page.events.find(item => item.event.type === 'task.agent_event'
@@ -365,11 +367,10 @@ describe('TaskRunner', () => {
       seen.push(input.event.requestId)
     })
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'permission callback',
     })
-    await expect(runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })).resolves.toMatchObject({
+    await expect(runner.runNext({ ownerId: 'worker-1' })).resolves.toMatchObject({
       finalStatus: 'succeeded',
     })
     expect(seen).toEqual(['permission-1'])
@@ -378,11 +379,10 @@ describe('TaskRunner', () => {
       throw new Error('approval persistence failed')
     })
     const second = await failing.service.submit({
-      conversationKey: 'chat-2',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'failing permission callback',
     })
-    await expect(failing.runner.runNext({ topicId: second.topic.id, ownerId: 'worker-1' })).resolves.toMatchObject({
+    await expect(failing.runner.runNext({ ownerId: 'worker-1' })).resolves.toMatchObject({
       finalStatus: 'failed',
     })
   })
@@ -390,13 +390,11 @@ describe('TaskRunner', () => {
   it('reports the claim before agent execution starts', async () => {
     const { service, runner } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'claim callback',
     })
     let claimedTaskId: string | undefined
     const result = await runner.runNext({
-      topicId: submitted.topic.id,
       ownerId: 'worker-1',
       onClaim: task => { claimedTaskId = task.id },
     })
@@ -409,11 +407,10 @@ describe('TaskRunner', () => {
     cleanup.push(async () => rm(workspace, { recursive: true, force: true }))
     const { service, runner, artifacts, events } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'write a report',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1', workspacePath: workspace })
+    const result = await runner.runNext({ ownerId: 'worker-1', workspacePath: workspace })
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.reportArtifactId).toBeTruthy()
     const list = await artifacts.listByTask(submitted.task.id)
@@ -439,12 +436,11 @@ describe('TaskRunner', () => {
   it('marks the task failed and releases its lease when the adapter throws', async () => {
     const { service, runner, tasks, requests, leases } = createHarness('throw')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'fail this task',
     })
 
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error).toMatchObject({ code: 'agent_error' })
     expect((await tasks.get(submitted.task.id))?.status).toBe('failed')
@@ -455,12 +451,11 @@ describe('TaskRunner', () => {
   it('turns an agent error event into a failed task', async () => {
     const { service, runner } = createHarness('error-event')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'return an error',
     })
 
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error).toMatchObject({ code: 'internal', message: 'fake model failed' })
   })
@@ -468,12 +463,11 @@ describe('TaskRunner', () => {
   it('fails closed when prompt stream ends without turn-end', async () => {
     const { service, runner } = createHarness('no-turn-end')
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'forget to end',
     })
 
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error?.code).toBe('turn_end_missing')
   })
@@ -486,11 +480,10 @@ describe('TaskRunner', () => {
       async () => '[SHE host Team context]\n- Secretary A | secretary-a | secretary\n[/SHE host Team context]',
     )
     const submitted = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'who is in my team?',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(agent.prompts).toEqual([
       '[SHE host Team context]\n- Secretary A | secretary-a | secretary\n[/SHE host Team context]\n\nwho is in my team?',
@@ -517,11 +510,15 @@ describe('TaskRunner', () => {
       ...deps,
       resolveAgent: async () => ({ agent, agentPreset: 'minimal' }),
     }, { defaultLeaseTtlMs: 100 })
+    await topics.save({
+      id: 'topic-1', title: 'Test Topic', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+    })
 
     const first = await service.submit({
-      conversationKey: 'chat-1', workspaceKey: 'workspace-1', request: 'first task', agentId: 'fake',
+      topicId: 'topic-1', workspaceId: 'workspace-1', request: 'first task', agentId: 'fake',
     })
-    const firstRun = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    const firstRun = await runner.runNext({ ownerId: 'worker-1', workspacePath: '/workspace' })
     expect(agent.createdSpecs[0]?.agentPreset).toBe('minimal')
     const sessionId = firstRun?.task.agentSessionId
     expect(sessionId).toBeTruthy()
@@ -533,7 +530,7 @@ describe('TaskRunner', () => {
       agentSessionId: sessionId!,
       sessionMode: 'reuse',
     })
-    await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    await runner.runNext({ ownerId: 'worker-1', workspacePath: '/workspace' })
     // A resumed runtime session keeps its original composition; no new preset
     // is applied at resume time.
     expect(agent.createdSpecs).toHaveLength(1)
@@ -562,7 +559,6 @@ describe('TaskRunner', () => {
 
     await topics.save({
       id: 'topic-preset',
-      conversationKey: 'chat-preset',
       title: 'Preset topic',
       status: 'active',
       createdAt: 1_000,
@@ -582,13 +578,13 @@ describe('TaskRunner', () => {
     })
     await service.submit({
       topicId: 'topic-preset',
-      workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'use fixed mode',
       agentId: 'fake',
       agentSessionId: 'session-preset',
       sessionMode: 'reuse',
     })
-    await runner.runNext({ topicId: 'topic-preset', ownerId: 'worker-1', workspacePath: '/workspace' })
+    await runner.runNext({ ownerId: 'worker-1', workspacePath: '/workspace' })
     expect(agent.createdSpecs).toHaveLength(1)
     expect(agent.createdSpecs[0]?.agentPreset).toBe('minimal')
   })
@@ -607,11 +603,15 @@ describe('TaskRunner', () => {
     const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, sessions }
     const service = new TaskService(deps)
     const runner = new TaskRunner({ ...deps, agent }, { defaultLeaseTtlMs: 100 })
+    await topics.save({
+      id: 'topic-1', title: 'Test Topic', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+    })
 
     const first = await service.submit({
-      conversationKey: 'chat-1', workspaceKey: 'workspace-1', request: 'first task', agentId: 'fake',
+      topicId: 'topic-1', workspaceId: 'workspace-1', request: 'first task', agentId: 'fake',
     })
-    const firstRun = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    const firstRun = await runner.runNext({ ownerId: 'worker-1', workspacePath: '/workspace' })
     const sessionId = firstRun?.task.agentSessionId
     expect(sessionId).toBeTruthy()
     const session = await sessions.get(sessionId!)
@@ -625,7 +625,7 @@ describe('TaskRunner', () => {
       agentSessionId: sessionId!,
       sessionMode: 'reuse',
     })
-    await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    await runner.runNext({ ownerId: 'worker-1', workspacePath: '/workspace' })
     expect(agent.resumedSessions).toEqual([`session-${sessionId}`])
     expect(agent.createdSessions).toEqual([sessionId])
     expect(await sessions.listByTopic(first.topic.id)).toHaveLength(1)
@@ -636,13 +636,12 @@ describe('TaskRunner', () => {
   it('writes a durable task.report to the requesting secretary when a worker finishes', async () => {
     const { service, runner, communications, events } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-report',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'please report back',
       agentId: 'worker-1',
       createdByAgentId: 'secretary-1',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.lastReportMessageId).toBeTruthy()
     const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
@@ -667,8 +666,7 @@ describe('TaskRunner', () => {
   it('reuses an existing terminal task.report instead of enqueuing a duplicate result', async () => {
     const { service, runner, communications, tasks } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-report-dedupe',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'please report back once',
       agentId: 'worker-1',
       createdByAgentId: 'secretary-1',
@@ -688,7 +686,7 @@ describe('TaskRunner', () => {
       state: 'queued',
       attempt: 0,
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.lastReportMessageId).toBe('existing-report')
     const reports = await communications.list({ taskId: submitted.task.id, limit: 10 })
@@ -704,12 +702,11 @@ describe('TaskRunner', () => {
       await fn()
     })
     const submitted = await service.submit({
-      conversationKey: 'chat-lock',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'lock this turn',
       agentId: 'worker-agent',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(calls).toEqual(['worker-agent'])
   })
@@ -722,13 +719,12 @@ describe('TaskRunner', () => {
       await fn()
     })
     const submitted = await service.submit({
-      conversationKey: 'chat-session-lock',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'lock this session',
       agentId: 'worker-agent',
       agentSessionId: 'session-lock-1',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(sessionIds).toEqual(['session-lock-1'])
   })
@@ -736,13 +732,12 @@ describe('TaskRunner', () => {
   it('stops a task at needs_attention and preserves the request for clarification', async () => {
     const { service, runner, tasks, requests, communications } = createHarness('input-required')
     const submitted = await service.submit({
-      conversationKey: 'chat-help',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'needs help',
       agentId: 'worker-1',
       createdByAgentId: 'secretary-1',
     })
-    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('needs_attention')
     expect(result?.task.lastReportMessageId).toBeTruthy()
     expect(await requests.get(submitted.task.id)).toContain('needs help')
@@ -757,19 +752,17 @@ describe('TaskRunner', () => {
 
   it('returns undefined when the queue is empty', async () => {
     const { runner } = createHarness()
-    expect(await runner.runNext({ topicId: 'missing', ownerId: 'worker-1' })).toBeUndefined()
+    expect(await runner.runNext({ ownerId: 'worker-1' })).toBeUndefined()
   })
 
   it('always injects task, topic and SHE session metadata for Team MCP', async () => {
     const { service, runner, agent } = createHarness('success')
     const submitted = await service.submit({
-      conversationKey: 'chat-metadata',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'delegate this',
       agentId: 'fake',
     })
     const result = await runner.runNext({
-      topicId: submitted.topic.id,
       ownerId: 'worker-1',
       promptMetadata: {
         taskId: 'spoofed-task',
@@ -783,9 +776,39 @@ describe('TaskRunner', () => {
     expect(agent.promptRequests[0]?.metadata).toEqual({
       taskId: submitted.task.id,
       topicId: submitted.topic.id,
+      workspaceId: 'workspace-1',
       agentSessionId: result?.task.agentSessionId,
       teamRole: 'coordinator',
     })
+  })
+
+
+  it('scopes Team-only session reuse to the task TeamGroup metadata', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const { service, runner, agent, tasks } = createHarness(
+      'success', undefined, undefined, undefined, undefined, { sessions },
+    )
+    await sessions.save({
+      id: 'session-team-a', agentId: 'fake', adapterId: 'fake', workspaceKey: 'default',
+      externalSessionId: 'ext-team-a', state: 'idle', createdAt: 1_000, updatedAt: 1_000,
+      metadata: { teamGroupId: 'team-a' },
+    })
+    await sessions.save({
+      id: 'session-team-b', agentId: 'fake', adapterId: 'fake', workspaceKey: 'default',
+      externalSessionId: 'ext-team-b', state: 'idle', createdAt: 1_000, updatedAt: 9_000,
+      metadata: { teamGroupId: 'team-b' },
+    })
+    const submitted = await service.submit({
+      teamGroupId: 'team-a',
+      request: 'reuse the Team A session',
+      agentId: 'fake',
+      sessionMode: 'reuse',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(result?.task.agentSessionId).toBe('session-team-a')
+    expect(agent.resumedSessions).toEqual(['ext-team-a'])
+    expect(await tasks.get(submitted.task.id)).toMatchObject({ agentSessionId: 'session-team-a' })
   })
 
 })
@@ -799,13 +822,12 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
       { sessions, allowedTeamToolsForAgent: async () => allowedTools },
     )
     const first = await service.submit({
-      conversationKey: 'chat-surface',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'first task',
       agentId: 'agent-fake',
       sessionMode: 'new',
     })
-    const firstResult = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1' })
+    const firstResult = await runner.runNext({ ownerId: 'worker-1' })
     expect(firstResult?.finalStatus).toBe('succeeded')
     expect(agent.createdSpecs.at(-1)?.allowedTeamTools).toEqual(allowedTools)
     const sheSessionId = (await tasks.get(first.task.id))?.agentSessionId
@@ -818,7 +840,7 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
       agentSessionId: sheSessionId!,
       sessionMode: 'reuse',
     })
-    const secondResult = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1' })
+    const secondResult = await runner.runNext({ ownerId: 'worker-1' })
     expect(secondResult?.finalStatus).toBe('succeeded')
     expect(agent.resumedSessions).toHaveLength(1)
     expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: allowedTools }])
@@ -844,13 +866,12 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
       resolveResumePrompt: async () => firstTurn ? undefined : '[resumed] reply content',
     })
     const submitted = await service.submit({
-      conversationKey: 'chat-wait',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1', workspaceId: 'workspace-1',
       request: 'send request and wait',
       agentId: 'fake',
       createdByAgentId: 'coordinator-1',
     })
-    const first = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const first = await runner.runNext({ ownerId: 'worker-1' })
     expect(first?.finalStatus).toBe('waiting_reply')
     expect((await tasks.get(submitted.task.id))?.status).toBe('waiting_reply')
     // No terminal report is emitted while waiting.
@@ -860,7 +881,7 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
     // Simulate the control path resolving the reply: waiting_reply -> ready.
     await service.transitionTask(submitted.task.id, 'ready', 'reply_received')
     firstTurn = false
-    const resumed = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    const resumed = await runner.runNext({ ownerId: 'worker-1' })
     expect(resumed?.finalStatus).toBe('succeeded')
     expect(agent.prompts.at(-1)).toContain('[resumed] reply content')
     expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')

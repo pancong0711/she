@@ -1,25 +1,23 @@
 /** Concurrent host/sandbox agent task worker. */
 
 import type { GatewayWorkerHealth } from '@she/protocol'
-import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
+import { TaskRunner, type ResolvedTaskAgent, type TaskRunnerDeps } from '@she/control'
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import type { AgentRunRepository, AgentSessionRepository, CommunicationRepository, Task, Topic } from '@she/core'
 import type { AgentModelRef } from '@she/protocol'
 import type { TaskCancellationRegistry } from './task-cancellation.js'
 
 export interface TaskWorkerOptions {
-  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository; readonly agentRuns?: AgentRunRepository; readonly communications?: CommunicationRepository }
+  readonly deps: TaskRunnerDeps & { readonly sessions?: AgentSessionRepository; readonly agentRuns?: AgentRunRepository; readonly communications?: CommunicationRepository }
   readonly agent?: OpenCodeAgentAdapter
   readonly resolveAgent?: (task: Task, topic: Topic | undefined) => Promise<ResolvedTaskAgent>
   readonly workspacePath: string
   readonly pollIntervalMs: number
   readonly leaseTtlMs?: number
   readonly model?: AgentModelRef
-  /** Number of independent claim loops. Both queues enforce session serialization. */
+  /** Number of independent claim loops. TaskQueue enforces session serialization. */
   readonly concurrency?: number
-  /** Legacy per-Topic queue or global scope-based TaskQueue v2. Defaults to v2. */
-  readonly queueMode?: 'legacy' | 'v2'
-  /** Serialize active non-read-only tasks sharing a WorkspaceId in v2 mode. */
+  /** Serialize active non-read-only tasks sharing a WorkspaceId. */
   readonly workspaceWriteLock?: boolean
   readonly cancellations?: TaskCancellationRegistry
   /** Shared per-agent + per-AgentSession turn lock with inbox delivery. */
@@ -50,10 +48,8 @@ export class TaskWorker {
   private readonly runner: TaskRunner
   private readonly controller = new AbortController()
   private readonly concurrency: number
-  private readonly queueMode: 'legacy' | 'v2'
   private readonly activeTaskIds = new Set<string>()
   private loopPromises: Promise<void>[] = []
-  private topicCursor = 0
   private state: GatewayWorkerHealth['state'] = 'idle'
   private lastTaskId: string | undefined
   private lastError: string | undefined
@@ -65,7 +61,6 @@ export class TaskWorker {
       throw new Error('worker concurrency must be an integer between 1 and 32')
     }
     this.concurrency = concurrency
-    this.queueMode = options.queueMode ?? 'v2'
     this.runner = new TaskRunner(
       {
         ...options.deps,
@@ -129,7 +124,7 @@ export class TaskWorker {
   }
 
   private recordClaim(task: Task): void {
-    this.options.diagnostics?.increment(this.queueMode === 'v2' ? 'v2_queue_claims' : 'legacy_queue_claims')
+    this.options.diagnostics?.increment('v2_queue_claims')
     this.options.cancellations?.begin(task.id)
     this.activeTaskIds.add(task.id)
     this.state = 'running'
@@ -146,7 +141,7 @@ export class TaskWorker {
     this.updatedAt = Date.now()
   }
 
-  private async claimNextV2(ownerId: string): Promise<Task | undefined> {
+  private async claimNext(ownerId: string): Promise<Task | undefined> {
     const result = await this.runner.runNext({
       ownerId,
       workspacePath: this.options.workspacePath,
@@ -158,39 +153,12 @@ export class TaskWorker {
     return result.task
   }
 
-  private async claimNextLegacy(ownerId: string): Promise<Task | undefined> {
-    const topics = this.options.deps.topics.listActive !== undefined
-      ? await this.options.deps.topics.listActive()
-      : (await this.options.deps.topics.listAll()).filter(topic => topic.status === 'active')
-    const start = topics.length === 0 ? 0 : this.topicCursor % topics.length
-    for (let offset = 0; offset < topics.length; offset += 1) {
-      if (this.controller.signal.aborted) break
-      const topicIndex = (start + offset) % topics.length
-      const topic = topics[topicIndex]!
-      if (topic.status !== 'active') continue
-      const result = await this.runner.runNext({
-        topicId: topic.id,
-        ownerId,
-        workspacePath: this.options.workspacePath,
-        ...(this.options.model === undefined ? {} : { model: this.options.model }),
-        onClaim: task => this.recordClaim(task),
-      })
-      if (result === undefined) continue
-      this.topicCursor = topics.length === 0 ? 0 : (topicIndex + 1) % topics.length
-      this.recordResult(result.task)
-      return result.task
-    }
-    return undefined
-  }
-
   private async loop(index: number): Promise<void> {
     const ownerId = `control-plane-worker-${String(index)}`
     while (!this.controller.signal.aborted) {
       let worked = false
       try {
-        const task = this.queueMode === 'v2'
-          ? await this.claimNextV2(ownerId)
-          : await this.claimNextLegacy(ownerId)
+        const task = await this.claimNext(ownerId)
         worked = task !== undefined
       } catch (error) {
         this.state = 'error'

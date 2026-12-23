@@ -411,7 +411,7 @@ async function loadSessions(autoSelect = autoSelectSession): Promise<void> {
       ? await loadAgentSessions({ workspaceId: activeWorkspaceId.value })
       : tagTopicId.value !== ''
         ? await loadAgentSessions({ topicId: tagTopicId.value })
-        : await loadAgentSessions({ agentId: selectedAgentId.value, conversationKey: 'pwa:local' })
+        : []
 
     const requested = props.initialSessionId
     if (requested !== undefined && requested !== '' && sessions.value.some(session => session.id === requested)) {

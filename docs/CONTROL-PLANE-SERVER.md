@@ -85,7 +85,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/tasks/:id` | Task 详情、session、artifact、事件时间线 |
 | POST | `/v1/tasks/:id/cancel` | 取消 queued/running Task |
 | POST | `/v1/tasks/:id/retry` | 重试为新的 Task |
-| GET | `/v1/sessions` | 按 topicId/agentId/conversationKey 查询 AgentSession |
+| GET | `/v1/sessions` | 按 workspaceId/topicId/agentId 查询；conversationKey 经 ConversationRoute 解析 |
 | GET | `/v1/artifacts?taskId=...` | 任务报告/产物元数据 |
 | GET | `/v1/artifacts/:id/download` | 下载任务报告/产物 |
 | GET/POST | `/v1/shared-workspaces` | 列出/创建 broker 共享目录 |

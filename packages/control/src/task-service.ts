@@ -45,13 +45,10 @@ export class TaskServiceError extends Error {
 export interface SubmitTaskInput {
   /** Optional Topic label. Omitted for Workspace/Team/Session scoped tasks. */
   readonly topicId?: string
-  /** Legacy conversation key; only used to resolve or auto-create a Topic label. */
-  readonly conversationKey?: string
   /** Hard project/file scope. */
   readonly workspaceId?: string
   /** Explicit Workspace write intent; omitted keeps workspace-root behavior. */
   readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
-  readonly workspaceKey?: string
   readonly request: string
   readonly title?: string
   readonly attachments?: readonly AttachmentRef[]
@@ -133,12 +130,12 @@ export class TaskService {
     const request = input.request
     if (request.trim() === '') throw new TaskServiceError('invalid_request', 'task request must not be empty')
     const explicitTopicId = input.topicId?.trim() || undefined
-    const conversationKey = input.conversationKey?.trim() || ''
     const explicitWorkspaceId = input.workspaceId?.trim() || undefined
     const explicitTeamGroupId = input.teamGroupId?.trim() || undefined
-    if (explicitTopicId === undefined && conversationKey === '' && explicitWorkspaceId === undefined
-      && explicitTeamGroupId === undefined) {
-      throw new TaskServiceError('invalid_request', 'topicId, workspaceId, teamGroupId or conversationKey is required')
+    const explicitParentTaskId = input.parentTaskId?.trim() || undefined
+    if (explicitTopicId === undefined && explicitWorkspaceId === undefined
+      && explicitTeamGroupId === undefined && explicitParentTaskId === undefined) {
+      throw new TaskServiceError('invalid_request', 'workspaceId, topicId, teamGroupId or parentTaskId is required')
     }
 
     const idempotencyKey = input.idempotencyKey?.trim() || undefined
@@ -158,43 +155,11 @@ export class TaskService {
     }
 
     const now = this.deps.clock.now()
-    let topic = explicitTopicId !== undefined
-      ? await this.deps.topics.get(explicitTopicId)
-      : (conversationKey === '' || explicitWorkspaceId !== undefined
-          ? undefined
-          : await this.deps.topics.findActiveByConversation(conversationKey))
+    const topic = explicitTopicId === undefined ? undefined : await this.deps.topics.get(explicitTopicId)
     if (explicitTopicId !== undefined && topic === undefined) {
       throw new TaskServiceError('not_found', `topic not found: ${explicitTopicId}`)
     }
-    const workspaceKey = input.workspaceKey?.trim() || ''
     const events: Parameters<EventStore['append']>[0][number][] = []
-    if (topic === undefined && conversationKey !== '' && explicitWorkspaceId === undefined) {
-      // Legacy conversationKey-only callers retain automatic Topic creation
-      // until Phase 4 removes the legacy queue and entry path. Workspace-scoped
-      // callers never create a Topic implicitly.
-      if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
-      topic = {
-        id: this.deps.ids.next('topic'),
-        conversationKey,
-        title: input.title?.trim() || excerptTwenty(request),
-        status: 'active',
-        createdAt: now,
-        updatedAt: now,
-        lastActiveAt: now,
-      }
-      await this.deps.topics.save(topic)
-      events.push({
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'topic',
-        aggregateId: topic.id,
-        type: 'topic.created',
-        occurredAt: now,
-        payload: {
-          topicId: topic.id,
-          conversationKey,
-        },
-      })
-    }
 
     const seq = await this.deps.tasks.nextSeq(topic?.id)
     const existingTasks = topic === undefined ? [] : await this.deps.tasks.listByTopic(topic.id)
@@ -305,13 +270,6 @@ export class TaskService {
 
   async getTopic(topicId: string): Promise<Topic | undefined> {
     return this.deps.topics.get(topicId)
-  }
-
-  async listTasks(conversationKey: string): Promise<readonly Task[]> {
-    const topics = await this.deps.topics.listByConversation(conversationKey)
-    const result: Task[] = []
-    for (const topic of topics) result.push(...(await this.deps.tasks.listByTopic(topic.id)))
-    return result
   }
 
   async cancelTask(taskId: string, reason?: string): Promise<CancelTaskResult> {

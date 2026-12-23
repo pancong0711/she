@@ -14,16 +14,20 @@
 
 ```text
 TaskService.submit()
-  → TopicQueue.claimNext()
+  → TaskQueue.claimNext()          # Session / Agent / Workspace 硬屏障
   → TaskRequestStore.get()
   → AgentAdapter.createSession()
   → TaskService: dispatching → submitted
   → TaskService: submitted → running
   → AgentAdapter.prompt() 事件流
   → TaskService: running → succeeded/failed/interrupted
-  → TopicQueue.releaseLease()
+  → TaskQueue.releaseLease()
   → TaskRequestStore.delete()
 ```
+
+Topic 仅作为可选标签快照，不再参与 claim、串行、权限或 Session 复用范围。
+TaskRunner 复用 Session 时只按 Workspace / AgentSession / TeamGroup metadata
+过滤，不接受跨 Workspace 或跨 Team 的 Session。
 
 它不是新的状态源；所有任务状态迁移仍由 `TaskService` 完成。
 

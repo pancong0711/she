@@ -1,6 +1,6 @@
 # Topic、AgentSession 与 Task 的关系
 
-> 日期：2026-11-30（2026-12-23 Topic 降级 Phase 4.1c 后更新）
+> 日期：2026-11-30（2026-12-23 Topic 降级 Phase 4.1d 后更新）
 > 关联：`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`、`docs/TOPIC-MANAGEMENT-API.md`、`docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`
 > 注：Topic 已降级为可选归类标签；AgentSession 与 Task 的硬范围是 Workspace/Team/TaskTree，Session 查询主键是 `workspaceId` / `agentSessionId`。新写入未选标签时 `topicId` 为空，不再写隐藏占位。
 
@@ -9,12 +9,14 @@
 Topic **不保存单个 `sessionId`**。一个 Topic 可以关联多个 AgentSession：
 
 ```text
-ConversationBinding(conversationKey)
-        ↓
+ConversationRoute(connectorId, conversationKey)
+        ↓ 可选 topicId 标签
       Topic 1 ───── N AgentSession
                        ↓
                      Task
 ```
+
+ConversationBinding 仅保留为显式外部入口映射；它不再自动创建或解析 Topic。
 
 原因：
 
@@ -30,7 +32,6 @@ ConversationBinding(conversationKey)
 ```ts
 Topic {
   id
-  conversationKey   // legacy 查找键，Stage 4 删除
   title
   status
   description?
@@ -40,7 +41,7 @@ Topic {
 }
 ```
 
-`defaultAgentId` 只决定默认 Agent，不决定默认 Session。`displayNo/workspaceKey/activeTaskId/concurrencyPolicy` 已在 Phase 4.1c 删除，Topic 不再承载队列或并发策略。
+`defaultAgentId` 只决定默认 Agent，不决定默认 Session。`displayNo/workspaceKey/activeTaskId/concurrencyPolicy` 已在 Phase 4.1c 删除，`conversationKey` 已在 Phase 4.1d 删除；Topic 只保留标签元数据。
 
 ### AgentSession
 
@@ -93,7 +94,7 @@ PWA Chat 提交：
 `TaskSubmissionService`：
 
 1. 优先按显式 `workspaceId` / `teamGroupId` / `parentTaskId` 解析硬范围；`topicId` 仅作可选标签；
-2. 仅在旧 `conversationKey`-only 且无 Workspace 的兼容入口中自动建 Topic；Workspace/Team 范围未选标签时保存 `topicId = null`；
+2. `conversationKey`-only 不再自动创建 Topic，也不作为执行范围；缺少 Workspace/Topic 标签/Team/TaskTree 时拒绝提交。Workspace/Team 范围未选标签时保存 `topicId = null`；
 3. 校验显式 `agentSessionId` 优先属于同一 Workspace，只有双方都无 Workspace 时才用 Topic 标签作 legacy fallback；
 4. 没有显式 session 时：
    - `new`：创建新的 AgentSession；
@@ -113,6 +114,7 @@ Worker 执行时：
 GET /v1/topics/:id
 GET /v1/sessions?workspaceId=...&agentId=...
 GET /v1/sessions?topicId=...                  # 兼容：Topic 仅作标签筛选
+GET /v1/sessions?conversationKey=...          # 经 ConversationRoute 解析 Workspace/Session
 GET /v1/tasks/:id
 ```
 

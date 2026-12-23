@@ -101,11 +101,6 @@ export interface DomainError {
  */
 export interface Topic {
   readonly id: TopicId
-  /**
-   * @deprecated Legacy conversation lookup key retained until legacy
-   * conversationKey-only auto-creation is removed in TP4.1 Stage 4.
-   */
-  readonly conversationKey: string
   readonly title: string
   readonly status: TopicStatus
   /** Optional label metadata. */

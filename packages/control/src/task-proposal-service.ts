@@ -15,8 +15,6 @@ export interface TaskProposalServiceOptions {
   readonly ids: IdGenerator
   /** Optional dual-write resolver for additive TaskProposal.workspaceId. */
   readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** @deprecated Topic labels are optional; no placeholder is written. */
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface TaskProposalScopeQuery {

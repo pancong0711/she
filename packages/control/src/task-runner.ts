@@ -29,10 +29,10 @@ import {
   type TaskTransitionPatch,
   type Topic,
   type UnitOfWork,
+  type LeaseRepository,
 } from '@she/core'
 import { TaskService, type TaskServiceDeps } from './task-service.js'
-import { TopicQueue, type TopicQueueDeps, type TopicQueueOptions } from './topic-queue.js'
-import { TaskQueue } from './task-queue.js'
+import { TaskQueue, type TaskQueueOptions } from './task-queue.js'
 
 /** One task attachment materialized where the target Agent can read it. */
 export interface PreparedTaskAttachment {
@@ -56,7 +56,8 @@ export interface ResolvedTaskAgent {
   readonly ignoreDefaultModel?: boolean
 }
 
-export interface TaskRunnerDeps extends TopicQueueDeps {
+export interface TaskRunnerDeps extends TaskServiceDeps {
+  readonly leases: LeaseRepository
   /** Single-adapter mode used by tests and legacy callers. */
   readonly agent?: AgentAdapter
   /** Per-task runtime resolution used by multi-agent workers. */
@@ -116,12 +117,6 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
 }
 
 export interface RunNextInput {
-  /**
-   * Legacy TopicQueue mode: restrict claims to one active Topic. Omit this
-   * field to use the global scope-based TaskQueue (v2), where Topic is only a
-   * tag snapshot and never gates execution.
-   */
-  readonly topicId?: string
   readonly ownerId: string
   readonly leaseTtlMs?: number
   readonly model?: AgentModelRef
@@ -133,14 +128,14 @@ export interface RunNextInput {
 
 export interface RunNextResult {
   readonly task: Task
-  /** Present when the legacy Topic row exists; never required in v2 mode. */
+  /** Present when the optional Topic label row exists; never required. */
   readonly topic: Topic | undefined
   readonly agentSession: AgentSessionRef | undefined
   readonly agentEvents: readonly AgentEventEnvelope[]
   readonly finalStatus: Task['status']
 }
 
-export interface TaskRunnerOptions extends TopicQueueOptions {
+export interface TaskRunnerOptions extends TaskQueueOptions {
   /** Serialize active non-read-only tasks that share a WorkspaceId. */
   readonly workspaceWriteLock?: boolean
 }
@@ -181,7 +176,6 @@ export function taskAttachmentPromptContext(attachments: readonly PreparedTaskAt
  */
 export class TaskRunner {
   private readonly taskService: TaskService
-  private readonly queue: TopicQueue
   private readonly taskQueue: TaskQueue
 
   constructor(
@@ -189,7 +183,6 @@ export class TaskRunner {
     options: TaskRunnerOptions = {},
   ) {
     this.taskService = new TaskService(deps)
-    this.queue = new TopicQueue(deps, options)
     this.taskQueue = new TaskQueue(deps, {
       ...(options.defaultLeaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.defaultLeaseTtlMs }),
       ...(options.workspaceWriteLock === undefined ? {} : { workspaceWriteLock: options.workspaceWriteLock }),
@@ -201,20 +194,17 @@ export class TaskRunner {
   }
 
   /**
-   * Claim and execute the next task for a topic.
-   * Returns `undefined` when there is no claimable task.
+   * Claim and execute the next eligible task from the global scope-based
+   * TaskQueue. Topic is only a tag snapshot and never gates execution.
    */
   async runNext(input: RunNextInput): Promise<RunNextResult | undefined> {
-    const queueOptions = {
+    const claimed = await this.taskQueue.claimNext({
       ownerId: input.ownerId,
       ...(input.leaseTtlMs === undefined ? {} : { leaseTtlMs: input.leaseTtlMs }),
       ...(this.deps.agentConcurrencyLimit === undefined ? {} : { agentConcurrencyLimit: this.deps.agentConcurrencyLimit }),
       ...(this.deps.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: this.deps.reserveAgentSlot }),
       ...(this.deps.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: this.deps.releaseAgentSlot }),
-    }
-    const claimed = input.topicId === undefined
-      ? await this.taskQueue.claimNext(queueOptions)
-      : await this.queue.claimNext({ ...queueOptions, topicId: input.topicId })
+    })
     if (claimed === undefined) return undefined
     input.onClaim?.(claimed.task)
 
@@ -304,7 +294,7 @@ export class TaskRunner {
 
         const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
         const timer = setInterval(() => {
-          void this.queue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
+          void this.taskQueue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
             if (heartbeatFailure === undefined) {
               heartbeatFailure = toDomainError(error, 'lease_heartbeat_failed')
             }
@@ -403,7 +393,7 @@ export class TaskRunner {
       }
     } finally {
       try {
-        await this.queue.releaseLease(claimed.lease.id, input.ownerId)
+        await this.taskQueue.releaseLease(claimed.lease.id, input.ownerId)
       } catch {
         // Recovery will reclaim an orphaned lease if the owner was lost.
       }
@@ -663,13 +653,18 @@ export class TaskRunner {
         throw new Error(`agent session ${session.id} belongs to another workspace`)
       }
     } else if (task.sessionMode === 'reuse' || task.sessionMode === 'resume') {
-      const candidates = (task.workspaceId !== undefined && sessions.listByWorkspace !== undefined
-        ? await sessions.listByWorkspace(task.workspaceId)
+      const taskWorkspaceId = task.workspaceId?.trim() || undefined
+      const taskTeamGroupId = task.teamGroupId?.trim() || undefined
+      const candidates = (taskWorkspaceId !== undefined && sessions.listByWorkspace !== undefined
+        ? await sessions.listByWorkspace(taskWorkspaceId)
         : scopeTopicId !== undefined
           ? await sessions.listByTopic(scopeTopicId)
           : await sessions.listByAgent(surfaceAgentId))
         .filter(item => item.agentId === runtime.agentId && item.state !== 'closed')
-        .filter(item => task.workspaceId === undefined || item.workspaceId === undefined || item.workspaceId === task.workspaceId)
+        // Workspace is a hard boundary. A Team-only task without a Workspace
+        // must not silently reuse a Session from another Team.
+        .filter(item => taskWorkspaceId === undefined || item.workspaceId === taskWorkspaceId)
+        .filter(item => taskTeamGroupId === undefined || item.metadata?.teamGroupId === taskTeamGroupId)
         .sort((left, right) => right.updatedAt - left.updatedAt)
       session = candidates[0]
     }

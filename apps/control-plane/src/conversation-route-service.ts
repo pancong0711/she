@@ -20,10 +20,8 @@ export interface ConversationRouteServiceDeps {
   readonly clock: Clock
   readonly ids?: IdGenerator
   readonly events?: EventStore
-  /** Optional dual-write resolver for additive ConversationRoute.workspaceId. */
+  /** Optional compatibility resolver for routes that still supply only a Topic label. */
   readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** @deprecated Topic labels are optional; no placeholder is written. */
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface RememberConversationRouteInput {
@@ -100,14 +98,9 @@ export class ConversationRouteService {
     if (agentId === '') throw new TopicManagementError('invalid_request', 'agentId must not be empty')
 
     const previous = await this.deps.routes.get(connectorId, key)
-    // Preserve an explicit label, then the existing route label, then a legacy
-    // active conversation binding. A route may have no Topic label at all.
-    // The existing route is authoritative. Only a store without a route may
-    // fall back to a legacy conversation binding for its initial label.
-    let topicId = input.topicId?.trim() || previous?.topicId
-    if (topicId === undefined && previous === undefined) {
-      topicId = (await this.deps.topics.findActiveByConversation(key))?.id
-    }
+    // Preserve an explicit label, then the existing route label. A route may
+    // have no Topic label at all; ConversationBinding no longer seeds labels.
+    const topicId = input.topicId?.trim() || previous?.topicId
     if (topicId !== undefined) {
       const topic = await this.deps.topics.get(topicId)
       if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)

@@ -53,8 +53,8 @@ describe('Workspace-first Chat scope', () => {
     })
   })
 
-  it('keeps a legacy conversationKey fallback only when no Workspace or tag exists', () => {
-    expect(chatSubmitTarget('', '')).toEqual({ conversationKey: 'pwa:local' })
-    expect(chatSubmitTarget('', 'topic-label-1')).toEqual({ topicId: 'topic-label-1' })
+  it('returns an empty target when no Workspace is selected (Topic cannot replace Workspace)', () => {
+    expect(chatSubmitTarget('', '')).toEqual({})
+    expect(chatSubmitTarget('', 'topic-label-1')).toEqual({})
   })
 })

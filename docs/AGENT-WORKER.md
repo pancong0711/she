@@ -19,7 +19,7 @@ PWA Chat 不是独立于控制面的第二套聊天系统。它通过：
 ```text
 PWA Chat
   → /v1/commands { rawCommand: "/submit ..." }
-  → SHE TaskService / TopicQueue / TaskRunner
+  → SHE TaskService / TaskQueue / TaskRunner
   → OpenCode agent adapter
   → task.agent_event
   → /v1/events NDJSON

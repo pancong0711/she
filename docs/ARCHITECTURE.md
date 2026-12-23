@@ -228,7 +228,7 @@ packages/store-sqlite/src/repositories/
 
 已完成：
 
-- worker/TopicQueue/TaskLifecycle UnitOfWork 接入；
+- worker/TaskQueue/TaskLifecycle UnitOfWork 接入；
 - trigger-based aggregate relationship invariants；
 - v5→v6 populated migration test；
 - backup/export；

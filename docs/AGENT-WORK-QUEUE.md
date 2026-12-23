@@ -28,8 +28,9 @@ effectiveConcurrency  = min(configuredConcurrency, 64)
 
 ```text
 TaskWorker
-  → TopicQueue candidate
-      ├─ lane 已被占用？跳过
+  → TaskQueue candidate
+      ├─ 同 AgentSession 已占用？跳过
+      ├─ 同 Workspace 写锁已占用？跳过
       ├─ AgentSession 已 active？跳过
       ├─ SQLite countActiveByAgent >= effectiveConcurrency？跳过
       ├─ AgentWorkScheduler.reserve(task)
@@ -40,9 +41,9 @@ TaskWorker
   → release slot in finally
 ```
 
-TopicQueue 在 claim 前做 reservation，因此容量不足时不会先 claim 再阻塞。
+TaskQueue 在 claim 前做 reservation，因此容量不足时不会先 claim 再阻塞。
 调度 reservation 是进程内瞬态状态；queued/running Task 事实仍持久化在 SQLite。
-跨 Topic/跨 control-plane 的硬并发上限通过同一 SQLite 事务内的
+跨 Workspace/跨 control-plane 的硬并发上限通过同一 SQLite 事务内的
 `countActiveByAgent` 检查保证：只有 dispatching/submitted/running 计数，不把
 queued 任务计入。control-plane 重启后旧 lease 由 lease recovery 处理，未 claim
 的 queued 任务继续排队。
@@ -93,7 +94,7 @@ payload 包含 `agentId/taskId/topicId/state/running/limit`。
 - 进程内 reservation 用于事件、work view 与 AgentTurnCoordinator 限流；
 - 跨进程并发上限由 SQLite 事务内的 active task 计数保证；
 - 多控制面实例的 work view 事件仍是各自进程视图，统一查询以 Task repository 为准；
-- 同一 AgentSession 串行由 TopicQueue + AgentTurnCoordinator per-session 锁共同保证；
+- 同一 AgentSession 串行由 TaskQueue + AgentTurnCoordinator per-session 锁共同保证；
 - waiting_reply / waiting_approval 任务释放 Agent turn 槽但继续占用 Session；相同 Session 的
   mailbox 投递会释放 claim 等待，不会并发 prompt；
 - 每 Agent `maxQueuedTasks`（`SHE_AGENT_MAX_QUEUED_TASKS`，默认 5，0=不限）只统计 queued；

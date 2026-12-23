@@ -19,12 +19,8 @@ export interface IdGenerator {
 
 export interface TopicRepository {
   get(id: TopicId): Promise<Topic | undefined>
-  /** @deprecated Legacy conversation lookup; removed with Stage 4 entry cleanup. */
-  findActiveByConversation(conversationKey: string): Promise<Topic | undefined>
-  /** @deprecated Legacy conversation lookup; removed with Stage 4 entry cleanup. */
-  listByConversation(conversationKey: string): Promise<readonly Topic[]>
   listAll(): Promise<readonly Topic[]>
-  /** Optional active-only scan used by worker loops and schedulers. */
+  /** Optional active-only scan used by compatibility diagnostics. */
   listActive?(): Promise<readonly Topic[]>
   save(topic: Topic): Promise<void>
 }

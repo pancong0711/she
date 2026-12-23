@@ -141,8 +141,6 @@ export interface TeamToolServiceDeps {
   readonly sharedWorkspaces?: TeamToolSharedWorkspaceAccess
   /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
   readonly teamLock?: TeamMutationLock
-  /** @deprecated Topic labels are optional; no placeholder is written. */
-  readonly ensureUnfiledTopicId?: () => Promise<string> | string
 }
 
 interface TeamMembership {

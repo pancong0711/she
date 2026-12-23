@@ -64,8 +64,6 @@ export interface ScheduleServiceDeps {
   readonly workspaces?: Pick<WorkspaceRepository, 'get'>
   /** Optional TeamGroup validation; absent in minimal unit harnesses. */
   readonly groups?: { get(id: string): Promise<{ readonly id: string } | undefined> }
-  /** @deprecated Topic labels are optional; no placeholder is written. */
-  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface TickScheduleResult {

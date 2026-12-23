@@ -16,7 +16,6 @@ import {
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
-import { ensureUnfiledTopic } from '../src/unfiled-topic.js'
 
 class FixedClock {
   constructor(private value: number) {}
@@ -61,7 +60,6 @@ async function harness() {
     tasks,
     events,
     dispatcher: taskSubmission,
-    ensureUnfiledTopicId: async () => (await ensureUnfiledTopic({ clock, ids, topics, events })).id,
   })
   return { clock, topics, tasks, requests, events, sessions, schedules, runs, topicManagement, service, agent }
 }

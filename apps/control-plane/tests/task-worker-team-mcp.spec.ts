@@ -119,8 +119,6 @@ describe('TaskWorker Team MCP actor context integration', () => {
     const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
 
     const submitted = await commands.submit({
-      conversationKey: 'chat-team',
-      workspaceKey: 'workspace-1',
       workspaceId: 'workspace-team',
       request: 'delegate work to the team',
       agentId: 'worker-agent',

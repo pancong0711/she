@@ -25,16 +25,17 @@ class FixedClock {
 function createService() {
   const clock = new FixedClock(1_000)
   const events = new InMemoryEventStore()
+  const topics = new InMemoryTopicRepository()
   const service = new TaskService({
     clock,
     ids: new SequentialIdGenerator(),
-    topics: new InMemoryTopicRepository(),
+    topics,
     tasks: new InMemoryTaskRepository(),
     artifacts: new InMemoryArtifactRepository(),
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service, events, clock }
+  return { service, events, clock, topics }
 }
 
 describe('event cursor', () => {
@@ -47,11 +48,14 @@ describe('event cursor', () => {
 })
 
 describe('TaskService', () => {
-  it('creates a topic on first submit and queues a task', async () => {
-    const { service } = createService()
+  it('queues a task against an explicit Topic label without auto-creating Topics', async () => {
+    const { service, topics } = createService()
+    await topics.save({
+      id: 'topic-1', title: 'Topic 1', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+    })
     const result = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      topicId: 'topic-1',
       request: '  implement the task service  ',
       idempotencyKey: 'idem-1',
       workTaskId: 'worktask-1',
@@ -59,18 +63,26 @@ describe('TaskService', () => {
 
     expect(result.deduplicated).toBe(false)
     expect(result.task.workTaskId).toBe('worktask-1')
-    expect(result.topic.conversationKey).toBe('chat-1')
-        expect(result.task.status).toBe('queued')
+    expect(result.topic?.id).toBe('topic-1')
+    expect(result.task.status).toBe('queued')
     expect(result.task.seq).toBe(1)
     expect(result.task.requestExcerpt).toBe('implement the task s')
-    expect(result.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
+    expect(result.events.map(item => item.event.type)).toEqual(['task.enqueued'])
+  })
+
+  it('rejects conversationKey-only submission now that Topic auto-creation is removed', async () => {
+    const { service, topics } = createService()
+    await expect(service.submit({
+      request: 'legacy only',
+      conversationKey: 'chat-1',
+    } as never)).rejects.toThrow(/workspaceId, topicId, teamGroupId or parentTaskId is required/)
+    expect(await topics.listAll()).toHaveLength(0)
   })
 
   it('deduplicates by idempotency key without appending events', async () => {
     const { service, events } = createService()
     const input = {
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'do work',
       idempotencyKey: 'idem-1',
     }
@@ -80,48 +92,44 @@ describe('TaskService', () => {
     expect(second.deduplicated).toBe(true)
     expect(second.task.id).toBe(first.task.id)
     expect(second.events).toEqual([])
-    expect((await events.readAfter(null)).events).toHaveLength(2)
+    expect((await events.readAfter(null)).events).toHaveLength(1)
   })
 
-  it('serializes task sequence within one active topic', async () => {
-    const { service, clock } = createService()
-    const first = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
-      request: 'first',
+  it('serializes task sequence within one Topic label', async () => {
+    const { service, clock, topics } = createService()
+    await topics.save({
+      id: 'topic-1', title: 'Topic 1', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
     })
+    const first = await service.submit({ topicId: 'topic-1', request: 'first' })
     clock.advance(10)
-    const second = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
-      request: 'second',
-    })
+    const second = await service.submit({ topicId: 'topic-1', request: 'second' })
 
-    expect(second.topic.id).toBe(first.topic.id)
+    expect(second.topic?.id).toBe(first.topic?.id)
     expect(second.task.seq).toBe(2)
-    expect(await service.listTasks('chat-1')).toHaveLength(2)
+    expect(await topics.listAll()).toHaveLength(1)
   })
 
   it('submits directly into an existing topic with an explicit target', async () => {
-    const { service } = createService()
-    const first = await service.submit({
-      conversationKey: 'chat-target',
-      workspaceKey: 'workspace-1',
-      request: 'create project',
+    const { service, topics } = createService()
+    await topics.save({
+      id: 'topic-target', title: 'Target', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
     })
+    const first = await service.submit({ topicId: 'topic-target', request: 'create project' })
     const second = await service.submit({
-      topicId: first.topic.id,
+      topicId: 'topic-target',
       request: 'second agent task',
       agentId: 'opencode-2',
       sandboxName: 'sbx-2',
       scheduleId: 'schedule-1',
       parentTaskId: first.task.id,
-      laneKey: `session:${first.topic.id}:opencode-2`,
+      laneKey: 'session:topic-target:opencode-2',
       sessionMode: 'reuse',
     })
-    expect(second.topic.id).toBe(first.topic.id)
+    expect(second.topic?.id).toBe('topic-target')
     expect(second.task).toMatchObject({
-      topicId: first.topic.id,
+      topicId: 'topic-target',
       agentId: 'opencode-2',
       sandboxName: 'sbx-2',
       scheduleId: 'schedule-1',
@@ -133,8 +141,7 @@ describe('TaskService', () => {
   it('cancels a queued task and rejects repeated cancellation', async () => {
     const { service, events, clock } = createService()
     const created = await service.submit({
-      conversationKey: 'chat-1',
-      workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-1',
       request: 'cancel me',
     })
     clock.advance(5)
@@ -145,7 +152,7 @@ describe('TaskService', () => {
     expect(cancelled.event?.event.type).toBe('task.status_changed')
     await expect(service.cancelTask(created.task.id)).rejects.toBeInstanceOf(TaskServiceError)
 
-    const page = await events.readAfter(eventCursor(2))
+    const page = await events.readAfter(eventCursor(1))
     expect(page.events).toHaveLength(1)
     expect(page.events[0]?.event.type).toBe('task.status_changed')
   })
@@ -153,7 +160,7 @@ describe('TaskService', () => {
   it('rejects empty requests and missing tasks', async () => {
     const { service } = createService()
     await expect(
-      service.submit({ conversationKey: 'chat-1', workspaceKey: 'workspace-1', request: '   ' }),
+      service.submit({ workspaceId: 'workspace-1', request: '   ' }),
     ).rejects.toBeInstanceOf(TaskServiceError)
     await expect(service.cancelTask('missing')).rejects.toBeInstanceOf(TaskServiceError)
   })

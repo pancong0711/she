@@ -1,8 +1,7 @@
 /**
- * Scope-based TaskQueue v2.
+ * Global scope-based TaskQueue.
  *
- * Unlike the legacy per-Topic queue, this queue is global and derives its
- * serialization barriers from the hard execution scopes:
+ * The queue derives its serialization barriers from the hard execution scopes:
  *
  * - AgentSession: one active/occupying task per session (hard serial);
  * - Workspace: at most one actively executing non-read-only task per
@@ -11,8 +10,7 @@
  * - Task: one lease per task and at most one dispatcher.
  *
  * Topic is treated as an optional tag/snapshot and is never consulted for
- * claim eligibility. The legacy adapter in `topic-queue.ts` remains available
- * for rollback and for callers that still explicitly choose a Topic lane.
+ * claim eligibility.
  */
 
 import {
@@ -74,7 +72,7 @@ export interface TaskQueueClaimInput {
 
 export interface TaskQueueClaimResult {
   readonly task: Task
-  /** Present when the legacy Topic row still exists; never required for claims. */
+  /** Present when the Topic label row still exists; never required for claims. */
   readonly topic: Topic | undefined
   readonly lease: TaskLease
   /** True when a previously waiting task was promoted to `ready`. */

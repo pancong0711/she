@@ -40,16 +40,33 @@ function createService(
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
   const tasks = new InMemoryTaskRepository()
+  const topics = new InMemoryTopicRepository()
   const commands = new TaskService({
     clock,
     ids: new SequentialIdGenerator(),
-    topics: new InMemoryTopicRepository(),
+    topics,
     tasks,
     artifacts: new InMemoryArtifactRepository(),
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }), ...overrides }), tasks, commands }
+  return {
+    service: new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      // Stage 4: conversationKey-only fallback is gone; commands use the
+      // route's hard Workspace scope (overridden by tests that need another).
+      resolveCommandRoute: async () => ({ workspaceId: 'workspace-1' }),
+      resolveMessageRoute: async () => ({ workspaceId: 'workspace-1' }),
+      ...(groupBackup === undefined ? {} : { groupBackup }),
+      ...overrides,
+    }),
+    tasks,
+    commands,
+    topics,
+  }
 }
 
 describe('SheCommandService', () => {
@@ -337,7 +354,7 @@ describe('SheCommandService', () => {
 
     const snapshot = await service.snapshot()
     expect(snapshot.tasks).toHaveLength(1)
-    expect(snapshot.cursor).toBe('evt:2')
+    expect(snapshot.cursor).toBe('evt:1')
 
     const cancelled = await service.command(createCommand(`/she cancel ${taskId}`, 'req-cancel'))
     expect(cancelled.accepted).toBe(true)
@@ -561,7 +578,7 @@ describe('SheCommandService', () => {
       requests: new InMemoryTaskRequestStore(),
       events,
     })
-    const remembered: Array<{ topicId: string; agentId?: string }> = []
+    const remembered: Array<{ topicId?: string; agentId?: string }> = []
     const service = new SheCommandService({
       commands,
       tasks,
@@ -569,11 +586,12 @@ describe('SheCommandService', () => {
       clock,
       resolveCommandRoute: () => ({
         agentId: 'sandbox:sbx-secretary:dsh',
+        workspaceId: 'workspace-1',
         routeId: 'connector:feishu-owner',
       }),
       rememberCommandTask: async (_command, result) => {
         remembered.push({
-          topicId: result.topicId,
+          ...(result.topicId === undefined ? {} : { topicId: result.topicId }),
           ...(result.agentId === undefined ? {} : { agentId: result.agentId }),
         })
       },
@@ -584,7 +602,6 @@ describe('SheCommandService', () => {
       agentId: 'sandbox:sbx-secretary:dsh',
     })
     expect(remembered).toEqual([{
-      topicId: submitted.topicId,
       agentId: 'sandbox:sbx-secretary:dsh',
     }])
   })
@@ -1409,22 +1426,26 @@ describe('SheCommandService', () => {
     expect(seen).toEqual([{ request: 'implement feature', sessionMode: 'reuse' }])
   })
 
-  it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {
+  it('accepts ordinary messages into the route Workspace, deduplicates keys and never auto-creates Topics', async () => {
     const { service, tasks } = createService()
     const first = await service.message({ ...createMessage('implement feature'), idempotencyKey: 'feishu:message:m1' })
     expect(first).toMatchObject({ accepted: true, requestId: 'req-message' })
     expect(first.taskId).toBeTypeOf('string')
-    expect(first.topicId).toBeTypeOf('string')
+    expect(first.topicId).toBeUndefined()
     const duplicate = await service.message({ ...createMessage('implement feature'), idempotencyKey: 'feishu:message:m1' })
     expect(duplicate.taskId).toBe(first.taskId)
-    expect(duplicate.topicId).toBe(first.topicId)
-    expect(await tasks.get(first.taskId!)).toMatchObject({ status: 'queued', topicId: first.topicId })
+    expect(duplicate.topicId).toBeUndefined()
+    expect(await tasks.get(first.taskId!)).toMatchObject({
+      status: 'queued',
+      workspaceId: 'workspace-1',
+    })
 
     const otherConversation = await service.message(createMessage('second conversation', 'req-other', 'chat-2'))
-    expect(otherConversation.topicId).not.toBe(first.topicId)
+    expect(otherConversation.topicId).toBeUndefined()
+    expect(otherConversation.taskId).not.toBe(first.taskId)
 
     const list = await service.command(createCommand('/list', 'req-list'))
-    expect(list.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE tasks · 1' })
+    expect(list.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE tasks · 2' })
   })
 
   it('cancels the latest active task through /stop', async () => {
@@ -1554,17 +1575,16 @@ describe('resolveControlPlaneConfig', () => {
 
 
   it('prevents an external user from reading or cancelling another principal-scoped task', async () => {
-    const aliceKey = 'connector:feishu-1:user:alice:conversation:chat-1'
     const bobKey = 'connector:feishu-1:user:bob:conversation:chat-1'
     const { commands, tasks, service } = createService(undefined, {
       resolveCommandRoute: () => ({
+        workspaceId: 'workspace-bob',
         conversationKey: bobKey,
         access: { kind: 'user', principalId: 'bob', connectorId: 'feishu-1', boundAgentId: 'worker-1' },
       }),
     })
     const submitted = await commands.submit({
-      conversationKey: aliceKey,
-      workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-alice',
       request: 'alice private task',
       agentId: 'worker-1',
     })
@@ -1648,6 +1668,39 @@ describe('resolveControlPlaneConfig', () => {
     const remaining = (await tasks.listByWorkspace('workspace-label-free'))
       .filter(task => task.status !== 'cancelled')
     expect(remaining.map(task => task.id)).toEqual([first.task.id])
+  })
+
+  it('does not expand an external user route by a shared Topic label', async () => {
+    const { commands, service, tasks, topics } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        agentId: 'worker-1',
+        workspaceId: 'workspace-a',
+        topicId: 'shared-topic',
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+        access: { kind: 'user', principalId: 'alice', connectorId: 'feishu-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    await topics.save({
+      id: 'shared-topic', title: 'Shared label', status: 'active',
+      createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+    })
+    const visible = await commands.submit({
+      workspaceId: 'workspace-a', topicId: 'shared-topic',
+      request: 'alice work', agentId: 'worker-1',
+    })
+    const hidden = await commands.submit({
+      workspaceId: 'workspace-b', topicId: 'shared-topic',
+      request: 'bob work', agentId: 'worker-1',
+    })
+    const listed = await service.command(createCommand('/list', 'req-shared-topic-list'))
+    expect(listed.accepted).toBe(true)
+    expect(JSON.stringify(listed.commandResult)).toContain(visible.task.id)
+    expect(JSON.stringify(listed.commandResult)).not.toContain(hidden.task.id)
+
+    const stopped = await service.command(createCommand('/stop', 'req-shared-topic-stop'))
+    expect(stopped.accepted).toBe(true)
+    expect(await tasks.get(visible.task.id)).toMatchObject({ status: 'cancelled' })
+    expect(await tasks.get(hidden.task.id)).toMatchObject({ status: 'queued' })
   })
 
   it('renders /session list for a Workspace-only route without requiring a Topic label', async () => {

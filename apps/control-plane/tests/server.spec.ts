@@ -851,7 +851,7 @@ describe('control-plane gateway.v1 server', () => {
     expect(agents[0]).toMatchObject({ id: 'sandbox:sbx-1:opencode', runtime: 'sandbox', health: 'healthy' })
 
     const submitted = await client.submitTask({
-      request: 'work in sandbox', conversationKey: 'pwa:local',
+      request: 'work in sandbox', workspaceId: 'workspace-1',
       agentId: 'sandbox:sbx-1:opencode', sessionMode: 'new',
     })
     expect(submitted).toMatchObject({
