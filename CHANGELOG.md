@@ -1,3 +1,44 @@
+## 0.8.61-dev.1 (2026-12-23)
+
+**Topic 降级为可选标签、Workspace/TaskQueue 硬范围迁移与 SQLite Contract 收口**
+
+### Added
+
+- 新增 Workspace 实体、`/v1/workspaces` API、Client/CLI 与启动回填 shadow；Task/AgentSession/Schedule/TaskProposal/WorkTask/TaskExecutionGrant/ConversationRoute 双写 `workspaceId`。
+- 新增 `AgentSessionPreference(agentId, workspaceId)` 与 SQLite `agent_session_preferences`，Session 复用优先按 Workspace + Agent，旧 Topic preference 保留 fallback。
+- 新增 scope-based `TaskQueue`：同一 AgentSession 硬串行（含 waiting）、同 Workspace 活跃写任务互斥（read-only / personal-shared-folder 不占写锁）、per-Agent 并发与槽位预留。
+- 新增 Topic 迁移 dry-run 与诊断、PWA Chat Workspace 主入口、独立 Proposals 页面、Gateway `/tag` 软标签命令。
+- SharedFolder 线：per-agent shared folder、Team 只读同步、share2x、批量重启/重建 API 与 PWA 面板。
+
+### Changed
+
+- Topic 降级为可选归类标签：不再承担执行、队列、权限、Team/A2A、审批或文件可见性；未选标签持久化为 `NULL`。
+- ConversationRoute 成为 owner/user 会话路由权威；用户连接器使用 principal-scoped route，Session 查询与命令授权按 Workspace/Session 硬范围。
+- Transcript/事件授权改为 Principal/Connector/Session/TaskTree/Team/Workspace 硬范围；Schedule/Proposal/WorkTask/Grant 绑定 Workspace/Team/TaskTree。
+- PWA Chat 以 Workspace 为主入口，Topic 仅作可选标签；CLI `task submit` 要求 Workspace 或显式 Topic。
+
+### Removed
+
+- 删除 legacy `TopicQueue`、`TaskRunner` legacy 分支、worker per-Topic claim loop 与 `SHE_QUEUE_MODE=legacy`；`TaskQueue` 成为唯一队列。
+- 删除 `Topic.conversationKey`、`TopicRepository.findActiveByConversation/listByConversation`、`unfiled-topic.ts` 与全部 `ensureUnfiledTopicId` 残留。
+- 关闭 `conversationKey`-only 与首个空白 Gateway `/submit` 自动建 Topic；`POST /v1/topics` 不再隐式创建 ConversationBinding。
+
+### Fixed
+
+- deferred communication worker 按 Task Workspace/Team 与 Session metadata 硬范围绑定延迟消息，无硬范围时不再盲选 `listByAgent`。
+- TaskRunner Team-only 无 Workspace 任务复用 Session 时只匹配同 Team metadata。
+- TaskSubmissionService 复用旧 Topic-only Session 时回填 `workspaceId`；用户并发配额按解析后的 Workspace/Agent 统计，且配额检查移到范围解析后。
+- `/list`、bare `/status`、`/stop` 与用户任务访问检查不再用 Topic conversationKey 兜底；external user 路由不能通过共享 Topic 标签看到或停止其他 Workspace 的同 Agent 任务。
+- HTTP 校验补齐 `workspaceId`；Session `conversationKey` 查询改经 ConversationRoute 解析。
+
+### Compatibility
+
+- SQLite schema 升至 **v39**：v36 可空 `topic_id`、v37 可空 `leases.topic_id`、v38 删除 Topic 旧执行列、v39 删除 `topics.conversation_key`；升级保留存量行、索引与触发器。
+- 仅发送 `conversationKey` 的任务提交现在返回 `invalid_request`；请改传 `workspaceId`（推荐）、`topicId`、`teamGroupId` 或 `parentTaskId`。
+- `SHE_QUEUE_MODE` 已无效；部署脚本可删除。
+- v39 为 DDL Contract 删列，回滚需恢复升级前 `VACUUM INTO` 备份。
+- 本版同时更新 companion `0.8.61-dev.1` 与 core `0.4.58-dev.1`。
+
 ## 0.8.60-dev.1 (2026-12-22)
 
 **Kimi Code Bash 审批归一化、ACP ToolCallUpdate 合并与 Codex/Qwen 权限识别修正**
