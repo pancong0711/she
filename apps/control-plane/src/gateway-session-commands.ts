@@ -50,6 +50,7 @@ export interface GatewaySessionCommandDeps {
   readonly resolveBoundRoute: (command: GatewayCommandInvocation) => Promise<GatewayMessageRoute | undefined>
   readonly authorizeOwner: (connectorId: string | undefined, actorId: string) => Promise<void>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly diagnostics?: { increment(name: string, by?: number): void }
 }
 
 interface RequiredSessionTarget extends GatewaySessionCommandTarget {
@@ -167,6 +168,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
     const topic = await this.deps.topics.findActiveByConversation(conversationKey)
     const topicId = route?.topicId ?? topic?.id
+    if (topicId !== undefined) this.deps.diagnostics?.increment('legacy_topic_reads')
     let sessionId = route?.activeAgentSessionId
     if (userScoped && topicId !== undefined && agentId !== undefined && agentId !== '') {
       sessionId = (await this.deps.preferences.get(topicId, agentId))?.sessionId

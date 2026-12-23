@@ -141,6 +141,65 @@ export interface TopicDetailView extends TopicSummaryView {
   readonly preferredSessions?: readonly TopicAgentSessionPreferenceView[]
 }
 
+/** One Topic -> Workspace/Tag migration dry-run row. */
+export interface TopicMigrationDryRunTopicView {
+  readonly topicId: string
+  readonly title: string
+  readonly status: TopicStatusView
+  readonly conversationKey: string
+  readonly workspaceKey: string
+  readonly system: boolean
+  readonly derivedWorkspaceId: string
+  readonly derivedWorkspaceName: string
+  readonly derivedWorkspaceRootKind: 'virtual' | 'host-workspace' | 'shared-folder'
+  readonly counts: {
+    readonly bindings: number
+    readonly routes: number
+    readonly sessions: number
+    readonly tasks: number
+    readonly schedules: number
+    readonly proposals: number
+    readonly workTasks: number
+    readonly executionGrants: number
+    readonly teamGroups: number
+  }
+  readonly warnings: readonly string[]
+}
+
+export interface TopicMigrationDiagnosticMetricView {
+  readonly name: string
+  readonly count: number
+  readonly description?: string
+}
+
+/** Read-only dry-run report for the Topic -> Workspace/Tag migration. */
+export interface TopicMigrationDryRunReportView {
+  readonly schema: 1
+  readonly generatedAt: number
+  readonly phase: 'expand-preflight'
+  readonly summary: {
+    readonly topics: number
+    readonly userVisibleTopics: number
+    readonly systemUnfiledTopics: number
+    readonly derivedWorkspaces: number
+    readonly conversationBindings: number
+    readonly conversationRoutes: number
+    readonly sessions: number
+    readonly tasks: number
+    readonly schedules: number
+    readonly proposals: number
+    readonly workTasks: number
+    readonly executionGrants: number
+    readonly teamGroups: number
+    readonly teamGroupsWithTopic: number
+    readonly teamGroupsWithoutTopic: number
+    readonly missingWorkspaceId: number
+    readonly legacyTopicReferences: number
+  }
+  readonly diagnostics: readonly TopicMigrationDiagnosticMetricView[]
+  readonly topics: readonly TopicMigrationDryRunTopicView[]
+}
+
 /** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */
 export interface CreateTopicRequest {
   readonly title: string

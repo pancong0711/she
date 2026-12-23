@@ -235,7 +235,28 @@
 | M11.8 | 通信治理：批处理、report 去重、wake/reply 语义、线程回路保护与 token 观测 | M11.6 | [x] | 5 条普通消息可合并 1 次 prompt；单任务仅 1 次权威 report；超线程预算停止/升级并审计 |
 | M11.9 | Sandbox 多 API Key 聚合 Route，覆盖 Codex / Claude Code | — | [ ] | 同一 Codex/Claude Sandbox 多 Key 切模型不重建；无真实 key 入 sandbox；审计按 route 可区分 |
 
+## M12 Topic 降级为归类标签（双线协同：Topic 线）
+
+> 设计：`docs/20261223-设计-共享目录与Topic降级协同迁移.md`
+> Phase 0 冻结与兼容契约：`docs/20261223-Phase0-Topic降级语义冻结与兼容契约.md`
+> 顺序：先解锁 SharedFolder/Team 协作，再做 Workspace 存储迁移。
+
+| ID | 任务 | 依赖 | 状态 | 验收 |
+|---|---|---|---|---|
+| TP0.1 | Phase 0 语义冻结：Workspace 最小字段、Topic 单可选主标签、旧输入兼容、未归类占位策略 | — | [x] | `docs/20261223-Phase0-Topic降级语义冻结与兼容契约.md`；旧输入合同测试通过 |
+| TP0.2 | Topic 迁移 dry-run 与诊断计数（`GET /v1/admin/topic-migration-dry-run`、client、CLI） | TP0.1 | [x] | 只读报告含派生 Workspace、受影响记录、`legacy_topic_reads`/`missing_workspace_id`/`legacy_queue_claims`；service/server 测试通过 |
+| TP0.3 | 旧输入兼容回归：`topicId`-only、`conversationKey`-only | TP0.1 | [x] | TaskSubmission/API 合同测试持续通过 |
+| TP1.1 | A2A/Team Session/审批去 Topic 化（不改 schema） | TP0.1 | [x] | 委派/成员状态/Coordination/审批唤醒/Federation 不再要求 Topic 一致；legacy Topic 仅 fallback |
+| TP1.2 | Coordinator→Worker→审批→Coordinator→Worker 真实闭环 E2E | TP1.1 | [~] | service 级跨 Topic/无 Team Topic 测试通过；真实 runtime 端到端待补 |
+| TP2.1 | Workspace 实体、additive `workspaceId`、双写/回读与回填 | TP0.2/TP1.1 | [ ] | 旧 `topicId`/`conversationKey` 输入继续工作；shadow 对比无未解释差异 |
+| TP2.2 | ConversationRoute 收口 + `/session new` 无 Topic + preferred Session 新键 | TP2.1 | [ ] | 无 Topic 可创建/切换/恢复 Session；旧 preference fallback |
+| TP3.1 | TaskQueue v2（Session/Agent/Workspace）与 TopicQueue legacy adapter | TP2.1 | [ ] | 无 Topic 任务可 claim；同 Session 串行、per-Agent 并发、Workspace 锁 |
+| TP3.2 | Schedule/Proposal/WorkTask/TaskExecutionGrant 范围迁移 | TP2.1 | [ ] | 绑定 Workspace/Team/TaskTree；Topic 仅筛选标签 |
+| TP3.3 | Transcript/事件权限/UI/CLI/Gateway 去 Topic 强依赖 | TP2.2/TP3.1 | [ ] | 按 Session/Task/Team/Workspace 授权；`--topic` 兼容为标签 |
+| TP4.1 | SQLite Contract：`topic_id` 可空、旧字段清理、legacy adapter 移除 | TP3.x | [ ] | 升级/回滚演练通过；旧数据可读 |
+
 ## 当前执行记录
+- 2026-12-23：Topic 降级 Phase 0/1——冻结 Workspace/Topic 边界、单可选主标签、旧输入兼容合同与 `__unfiled__` 占位策略；新增只读 `GET /v1/admin/topic-migration-dry-run`（client + CLI `store topic-migration-dry-run`）与 `legacy_topic_reads`/`missing_workspace_id`/`legacy_queue_claims` 诊断计数；A2A/Team Session/Coordination/审批唤醒/Federation 去 Topic 强依赖，新增 Session `metadata.teamGroupId` 映射、`hasTeamSession` 字段和跨 Topic/无 Team Topic 测试。`pnpm typecheck`、`pnpm test`（223 files / 1251 tests）通过；Phase 1 真实 runtime 端到端仍待补。
 - 2026-12-22：实施 M11.6/M11.7 与 M11.4 兜底：SQLite v30 新增 `task_waits` 持久化等待登记；Task 状态机新增 `ready` 与 `waiting_reply/approval/resource/job`；审批等待经 ApprovalService control observer 直接唤醒并释放 Agent 执行槽（保留 per-Session 锁与 Session 占用），回复等待将 task 提升为 ready 并经 `resolveResumePrompt` 在原 Session 恢复；response 命中等待时以 `control` delivery class 处理，不再二次投递 mailbox LLM turn；`CommunicationDeliveryWorker` 在 Session 被等待占用时释放 claim 不消耗重试次数；每 Agent 默认 5 个 queued 任务上限与 `agent_queue_full`/`retryAfterMs` 背压；`AgentWorkView`/通信 metrics 增加 waiting、wait 时长与 queueFull；`team_send_message` 对无 Team Session Worker 不再 deferred，直接返回 `no_active_team_session` skipped 并提示 `team_delegate_task`，`team_list_members` 拆分 `online/hasActiveSession/hasTeamTopicSession/busy`；`/approvals`、`/approve`、`/reject` 文字命令兜底 Grant 原因与审批。`pnpm typecheck`、`pnpm test`（220 files / 1212 tests）通过。M11.9 多 API Key 聚合仍待开发。
 - 2026-12-22：实施 M11.8 通信治理：mailbox 同 recipient/session 批处理（默认 20 条/批、25ms 合并窗口、控制消息绕过）；持久化 wake/replyExpected/batchable 语义与 wake=false passive 投递；task.report 单一权威结果与重复协调消息抑制（communication.duplicate_suppressed）；CoordinationService per-thread/per-task 消息/字节预算与 agent-agent 回路保护及审计事件；team_list_messages after 游标/unreadOnly；mailbox 精简 Team context；`/v1/communications/delivery/status`、`/v1/communications/metrics`、PWA Teams 与 CLI `communications metrics|delivery` 观测。`pnpm typecheck`、`pnpm test`（219 files / 1190 tests）通过。
 - 2026-12-22：实施 M11 P0 子集：Bash/permission action 归一化与 risk 修正（command 优先、shell 缺命令显式规则）；`she_team` MCP 自动放行与 mcpServer/mcpTool 透传；ApprovalRouting（policy/coordinator/owner + reason/grantId/detail）与 Coordinator inbox 唤醒通知；PWA Approvals/Authorizations Grant 提示与路由展示；ApprovalExpiryWorker 过期回送 reject/cancel 释放 runtime active prompt；per-AgentSession 串行锁接入 TaskRunner 与 CommunicationDeliveryWorker。`pnpm typecheck`、`pnpm test`（218 files / 1177 tests）通过。M11.4 Connector 渲染、M11.6 waiting/queue 控制通道、M11.8 通信治理、M11.9 Codex/Claude 多 Key 仍待后续。

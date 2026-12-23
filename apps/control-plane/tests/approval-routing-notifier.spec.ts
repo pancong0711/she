@@ -119,4 +119,42 @@ describe('queueCoordinatorApprovalNotice', () => {
       autoResolved: true,
     })).toBe(false)
   })
+
+  it('resolves the Coordinator Team session without matching task.topicId', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'coordinator-team-session',
+      topicId: 'different-topic',
+      agentId: 'coordinator-1',
+      adapterId: 'fake',
+      workspaceKey: 'workspace',
+      state: 'idle',
+      metadata: { teamGroupId: 'team-1' },
+      createdAt: 3,
+      updatedAt: 4,
+    })
+    const deps = {
+      communications,
+      sessions,
+      events,
+      ids: new SequentialIdGenerator(),
+      clock: new SystemClock(),
+      resolveTeamSession: async (teamGroupId: string, agentId: string) =>
+        teamGroupId === 'team-1' && agentId === 'coordinator-1' ? 'coordinator-team-session' : undefined,
+    }
+    const queued = await queueCoordinatorApprovalNotice(deps, {
+      task: { id: 'task-1', topicId: 'topic-1' },
+      approvalId: 'approval-1',
+      request: approvalRequest(),
+      autoResolved: false,
+    })
+    expect(queued).toBe(true)
+    const rows = await communications.list({ recipientAgentId: 'coordinator-1', limit: 10 })
+    expect(rows[0]).toMatchObject({
+      recipient: { agentId: 'coordinator-1', sessionId: 'coordinator-team-session' },
+      correlation: { topicId: 'topic-1' },
+    })
+  })
 })

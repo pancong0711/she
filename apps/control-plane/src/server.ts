@@ -43,6 +43,7 @@ import type {
   SheError,
   StoreIntegrityReportView,
   StoreTransactionStatsView,
+  TopicMigrationDryRunReportView,
   StoreBackupResultView,
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
@@ -268,6 +269,7 @@ export interface ControlPlaneServerOptions {
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
+  readonly topicMigrationDryRun?: () => TopicMigrationDryRunReportView | Promise<TopicMigrationDryRunReportView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
   readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
   readonly modelProxyStatus?: () => ModelProxyStatusView | Promise<ModelProxyStatusView>
@@ -663,6 +665,7 @@ export class ControlPlaneServer {
   private readonly requestShutdown: (() => void) | undefined
   private readonly storeIntegrity: (() => StoreIntegrityReportView | Promise<StoreIntegrityReportView>) | undefined
   private readonly storeStats: (() => StoreTransactionStatsView | Promise<StoreTransactionStatsView>) | undefined
+  private readonly topicMigrationDryRun: (() => TopicMigrationDryRunReportView | Promise<TopicMigrationDryRunReportView>) | undefined
   private readonly backupStore: (() => StoreBackupResultView | Promise<StoreBackupResultView>) | undefined
   private readonly modelCredentials: (() => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>) | undefined
   private readonly modelProxyStatus: (() => ModelProxyStatusView | Promise<ModelProxyStatusView>) | undefined
@@ -730,6 +733,7 @@ export class ControlPlaneServer {
     this.requestShutdown = options.requestShutdown
     this.storeIntegrity = options.storeIntegrity
     this.storeStats = options.storeStats
+    this.topicMigrationDryRun = options.topicMigrationDryRun
     this.backupStore = options.backupStore
     this.modelCredentials = options.modelCredentials
     this.modelProxyStatus = options.modelProxyStatus
@@ -867,6 +871,7 @@ export class ControlPlaneServer {
         ...(this.requestShutdown === undefined ? {} : { requestShutdown: this.requestShutdown }),
         ...(this.storeIntegrity === undefined ? {} : { storeIntegrity: this.storeIntegrity }),
         ...(this.storeStats === undefined ? {} : { storeStats: this.storeStats }),
+        ...(this.topicMigrationDryRun === undefined ? {} : { topicMigrationDryRun: this.topicMigrationDryRun }),
         ...(this.backupStore === undefined ? {} : { backupStore: this.backupStore }),
         ...(this.modelCredentials === undefined ? {} : { modelCredentials: this.modelCredentials }),
         ...(this.modelProxyStatus === undefined ? {} : { modelProxyStatus: this.modelProxyStatus }),

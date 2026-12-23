@@ -30,6 +30,7 @@ import type {
   GroupRestoreView,
   RequestGroupRestoreRequest,
   StoreTransactionStatsView,
+  TopicMigrationDryRunReportView,
   StoreBackupResultView,
   EventInspectorPageView,
   ModelCredentialMetadataView,
@@ -997,6 +998,11 @@ export class SheClient {
   async storeStats(signal?: AbortSignal): Promise<StoreTransactionStatsView> {
     const response = await this.requestJson<unknown>('GET', '/v1/admin/store-stats', undefined, signal)
     return unwrapResult<StoreTransactionStatsView>(response, 'store transaction stats failed')
+  }
+
+  async topicMigrationDryRun(signal?: AbortSignal): Promise<TopicMigrationDryRunReportView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/topic-migration-dry-run', undefined, signal)
+    return unwrapResult<TopicMigrationDryRunReportView>(response, 'topic migration dry-run failed')
   }
 
   async storeBackup(signal?: AbortSignal): Promise<StoreBackupResultView> {

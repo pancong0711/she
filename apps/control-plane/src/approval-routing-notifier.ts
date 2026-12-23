@@ -16,6 +16,8 @@ export interface ApprovalRoutingNotifierDeps {
   readonly events: EventStore
   readonly ids: IdGenerator
   readonly clock: Clock
+  /** Resolve the current Coordinator's Team session without relying on task.topicId. */
+  readonly resolveTeamSession?: (teamGroupId: string, agentId: string) => Promise<string | undefined> | string | undefined
 }
 
 export interface QueueCoordinatorApprovalNoticeInput {
@@ -32,7 +34,7 @@ export interface QueueCoordinatorApprovalNoticeInput {
 /**
  * A Coordinator-routed permission approval must wake the Coordinator through a
  * durable inbox delivery. The message is deduplicated by approvalId and fails
- * closed (returns false) when the Coordinator has no live Team Topic session.
+ * closed (returns false) when the Coordinator has no live Team-scoped session.
  */
 export async function queueCoordinatorApprovalNotice(
   deps: ApprovalRoutingNotifierDeps,
@@ -52,9 +54,15 @@ export async function queueCoordinatorApprovalNotice(
       sessionId = undefined
     }
   }
+  if (sessionId === undefined && deps.resolveTeamSession !== undefined) {
+    sessionId = await deps.resolveTeamSession(teamGroupId, coordinatorAgentId)
+  }
   if (sessionId === undefined) {
-    sessionId = (await deps.sessions.listByTopic(input.task.topicId))
-      .filter(session => session.agentId === coordinatorAgentId && session.state !== 'closed')
+    // Team-scoped sessions are identified by metadata, never by task.topicId.
+    sessionId = (await deps.sessions.listAll())
+      .filter(session => session.agentId === coordinatorAgentId
+        && session.state !== 'closed'
+        && session.metadata?.teamGroupId === teamGroupId)
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id
   }
   if (sessionId === undefined) return false

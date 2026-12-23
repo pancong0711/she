@@ -39,6 +39,7 @@ export interface TaskWorkerOptions {
   readonly onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest']
   /** Bound graceful-stop waiting time; the caller still owns process exit. */
   readonly stopTimeoutMs?: number
+  readonly diagnostics?: { increment(name: string, by?: number): void }
 }
 
 export class TaskWorker {
@@ -138,6 +139,7 @@ export class TaskWorker {
             workspacePath: this.options.workspacePath,
             ...(this.options.model === undefined ? {} : { model: this.options.model }),
             onClaim: task => {
+              this.options.diagnostics?.increment('legacy_queue_claims')
               this.options.cancellations?.begin(task.id)
               this.activeTaskIds.add(task.id)
               this.state = 'running'

@@ -156,6 +156,7 @@ async function setup(
     communications,
     ids,
     events,
+    teamSessionMetadata: input => input.teamGroupId === undefined ? undefined : { teamGroupId: input.teamGroupId },
   })
   const taskLifecycle = new TaskLifecycleService({
     commands,
@@ -212,9 +213,15 @@ async function setup(
   const approvalGrants = new InMemoryApprovalGrantStore()
   const approvalAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrants, clock: { now: () => now } })
   let repliedPermission = 0
+  await topics.save({
+    id: 'topic-system-unfiled', conversationKey: '__unfiled__', displayNo: null, title: '未归类',
+    workspaceKey: 'default', status: 'active', activeTaskId: null,
+    createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+  })
   const service = new TeamToolService({
     clock: { now: () => now },
     ids,
+    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
     groups,
     sessions,
     communications,
@@ -756,6 +763,72 @@ describe('TeamToolService', () => {
       workerAgentId: workerB.id,
       request: 'worker must not delegate',
     })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+
+  it('uses the reserved unfiled Topic when delegation has neither parent nor TeamGroup Topic labels', async () => {
+    const { service, groups, tasks, sessions } = await setup()
+    const group = await groups.get('team-alpha')
+    const groupWithoutTopic = { ...group! }
+    delete (groupWithoutTopic as { topicId?: string }).topicId
+    await groups.save(groupWithoutTopic)
+
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-unfiled-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'start with no Topic label',
+    }) as { task: { taskId: string; topicId: string } }
+    expect(delegated.task.topicId).toBe('topic-system-unfiled')
+    expect((await tasks.get(delegated.task.taskId))?.topicId).toBe('topic-system-unfiled')
+    const workerSessions = await sessions.listByAgent(workerA.id)
+    expect(workerSessions.some(session => session.metadata?.teamGroupId === 'team-alpha')).toBe(true)
+  })
+  it('delegates and uses Team tools when the TeamGroup has no Topic and the parent task uses another Topic', async () => {
+    const { service, groups, tasks, sessions, taskSubmission } = await setup()
+    const group = await groups.get('team-alpha')
+    expect(group).toBeDefined()
+    const groupWithoutTopic = { ...group! }
+    delete (groupWithoutTopic as { topicId?: string }).topicId
+    await groups.save(groupWithoutTopic)
+
+    const parent = await taskSubmission.submit({
+      request: 'coordinate cross-topic work',
+      topicId: 'topic-alpha',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    await tasks.save({
+      ...(await tasks.get(parent.task.taskId))!,
+      teamGroupId: 'team-alpha',
+    })
+
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-cross-delegate', {
+      taskId: parent.task.taskId,
+      topicId: 'topic-other',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'work from the inherited project label',
+    }) as { task: { taskId: string; topicId: string; teamGroupId?: string } }
+    expect(delegated.task).toMatchObject({ topicId: 'topic-alpha', teamGroupId: 'team-alpha' })
+    expect((await tasks.get(delegated.task.taskId))?.topicId).toBe('topic-alpha')
+
+    const workerSessions = await sessions.listByAgent(workerA.id)
+    expect(workerSessions.some(session => session.metadata?.teamGroupId === 'team-alpha')).toBe(true)
+    expect((await sessions.get(`session-${secretary.id}`))?.metadata?.teamGroupId).toBe('team-alpha')
+
+    // Team MCP calls are scoped by Team membership, not by the caller's Topic.
+    await expect(service.execute('team_context', actor(secretary.id, 'tool-cross-context', {
+      topicId: 'topic-other',
+    }), {})).resolves.toBeTruthy()
+
+    const members = await service.execute('team_list_members', actor(secretary.id, 'tool-cross-members'), {
+      teamId: 'team-alpha',
+    }) as { members: readonly { agentId: string; hasTeamSession: boolean; hasTeamTopicSession: boolean }[] }
+    expect(members.members.find(member => member.agentId === workerA.id)).toMatchObject({
+      hasTeamSession: true,
+      hasTeamTopicSession: true,
+    })
   })
 
   it('inherits parent task attachments when the Coordinator delegates to a Worker', async () => {

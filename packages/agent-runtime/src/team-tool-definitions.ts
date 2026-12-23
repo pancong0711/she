@@ -43,7 +43,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_list_members',
-    description: 'List members of one accessible TeamGroup with online, hasActiveSession, hasTeamTopicSession and busy state. Use hasTeamTopicSession (not online) to know whether a direct message can be delivered.',
+    description: 'List members of one accessible TeamGroup with online, hasActiveSession, hasTeamSession and busy state. Use hasTeamSession (not online) to know whether a direct message can be delivered.',
     inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
   },
   {
@@ -234,7 +234,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team Topic session, then the Worker reports through the automatic task.report.',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session, then the Worker reports through the automatic task.report.',
     inputSchema: {
       type: 'object',
       properties: {

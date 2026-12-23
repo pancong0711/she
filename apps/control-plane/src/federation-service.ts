@@ -48,6 +48,8 @@ export interface FederationServiceDeps {
   /** @deprecated Coordinator identity now comes from AgentGroup.coordinatorAgentId. */
   readonly teamLeadGrants?: TeamLeadGrantService
   readonly deferredTtlMs?: number
+  /** Resolve a Team-scoped session without requiring a Topic association. */
+  readonly resolveTeamSession?: (teamGroupId: string, agentId: string) => Promise<string | undefined> | string | undefined
 }
 
 function text(value: string | undefined, field: string, max = 500): string {
@@ -191,13 +193,24 @@ export class FederationService {
       }
     }
     const targetTopicId = target.topicId
-    if (targetTopicId === undefined) throw new TopicManagementError('conflict', 'target team group must be associated with a Topic')
-    if (input.topicId !== undefined && input.topicId.trim() !== '' && input.topicId.trim() !== targetTopicId) {
+    const requestedTopicId = input.topicId?.trim() || undefined
+    if (targetTopicId !== undefined && requestedTopicId !== undefined && requestedTopicId !== targetTopicId) {
       throw new TopicManagementError('conflict', 'federation topicId must match the target TeamGroup topic')
     }
-    const targetSession = (await this.deps.sessions.listByTopic(targetTopicId))
-      .filter(session => session.agentId === targetSecretary.id && session.state !== 'closed')
-      .sort((left, right) => right.updatedAt - left.updatedAt)[0]
+    let targetSession: import('@she/core').AgentSession | undefined
+    if (this.deps.resolveTeamSession !== undefined) {
+      const resolvedId = await this.deps.resolveTeamSession(target.id, targetSecretary.id)
+      targetSession = resolvedId === undefined ? undefined : await this.deps.sessions.get(resolvedId)
+    } else if (targetTopicId !== undefined) {
+      targetSession = (await this.deps.sessions.listByTopic(targetTopicId))
+        .filter(session => session.agentId === targetSecretary.id && session.state !== 'closed')
+        .sort((left, right) => right.updatedAt - left.updatedAt)[0]
+    } else {
+      targetSession = (await this.deps.sessions.listByAgent(targetSecretary.id))
+        .filter(session => session.state !== 'closed')
+        .sort((left, right) => right.updatedAt - left.updatedAt)[0]
+    }
+    const correlationTopicId = targetTopicId ?? requestedTopicId
 
     const replyToMessageId = input.replyToMessageId?.trim() || undefined
     let parent: CommunicationMessage | undefined
@@ -234,7 +247,7 @@ export class FederationService {
         groupId: target.id,
       },
       correlation: {
-        topicId: targetTopicId,
+        ...(correlationTopicId === undefined ? {} : { topicId: correlationTopicId }),
         threadId,
         ...(parent === undefined ? {} : { parentMessageId: parent.id }),
       },

@@ -11,6 +11,7 @@ import type {
   StoreBackupResultView,
   StoreIntegrityReportView,
   StoreTransactionStatsView,
+  TopicMigrationDryRunReportView,
 } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
@@ -21,6 +22,7 @@ export interface AdminRouteHandlers {
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
+  readonly topicMigrationDryRun?: () => TopicMigrationDryRunReportView | Promise<TopicMigrationDryRunReportView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
   readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
   readonly modelProxyStatus?: () => ModelProxyStatusView | Promise<ModelProxyStatusView>
@@ -59,6 +61,15 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
       return true
     }
     jsonWrite(response, 200, resultOk(await handlers.storeStats()))
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/topic-migration-dry-run') {
+    if (handlers.topicMigrationDryRun === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'topic migration dry-run is not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.topicMigrationDryRun()))
     return true
   }
 

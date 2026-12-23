@@ -93,7 +93,9 @@ export interface TeamToolMemberView {
   readonly online: boolean
   /** True when the agent has any non-closed SHE AgentSession. */
   readonly hasActiveSession: boolean
-  /** True when the agent has a non-closed session in this Team's Topic. */
+  /** True when the agent has a non-closed Team-scoped session (metadata.teamGroupId). */
+  readonly hasTeamSession: boolean
+  /** @deprecated Compatibility alias for `hasTeamSession`; retained for older clients. */
   readonly hasTeamTopicSession: boolean
   /** True when one of the agent's sessions is currently busy/occupied by a turn. */
   readonly busy: boolean

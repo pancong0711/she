@@ -468,7 +468,7 @@ function helpText(): string {
     'Commands:',
     '  status',
     '  credential list|set|remove',
-    '  store integrity|stats|backup',
+    '  store integrity|stats|backup|topic-migration-dry-run',
     '  topic list|get|create|update|archive|pause|resume|bind|unbind|bindings',
     '  session list|create|resume|close',
     '  agent list|status|health|diagnostics|enable|disable|model',
@@ -537,6 +537,10 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'store' && args[1] === 'backup') {
       output(options, 'store.backup', await client.storeBackup())
+      return
+    }
+    if (args[0] === 'store' && args[1] === 'topic-migration-dry-run') {
+      output(options, 'store.topicMigrationDryRun', await client.topicMigrationDryRun())
       return
     }
     if (args[0] === 'topic' && args[1] === 'list') {

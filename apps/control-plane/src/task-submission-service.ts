@@ -24,7 +24,7 @@ export interface TaskSubmissionDeps {
   /** False when a cached AgentSession belongs to a stale Team Coordinator epoch. */
   readonly isSessionReusable?: (session: AgentSession) => Promise<boolean> | boolean
   /** Role-epoch metadata stamped onto newly created Team collaboration sessions. */
-  readonly teamSessionMetadata?: (input: { readonly topicId: string; readonly agentId: string }) =>
+  readonly teamSessionMetadata?: (input: { readonly topicId: string; readonly teamGroupId?: string; readonly agentId: string }) =>
     Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined
   /** Optional model-readiness probe used to fail fast before a task is queued. */
   readonly modelReadiness?: (agentId: string) => Promise<TaskSubmissionModelReadiness | undefined> | TaskSubmissionModelReadiness | undefined
@@ -33,6 +33,7 @@ export interface TaskSubmissionDeps {
    * 0 disables backpressure; defaults to 5.
    */
   readonly maxQueuedTasksPerAgent?: number
+  readonly diagnostics?: { increment(name: string, by?: number): void }
 }
 
 export interface TaskSubmissionModelReadiness {
@@ -186,8 +187,11 @@ export class TaskSubmissionService {
     if (explicitTopicId !== undefined && initialTopic === undefined) {
       throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
     }
-    if (initialTopic !== undefined && initialTopic.status !== 'active') {
-      throw new TopicManagementError('conflict', `topic ${initialTopic.id} is ${initialTopic.status}; only active topics accept new tasks`)
+    if (initialTopic !== undefined) {
+      this.deps.diagnostics?.increment('legacy_topic_reads')
+      if (initialTopic.status !== 'active') {
+        throw new TopicManagementError('conflict', `topic ${initialTopic.id} is ${initialTopic.status}; only active topics accept new tasks`)
+      }
     }
     if (input.target !== undefined && input.agentId !== undefined) {
       throw new TopicManagementError('invalid_request', 'agentId and target are mutually exclusive')
@@ -384,7 +388,11 @@ export class TaskSubmissionService {
         ...(connectorPreset === undefined ? {} : { connector: connectorPreset }),
         ...(agentDefaultPreset === undefined ? {} : { agent: agentDefaultPreset }),
       })
-      const teamMetadata = await this.deps.teamSessionMetadata?.({ topicId: topic.id, agentId: agent.id })
+      const teamMetadata = await this.deps.teamSessionMetadata?.({
+        topicId: topic.id,
+        ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
+        agentId: agent.id,
+      })
       session = await this.deps.topicManagement.createSession(topic.id, {
         agentId: agent.id,
         adapterId: agent.adapterId,

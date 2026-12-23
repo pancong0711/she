@@ -27,6 +27,7 @@ export interface TopicQueryDeps {
   readonly bindings: ConversationBindingRepository
   readonly sessions: AgentSessionRepository
   readonly topicSessionPreferences?: TopicAgentSessionPreferenceRepository
+  readonly diagnostics?: { increment(name: string, by?: number): void }
 }
 
 const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
@@ -132,6 +133,7 @@ export class TopicQueryService {
   constructor(private readonly deps: TopicQueryDeps) {}
 
   async listTopics(): Promise<readonly TopicSummaryView[]> {
+    this.deps.diagnostics?.increment('legacy_topic_reads')
     const [topics, sessionSummaries, taskSummaries] = await Promise.all([
       this.deps.topics.listAll(),
       this.deps.sessions.summarizeByTopic(),
@@ -165,6 +167,7 @@ export class TopicQueryService {
   }
 
   async getTopic(topicId: string): Promise<TopicDetailView | undefined> {
+    this.deps.diagnostics?.increment('legacy_topic_reads')
     const topic = await this.deps.topics.get(topicId)
     if (topic === undefined) return undefined
     const [bindings, sessions, tasks, preferences] = await Promise.all([
@@ -190,10 +193,12 @@ export class TopicQueryService {
   }
 
   async listBindings(topicId: string): Promise<readonly ConversationBindingView[]> {
+    this.deps.diagnostics?.increment('legacy_topic_reads')
     return (await this.deps.bindings.listByTopic(topicId)).map(topicBindingView)
   }
 
   async listSessions(topicId: string): Promise<readonly AgentSessionView[]> {
+    this.deps.diagnostics?.increment('legacy_topic_reads')
     return (await this.deps.sessions.listByTopic(topicId)).map(topicSessionView)
   }
 }

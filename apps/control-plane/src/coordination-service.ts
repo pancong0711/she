@@ -46,6 +46,12 @@ export interface CoordinationServiceDeps {
   readonly maxTextBytes?: number
   readonly deferredTtlMs?: number
   readonly limits?: CoordinationThreadLimits
+  /** Resolve a Team-scoped AgentSession without requiring a Topic. */
+  readonly resolveTeamSession?: (input: {
+    readonly teamGroupId: string
+    readonly agentId: string
+    readonly explicitSessionId?: string
+  }) => Promise<string | undefined> | string | undefined
   /** Register a durable reply wait after a request message is stored. */
   readonly onReplyWaitStart?: (input: {
     readonly taskId: string
@@ -188,7 +194,7 @@ export class CoordinationService {
     const threadId = parent === undefined
       ? (requestedThreadId ?? `coordination:${requestId}`)
       : (parent.correlation.threadId ?? requestedThreadId ?? `coordination:${parent.id}`)
-    const targets = await this.resolveTargets(input, members, sender, senderRole, coordinatorAgentId, effectiveTopicId)
+    const targets = await this.resolveTargets(input, members, sender, senderRole, coordinatorAgentId, effectiveTopicId, groupId)
     if (targets.length === 0) throw new TopicManagementError('conflict', 'no eligible recipient for coordination')
     const budgetTaskId = input.taskId?.trim() || undefined
     const baseWake = input.wake ?? input.kind !== 'coordination.notice'
@@ -421,6 +427,7 @@ export class CoordinationService {
     senderRole: 'secretary' | 'worker',
     coordinatorAgentId: string | undefined,
     topicId: string | undefined,
+    teamGroupId: string,
   ): Promise<readonly ResolvedRecipient[]> {
     const recipients: ResolvedRecipient[] = []
     if (input.target.kind === 'agent') {
@@ -435,7 +442,7 @@ export class CoordinationService {
       if (!directionAllowed(senderRole, targetRole)) {
         throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
       }
-      const sessionId = await this.resolveSession(target.id, input, topicId)
+      const sessionId = await this.resolveSession(target.id, input, topicId, teamGroupId)
       recipients.push({ agent: target, ...(sessionId === undefined ? {} : { sessionId }) })
       return recipients
     }
@@ -445,19 +452,33 @@ export class CoordinationService {
       if (target === undefined || !target.enabled) continue
       const targetRole = actorRole(target, coordinatorAgentId)
       if (!directionAllowed(senderRole, targetRole)) continue
-      const sessionId = await this.resolveSession(target.id, input, topicId)
+      const sessionId = await this.resolveSession(target.id, input, topicId, teamGroupId)
       recipients.push({ agent: target, ...(sessionId === undefined ? {} : { sessionId }) })
     }
     return recipients
   }
 
-  private async resolveSession(agentId: string, input: SendCoordinationRequest, topicId: string | undefined): Promise<string | undefined> {
+  private async resolveSession(
+    agentId: string,
+    input: SendCoordinationRequest,
+    topicId: string | undefined,
+    teamGroupId: string,
+  ): Promise<string | undefined> {
     if (input.target.kind === 'agent' && input.target.sessionId !== undefined && input.target.sessionId.trim() !== '') {
       const session = await this.deps.sessions.get(input.target.sessionId.trim())
       if (session === undefined || session.agentId !== agentId) {
         throw new TopicManagementError('conflict', `target session does not belong to agent ${agentId}`)
       }
       return session.id
+    }
+    if (this.deps.resolveTeamSession !== undefined) {
+      return await this.deps.resolveTeamSession({
+        teamGroupId,
+        agentId,
+        ...(input.target.kind === 'agent' && input.target.sessionId !== undefined && input.target.sessionId.trim() !== ''
+          ? { explicitSessionId: input.target.sessionId.trim() }
+          : {}),
+      })
     }
     const sessions = topicId === undefined
       ? await this.deps.sessions.listByAgent(agentId)

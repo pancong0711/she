@@ -82,6 +82,8 @@ import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
 import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 import { topicTaskView } from './topic-query-service.js'
+import { pickTeamSession, stampTeamSessionGroup, teamSessionGroupId } from './team-session-scope.js'
+import { teamSessionEpochMetadata } from './team-session-rotation.js'
 import type { TeamMutationLock } from './team-mutation-lock.js'
 
 export interface TeamToolLimits {
@@ -158,6 +160,8 @@ export interface TeamToolServiceDeps {
   readonly sharedWorkspaces?: TeamToolSharedWorkspaceAccess
   /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
   readonly teamLock?: TeamMutationLock
+  /** Reserved system Topic used when delegation has no inherited/Team Topic label. */
+  readonly ensureUnfiledTopicId?: () => Promise<string> | string
 }
 
 interface TeamMembership {
@@ -744,9 +748,7 @@ export class TeamToolService {
       if (agent === undefined) continue
       const sessions = await this.deps.sessions.listByAgent(member.agentId)
       const activeSessions = sessions.filter(session => session.state !== 'closed')
-      const hasTeamTopicSession = membership.group.topicId === undefined
-        ? false
-        : activeSessions.some(session => session.topicId === membership.group.topicId)
+      const hasTeamSession = pickTeamSession(sessions, membership.group, member.agentId) !== undefined
       const agentTasks = this.deps.tasks === undefined
         ? []
         : this.deps.tasks.listByAgent !== undefined
@@ -769,7 +771,8 @@ export class TeamToolService {
         enabled: agent.enabled,
         online: agent.enabled && agent.health !== 'unhealthy',
         hasActiveSession: activeSessions.length > 0,
-        hasTeamTopicSession,
+        hasTeamSession,
+        hasTeamTopicSession: hasTeamSession,
         busy: activeSessions.some(session => session.state === 'busy') || hasActiveTask,
       })
     }
@@ -1229,9 +1232,6 @@ export class TeamToolService {
         `agent ${actor.agentId} is not coordinator-capable: ${actorAgent.capabilityProfile?.reason ?? 'team tools unavailable'}`,
       )
     }
-    if (membership.group.topicId === undefined) {
-      throw new TopicManagementError('conflict', 'team group must be associated with a Topic before delegating tasks')
-    }
     const workerAgentId = await this.resolveTeamMemberReference(membership, input.workerAgentId)
     const member = membership.members.find(item => item.agentId === workerAgentId)
     if (member === undefined) throw new TopicManagementError('conflict', 'worker is not a member of the same team group')
@@ -1248,9 +1248,6 @@ export class TeamToolService {
       if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${actor.taskId}`)
       if (parentTask.agentId !== actor.agentId) {
         throw new TopicManagementError('conflict', 'only the agent executing the parent task can delegate it')
-      }
-      if (parentTask.topicId !== membership.group.topicId) {
-        throw new TopicManagementError('conflict', 'parent task belongs to another Topic')
       }
       if (parentTask.teamGroupId !== undefined && parentTask.teamGroupId !== membership.group.id) {
         throw new TopicManagementError('conflict', 'parent task belongs to another TeamGroup')
@@ -1284,8 +1281,13 @@ export class TeamToolService {
 
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const createdByAgentSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    const inheritedTopicId = parentTask?.topicId ?? membership.group.topicId
+    const delegatedTopicId = inheritedTopicId ?? (this.deps.ensureUnfiledTopicId === undefined ? undefined : await this.deps.ensureUnfiledTopicId())
+    if (delegatedTopicId === undefined) {
+      throw new TopicManagementError('conflict', 'delegation requires an inherited Topic label or a configured unfiled Topic')
+    }
     const submitted = await taskServices.taskSubmission.submit({
-      topicId: membership.group.topicId,
+      topicId: delegatedTopicId,
       request: requestText,
       ...(input.title === undefined ? {} : { title: input.title }),
       target: { kind: 'agent', agentId: worker.id },
@@ -1299,6 +1301,18 @@ export class TeamToolService {
       delegationDepth,
       coordinatorAgentId: policy.agentId,
     })
+    if (actorSession !== undefined && actorSession.agentId === actor.agentId) {
+      const stamped = stampTeamSessionGroup(actorSession, membership.group.id)
+      const epochMetadata = teamSessionEpochMetadata([membership.group])
+      const needsEpoch = Object.entries(epochMetadata).some(([key, value]) => stamped.metadata?.[key] !== value)
+      if (teamSessionGroupId(actorSession) !== membership.group.id || needsEpoch) {
+        await this.deps.sessions.save({
+          ...stamped,
+          metadata: { ...(stamped.metadata ?? {}), ...epochMetadata },
+          updatedAt: this.deps.clock.now(),
+        })
+      }
+    }
     return { task: submitted.task, delegationDepth }
   }
 
@@ -1609,9 +1623,6 @@ export class TeamToolService {
     if (group === undefined) throw new TopicManagementError('not_found', `team group not found: ${teamId}`)
     if (group.kind !== 'team') throw new TopicManagementError('conflict', `group is not a team group: ${teamId}`)
     if (!group.enabled) throw new TopicManagementError('conflict', `team group is disabled: ${teamId}`)
-    if (actor.topicId !== undefined && group.topicId !== undefined && actor.topicId !== group.topicId) {
-      throw new TopicManagementError('conflict', 'tool invocation belongs to another Topic than the TeamGroup')
-    }
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
     if (!members.some(member => member.agentId === actor.agentId)) {
       throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
@@ -1663,10 +1674,7 @@ export class TeamToolService {
   }
 
   private async hasTeamSessionForTarget(membership: TeamMembership, agentId: string): Promise<boolean> {
-    const sessions = membership.group.topicId === undefined
-      ? await this.deps.sessions.listByAgent(agentId)
-      : (await this.deps.sessions.listByTopic(membership.group.topicId)).filter(session => session.agentId === agentId)
-    return sessions.some(session => session.state !== 'closed')
+    return pickTeamSession(await this.deps.sessions.listByAgent(agentId), membership.group, agentId) !== undefined
   }
 
   private async resolveRecipients(membership: TeamMembership, actorAgentId: string, recipient: TeamToolRecipient): Promise<readonly AgentInstanceView[]> {

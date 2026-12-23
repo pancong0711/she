@@ -69,6 +69,7 @@ she schedule run-now <schedule-id>
 she schedule runs <schedule-id>
 she sandbox list
 she sandbox exec <name> -- <command...>
+she store integrity|stats|backup|topic-migration-dry-run
 ```
 
 所有命令支持：
@@ -91,6 +92,7 @@ she --json task list --topic topic-000001
 she --json schedule create --topic topic-000001 --prompt "每日汇总" --cron "0 9 * * 1-5" --timezone Asia/Shanghai
 she --json schedule runs schedule-000001
 she --json sandbox list
+she --json store topic-migration-dry-run
 ```
 
 ## 3. JSON 输出契约

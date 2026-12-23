@@ -639,4 +639,26 @@ describe('TaskSubmissionService', () => {
     }, { userConcurrencyQuota: quota })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+
+  it('keeps legacy conversationKey-only and topicId-only submissions working (Phase 0 contract)', async () => {
+    const { service, topics } = harness()
+    const byConversation = await service.submit({
+      request: 'legacy conversation-key submission',
+      conversationKey: 'legacy:conversation:1',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+    expect(byConversation.topicId).toBeTruthy()
+    const topic = await topics.get(byConversation.topicId)
+    expect(topic).toMatchObject({ conversationKey: 'legacy:conversation:1' })
+
+    const byTopic = await service.submit({
+      request: 'legacy topic-id submission',
+      topicId: byConversation.topicId,
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+    expect(byTopic.topicId).toBe(byConversation.topicId)
+    expect(byTopic.task.topicId).toBe(byConversation.topicId)
+  })
 })

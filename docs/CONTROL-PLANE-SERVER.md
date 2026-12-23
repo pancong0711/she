@@ -92,6 +92,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/admin/events` | Event Inspector 只读事件查询 |
 | GET | `/v1/admin/store-stats` | SQLite 事务统计与慢事务计数 |
 | POST | `/v1/admin/store-backup` | VACUUM INTO 一致性备份 |
+| GET | `/v1/admin/topic-migration-dry-run` | Topic→Workspace/Tag 迁移只读 dry-run 与诊断计数 |
 | POST | `/v1/admin/shutdown` | 受 bearer token 保护的优雅停止；供 companion 接管外部/遗留 core |
 | GET | `/v1/events?cursor=evt:N` | NDJSON 事件流 |
 

@@ -436,6 +436,20 @@ async function harness(options: {
     requestShutdown: () => { shutdownCalls += 1 },
     storeIntegrity: () => ({ ok: true, checkedAt: 1_700_000_000_000, issues: [] }),
     storeStats: () => ({ total: 2, committed: 1, rolledBack: 1, slow: 0, maxDurationMs: 3 }),
+    topicMigrationDryRun: () => ({
+      schema: 1 as const,
+      generatedAt: 1_700_000_000_000,
+      phase: 'expand-preflight' as const,
+      summary: {
+        topics: 1, userVisibleTopics: 1, systemUnfiledTopics: 0, derivedWorkspaces: 1,
+        conversationBindings: 1, conversationRoutes: 0, sessions: 1, tasks: 1, schedules: 0,
+        proposals: 0, workTasks: 0, executionGrants: 0, teamGroups: 0,
+        teamGroupsWithTopic: 0, teamGroupsWithoutTopic: 0, missingWorkspaceId: 2,
+        legacyTopicReferences: 4,
+      },
+      diagnostics: [{ name: 'missing_workspace_id', count: 2 }],
+      topics: [],
+    }),
     backupStore: () => ({ path: '/tmp/she-backup.db', bytes: 123, createdAt: 1_700_000_000_000 }),
     modelCredentials: () => [{
       id: 'openai-main', provider: 'openai', label: 'Main', backend: 'file' as const,
@@ -1221,6 +1235,7 @@ describe('control-plane gateway.v1 server', () => {
     await expect(client.storeIntegrity()).resolves.toMatchObject({ ok: true, issues: [] })
     await expect(client.storeStats()).resolves.toMatchObject({ total: 2, committed: 1, rolledBack: 1 })
     await expect(client.storeBackup()).resolves.toMatchObject({ path: '/tmp/she-backup.db', bytes: 123 })
+    await expect(client.topicMigrationDryRun()).resolves.toMatchObject({ schema: 1, phase: 'expand-preflight' })
   })
 
   it('exposes model credential and proxy capability metadata', async () => {
