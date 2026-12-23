@@ -62,7 +62,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(35)
+    expect(first.schemaVersion()).toBe(36)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -80,7 +80,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(35)
+    expect(second.schemaVersion()).toBe(36)
     second.close()
   })
 
@@ -234,7 +234,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(35)
+    expect(store.schemaVersion()).toBe(36)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -1286,6 +1286,119 @@ describe('SQLite store', () => {
     reopened.close()
   })
 
+  it('upgrades a populated v35 database to nullable topic_id contract without losing rows or columns', async () => {
+    const path = await databasePath()
+    const legacy = new DatabaseSync(path)
+    legacy.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);`)
+    for (const migration of SQLITE_STORE_MIGRATIONS.filter(item => item.version <= 35)) {
+      if (migration.sql.trim() !== '') legacy.exec(migration.sql)
+      migration.apply?.(legacy)
+      legacy.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
+        .run(migration.version, migration.name, 1_000)
+    }
+    const tables = ['tasks', 'agent_sessions', 'schedules', 'task_proposals', 'work_tasks', 'task_execution_grants', 'conversation_routes'] as const
+    const columnsBefore = Object.fromEntries(tables.map(table => [
+      table,
+      (legacy.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>).map(row => row.name),
+    ])) as Record<(typeof tables)[number], string[]>
+    const triggerCountBefore = (legacy.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger'").get() as { count: number }).count
+    for (const table of tables) {
+      const topicColumn = (legacy.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string; notnull: number }>)
+        .find(row => row.name === 'topic_id')
+      expect(topicColumn?.notnull, `${table}.topic_id should be NOT NULL at v35`).toBe(1)
+    }
+
+    legacy.prepare(`
+      INSERT INTO topics (id, conversation_key, display_no, title, workspace_key, status, active_task_id, created_at, updated_at, last_active_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('topic-v35', 'chat-v35', '1', 'Legacy V35', 'default', 'active', null, 1_000, 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO tasks (id, topic_id, seq, status, priority, risk, request_hash, request_excerpt, attachments_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('task-v35', 'topic-v35', 1, 'queued', 'interactive', 'workspace-write', 'hash-v35', 'v35 task', '[]', 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO agent_sessions (id, topic_id, agent_id, adapter_id, workspace_key, state, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('session-v35', 'topic-v35', 'agent-v35', 'opencode', 'default', 'idle', 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO schedules (id, topic_id, title, request_text, status, trigger_kind, missed_run_policy, session_mode, priority, risk, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('schedule-v35', 'topic-v35', 'V35 schedule', 'run v35', 'active', 'interval', 'skip', 'new', 'interactive', 'workspace-write', 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO task_proposals (proposal_id, topic_id, status, plan_version, plan_digest, data_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('proposal-v35', 'topic-v35', 'approved', 1, 'digest-v35', JSON.stringify({ proposalId: 'proposal-v35', topicId: 'topic-v35', title: 'V35 proposal' }), 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO work_tasks (task_id, topic_id, status, approved_plan_version, data_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run('work-v35', 'topic-v35', 'approved', 1, JSON.stringify({ taskId: 'work-v35', topicId: 'topic-v35', title: 'V35 work' }), 1_000, 1_000)
+    legacy.prepare(`
+      INSERT INTO task_execution_grants (grant_id, topic_id, grantee_agent_id, expires_at, data_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run('grant-v35', 'topic-v35', 'agent-v35', 9_999, JSON.stringify({ grantId: 'grant-v35', topicId: 'topic-v35', granteeAgentId: 'agent-v35' }), 1_000)
+    legacy.prepare(`
+      INSERT INTO conversation_routes (connector_id, conversation_key, topic_id, active_agent_id, selected_by_kind, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run('connector-v35', 'chat-v35', 'topic-v35', 'agent-v35', 'user', 1_000)
+    legacy.close()
+
+    const store = SqliteStore.open(path)
+    expect(store.schemaVersion()).toBe(36)
+    expect(await store.tasks.get('task-v35')).toMatchObject({ id: 'task-v35', topicId: 'topic-v35', status: 'queued' })
+    expect(await store.agentSessions.get('session-v35')).toMatchObject({ topicId: 'topic-v35', agentId: 'agent-v35' })
+    expect(await store.schedules.get('schedule-v35')).toMatchObject({ topicId: 'topic-v35', title: 'V35 schedule' })
+    expect(await store.proposals.get('proposal-v35')).toMatchObject({ proposalId: 'proposal-v35', topicId: 'topic-v35' })
+    expect(await store.workTasks.get('work-v35')).toMatchObject({ taskId: 'work-v35', topicId: 'topic-v35' })
+    expect(await store.taskExecutionGrants.get('grant-v35')).toMatchObject({ grantId: 'grant-v35', topicId: 'topic-v35' })
+    expect(await store.conversationRoutes.get('connector-v35', 'chat-v35')).toMatchObject({
+      topicId: 'topic-v35', activeAgentId: 'agent-v35',
+    })
+    store.close()
+
+    // Contract and rollback drill: every v35 column survives, topic_id is now
+    // nullable, null rows are accepted, but non-null dangling Topic ids still
+    // fail the topic trigger. The new route/session trigger validates hard
+    // Agent + Workspace scope rather than requiring a Topic label.
+    const raw = new DatabaseSync(path)
+    for (const table of tables) {
+      const columnsAfter = (raw.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string; notnull: number }>)
+      expect(columnsAfter.map(row => row.name)).toEqual(columnsBefore[table])
+      expect(columnsAfter.find(row => row.name === 'topic_id')?.notnull).toBe(0)
+    }
+    expect((raw.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger'").get() as { count: number }).count)
+      .toBe(triggerCountBefore)
+    raw.prepare(`
+      INSERT INTO tasks (id, topic_id, seq, status, priority, risk, request_hash, request_excerpt, attachments_json, created_at, updated_at)
+      VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('task-null-topic', 2, 'queued', 'interactive', 'workspace-write', 'hash-null', 'no topic', '[]', 2_000, 2_000)
+    raw.prepare(`
+      INSERT INTO agent_sessions (id, topic_id, agent_id, adapter_id, workspace_key, state, created_at, updated_at, workspace_id)
+      VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+    `).run('session-null-topic', 'agent-null-topic', 'opencode', 'default', 'idle', 2_000, 2_000, 'workspace-null-topic')
+    raw.prepare(`
+      INSERT INTO conversation_routes (connector_id, conversation_key, topic_id, active_agent_id, active_agent_session_id, selected_by_kind, updated_at, workspace_id)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+    `).run('connector-null-topic', 'chat-null-topic', 'agent-null-topic', 'session-null-topic', 'system', 2_000, 'workspace-null-topic')
+    expect(() => raw.prepare(`
+      INSERT INTO tasks (id, topic_id, seq, status, priority, risk, request_hash, request_excerpt, attachments_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('task-bad-topic', 'missing-topic', 3, 'queued', 'interactive', 'workspace-write', 'hash-bad', 'bad topic', '[]', 2_000, 2_000))
+      .toThrow('tasks.topic_id references missing topic')
+    expect(() => raw.prepare(`
+      INSERT INTO conversation_routes (connector_id, conversation_key, topic_id, active_agent_id, active_agent_session_id, selected_by_kind, updated_at, workspace_id)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+    `).run('connector-bad-workspace', 'chat-bad-workspace', 'agent-null-topic', 'session-null-topic', 'system', 2_000, 'workspace-other'))
+      .toThrow('conversation_routes.active_agent_session_id references invalid agent session')
+    raw.close()
+
+    const reopened = SqliteStore.open(path)
+    expect((await reopened.tasks.get('task-null-topic'))?.status).toBe('queued')
+    expect((await reopened.agentSessions.get('session-null-topic'))?.agentId).toBe('agent-null-topic')
+    expect((await reopened.conversationRoutes.get('connector-null-topic', 'chat-null-topic'))?.activeAgentSessionId)
+      .toBe('session-null-topic')
+    reopened.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -1303,7 +1416,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(35)
+    expect(reopened.schemaVersion()).toBe(36)
     reopened.close()
   })
 
@@ -1323,7 +1436,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(35)
+    expect(store.schemaVersion()).toBe(36)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1361,7 +1474,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(35)
+    expect(store.schemaVersion()).toBe(36)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1417,7 +1530,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(35)
+    expect(store.schemaVersion()).toBe(36)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

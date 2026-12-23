@@ -1115,4 +1115,142 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     `,
   },
 
+  {
+    version: 36,
+    name: 'nullable topic_id contract stage 1',
+    sql: '',
+    apply: (db) => {
+      // Topic demotion Phase 4 contract (stage 1): make topic_id nullable on
+      // the hard-scope/soft-label records while preserving every existing
+      // column, index, trigger and row. Legacy sentinel writes continue to
+      // work until domain layers switch to genuinely optional topicId.
+      const targetTables = [
+        'tasks',
+        'agent_sessions',
+        'schedules',
+        'task_proposals',
+        'work_tasks',
+        'task_execution_grants',
+        'conversation_routes',
+      ] as const
+
+      const tableExists = (name: string): boolean => db.prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+      ).get(name) !== undefined
+      const columnsOf = (name: string): string[] => (
+        db.prepare(`PRAGMA table_info(${name})`).all() as unknown as Array<{ name: string }>
+      ).map(row => row.name)
+
+      // SQLite rewrites or rejects dependent triggers while referenced tables
+      // are rebuilt. Capture and recreate every trigger around the rebuild.
+      const triggers = db.prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL",
+      ).all() as unknown as Array<{ name: string; sql: string }>
+      for (const trigger of triggers) db.exec(`DROP TRIGGER IF EXISTS ${trigger.name}`)
+
+      for (const table of targetTables) {
+        if (!tableExists(table)) continue
+        const columns = columnsOf(table)
+        if (!columns.includes('topic_id')) continue
+        const tableRow = db.prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        ).get(table) as { sql?: string } | undefined
+        const createSql = tableRow?.sql
+        if (createSql === undefined || createSql === '') continue
+        const indexSql = (
+          db.prepare(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+          ).all(table) as unknown as Array<{ sql: string }>
+        ).map(row => row.sql)
+
+        const tempTable = `${table}__v36`
+        db.exec(`DROP TABLE IF EXISTS ${tempTable}`)
+        const tempCreateSql = createSql
+          .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*/i, `CREATE TABLE ${tempTable}`)
+          .replace(/\btopic_id\s+TEXT\s+NOT\s+NULL\b/i, 'topic_id TEXT')
+        db.exec(tempCreateSql)
+        const columnList = columns.map(column => `"${column.replaceAll('"', '""')}"`).join(', ')
+        db.exec(`INSERT INTO ${tempTable} (${columnList}) SELECT ${columnList} FROM ${table}`)
+        db.exec(`DROP TABLE ${table}`)
+        db.exec(`ALTER TABLE ${tempTable} RENAME TO ${table}`)
+        for (const sql of indexSql) db.exec(sql)
+      }
+
+      const replacements: Readonly<Record<string, string>> = {
+        trg_tasks_topic_insert: `CREATE TRIGGER trg_tasks_topic_insert
+          BEFORE INSERT ON tasks
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'tasks.topic_id references missing topic'); END`,
+        trg_tasks_topic_update: `CREATE TRIGGER trg_tasks_topic_update
+          BEFORE UPDATE OF topic_id ON tasks
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'tasks.topic_id references missing topic'); END`,
+        trg_agent_sessions_topic_insert: `CREATE TRIGGER trg_agent_sessions_topic_insert
+          BEFORE INSERT ON agent_sessions
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'agent_sessions.topic_id references missing topic'); END`,
+        trg_agent_sessions_topic_update: `CREATE TRIGGER trg_agent_sessions_topic_update
+          BEFORE UPDATE OF topic_id ON agent_sessions
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'agent_sessions.topic_id references missing topic'); END`,
+        trg_schedules_topic_insert: `CREATE TRIGGER trg_schedules_topic_insert
+          BEFORE INSERT ON schedules
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'schedules.topic_id references missing topic'); END`,
+        trg_schedules_topic_update: `CREATE TRIGGER trg_schedules_topic_update
+          BEFORE UPDATE OF topic_id ON schedules
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'schedules.topic_id references missing topic'); END`,
+        trg_conversation_routes_topic_insert: `CREATE TRIGGER trg_conversation_routes_topic_insert
+          BEFORE INSERT ON conversation_routes
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END`,
+        trg_conversation_routes_topic_update: `CREATE TRIGGER trg_conversation_routes_topic_update
+          BEFORE UPDATE OF topic_id ON conversation_routes
+          WHEN NEW.topic_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+          BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END`,
+        // A route may now exist without a Topic label. Validate only the hard
+        // scopes (Agent and, when both sides know it, Workspace).
+        trg_conversation_routes_session_insert: `CREATE TRIGGER trg_conversation_routes_session_insert
+          BEFORE INSERT ON conversation_routes
+          WHEN NEW.active_agent_session_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM agent_sessions s
+              WHERE s.id = NEW.active_agent_session_id
+                AND s.agent_id = NEW.active_agent_id
+                AND (NEW.topic_id IS NULL OR s.topic_id IS NULL OR s.topic_id = NEW.topic_id)
+                AND (NEW.workspace_id IS NULL OR s.workspace_id IS NULL OR s.workspace_id = NEW.workspace_id)
+            )
+          BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END`,
+        trg_conversation_routes_session_update: `CREATE TRIGGER trg_conversation_routes_session_update
+          BEFORE UPDATE OF active_agent_session_id, active_agent_id, topic_id, workspace_id ON conversation_routes
+          WHEN NEW.active_agent_session_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM agent_sessions s
+              WHERE s.id = NEW.active_agent_session_id
+                AND s.agent_id = NEW.active_agent_id
+                AND (NEW.topic_id IS NULL OR s.topic_id IS NULL OR s.topic_id = NEW.topic_id)
+                AND (NEW.workspace_id IS NULL OR s.workspace_id IS NULL OR s.workspace_id = NEW.workspace_id)
+            )
+          BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END`,
+      }
+      const recreated = new Set<string>()
+      for (const trigger of triggers) {
+        db.exec(replacements[trigger.name] ?? trigger.sql)
+        recreated.add(trigger.name)
+      }
+      for (const [name, sql] of Object.entries(replacements)) {
+        if (!recreated.has(name)) db.exec(sql)
+      }
+    },
+  },
+
 ]
