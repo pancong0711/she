@@ -31,12 +31,8 @@ export async function ensureUnfiledTopic(deps: EnsureUnfiledTopicDeps): Promise<
   const topic: Topic = {
     id: UNFILED_TOPIC_ID,
     conversationKey: UNFILED_TOPIC_CONVERSATION_KEY,
-    displayNo: null,
     title: UNFILED_TOPIC_TITLE,
-    workspaceKey: 'default',
     status: 'active',
-    activeTaskId: null,
-    concurrencyPolicy: 'per-session',
     createdAt: now,
     updatedAt: now,
     lastActiveAt: now,
@@ -51,8 +47,6 @@ export async function ensureUnfiledTopic(deps: EnsureUnfiledTopicDeps): Promise<
     payload: {
       topicId: topic.id,
       conversationKey: topic.conversationKey,
-      workspaceKey: topic.workspaceKey,
-      displayNo: null,
     },
   }])
   return topic

@@ -30,8 +30,7 @@ function isWorkTask(value: unknown): value is WorkTask {
   const task = value as Partial<WorkTask>
   return typeof task.taskId === 'string'
     && task.taskId.trim() !== ''
-    && typeof task.topicId === 'string'
-    && task.topicId.trim() !== ''
+    && (task.topicId === undefined || (typeof task.topicId === 'string' && task.topicId.trim() !== ''))
     && typeof task.approvedPlanVersion === 'number'
     && typeof task.createdAt === 'number'
     && typeof task.updatedAt === 'number'

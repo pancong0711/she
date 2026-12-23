@@ -1612,6 +1612,79 @@ describe('resolveControlPlaneConfig', () => {
     expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
   })
 
+  it('lists, reports and stops label-free Workspace tasks through route scope', async () => {
+    const { commands, service, tasks } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        agentId: 'worker-1',
+        workspaceId: 'workspace-label-free',
+        conversationKey: 'chat-1',
+      }),
+    })
+    const first = await commands.submit({
+      workspaceId: 'workspace-label-free',
+      request: 'first label-free task',
+      agentId: 'worker-1',
+    })
+    const second = await commands.submit({
+      workspaceId: 'workspace-label-free',
+      request: 'second label-free task',
+      agentId: 'worker-1',
+    })
+    expect(first.task.topicId).toBeUndefined()
+    expect(second.task.topicId).toBeUndefined()
+
+    const listed = await service.command(createCommand('/list', 'req-list-workspace'))
+    expect(listed.accepted).toBe(true)
+    expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE tasks · 2' })
+
+    const status = await service.command(createCommand('/status', 'req-status-workspace'))
+    expect(status.accepted).toBe(true)
+    expect(JSON.stringify(status.commandResult)).toContain(first.task.id)
+    expect(JSON.stringify(status.commandResult)).toContain(second.task.id)
+
+    const stopped = await service.command(createCommand('/stop', 'req-stop-workspace'))
+    expect(stopped.accepted).toBe(true)
+    expect(stopped.topicId).toBeUndefined()
+    const remaining = (await tasks.listByWorkspace('workspace-label-free'))
+      .filter(task => task.status !== 'cancelled')
+    expect(remaining.map(task => task.id)).toEqual([first.task.id])
+  })
+
+  it('renders /session list for a Workspace-only route without requiring a Topic label', async () => {
+    const { service } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        agentId: 'worker-1',
+        workspaceId: 'workspace-only',
+        conversationKey: 'chat-1',
+      }),
+      agentSessions: {
+        list: async () => ({
+          workspaceId: 'workspace-only',
+          agentId: 'worker-1',
+          preferredSessionId: 'session-1',
+          sessions: [{
+            sessionId: 'session-1',
+            workspaceId: 'workspace-only',
+            agentId: 'worker-1',
+            state: 'idle',
+            updatedAt: 1_000,
+            preferred: true,
+          }],
+        }),
+        create: async () => { throw new Error('not used') },
+        use: async () => { throw new Error('not used') },
+        resume: async () => { throw new Error('not used') },
+      },
+    })
+    const listed = await service.command(createCommand('/session list', 'req-session-list-workspace'))
+    expect(listed.accepted).toBe(true)
+    const card = listed.commandResult?.renderIntents[0]
+    if (card?.kind !== 'card') throw new Error('session list card expected')
+    expect(JSON.stringify(card)).toContain('workspace-only')
+    expect(JSON.stringify(card)).toContain('session-1')
+    expect(JSON.stringify(card)).not.toContain('No active Workspace or Topic')
+  })
+
   it('denies team backup commands to external users', async () => {
     const calls: string[] = []
     const { service } = createService({

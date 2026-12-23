@@ -72,7 +72,7 @@ describe('TaskLifecycleService', () => {
     const detail = await lifecycle.get(submitted.task.taskId)
     expect(detail).toMatchObject({
       task: { taskId: submitted.task.taskId, agentId: agent.id, sandboxName: 'sbx-lifecycle' },
-      topic: { id: submitted.topicId, concurrencyPolicy: 'per-session' },
+      topic: { id: submitted.topicId },
       session: { id: submitted.agentSessionId, agentId: agent.id },
       lease: { id: 'lease-1', ownerId: 'worker-1', ttlMs: 1_000 },
       artifacts: [{ id: 'artifact-1', downloadPath: '/v1/artifacts/artifact-1/download' }],

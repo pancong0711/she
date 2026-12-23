@@ -48,7 +48,6 @@ import type {
   ScheduleRunRepository,
   Topic,
   TopicAgentSessionPreferenceRepository,
-  TopicConcurrencyPolicy,
   TopicRepository,
   TopicStatus,
   UnitOfWork,

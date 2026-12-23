@@ -96,15 +96,6 @@ export class InMemoryTopicRepository implements TopicRepository {
       .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
   }
 
-  async nextDisplayNo(conversationKey: string): Promise<string> {
-    const topics = await this.listByConversation(conversationKey)
-    const max = topics.reduce((current, topic) => {
-      const value = Number(topic.displayNo)
-      return Number.isSafeInteger(value) ? Math.max(current, value) : current
-    }, 0)
-    return String(max + 1)
-  }
-
   async save(topic: Topic): Promise<void> {
     this.topics.set(topic.id, topic)
   }

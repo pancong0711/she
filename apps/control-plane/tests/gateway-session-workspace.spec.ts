@@ -69,11 +69,8 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
     await topics.save({
       id: 'topic-system-unfiled',
       conversationKey: '__unfiled__',
-      displayNo: null,
       title: '未归类',
-      workspaceKey: 'default',
       status: 'active',
-      activeTaskId: null,
       createdAt: clock.now(),
       updatedAt: clock.now(),
       lastActiveAt: clock.now(),

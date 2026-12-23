@@ -551,8 +551,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     // same help card as `/help model`, `/help update`, `/help status`, ...
     const commandHelpCategory = helpCategoryForCommandHelp(args)
     if (commandHelpCategory !== undefined) return this.help(command.requestId, renderId, commandHelpCategory)
-    if (args === 'list') return this.list(command, renderId, access, conversationKey)
-    if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey)
+    if (args === 'list') return this.list(command, renderId, access, conversationKey, route)
+    if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey, route)
     if (args === 'status' || args.startsWith('status ')) {
       return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey, route)
     }
@@ -1091,11 +1091,11 @@ export class SheCommandService implements ControlPlaneHandlers {
     try {
       if (action === 'list') {
         const result = await this.deps.agentSessions.list(command)
-        if (result.topicId === undefined) {
+        if (result.topicId === undefined && result.workspaceId === undefined) {
           return {
             accepted: false,
             requestId: command.requestId,
-            commandResult: { renderIntents: [textRender(renderId, 'No active Topic for this conversation. Send a normal message first.')] },
+            commandResult: { renderIntents: [textRender(renderId, 'No active Workspace or Topic for this conversation. Send a normal message first.')] },
           }
         }
         if (result.agentId === undefined) {
@@ -1109,7 +1109,8 @@ export class SheCommandService implements ControlPlaneHandlers {
           {
             type: 'fields',
             fields: [
-              { label: 'Topic', value: result.topicId },
+              ...(result.topicId === undefined ? [] : [{ label: 'Topic', value: result.topicId }]),
+              ...(result.workspaceId === undefined ? [] : [{ label: 'Workspace', value: result.workspaceId }]),
               { label: 'Agent', value: result.agentId },
               { label: 'Active session', value: result.preferredSessionId ?? 'none' },
             ],
@@ -1157,8 +1158,41 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
-    const tasks = (await this.deps.commands.listTasks(conversationKey))
+  /**
+   * Task listing for the current conversation scope.
+   *
+   * ConversationRoute Workspace/Session are the hard scope for label-free
+   * tasks. Topic conversation lookup is kept only for legacy callers whose
+   * route carries neither a Workspace nor a Topic label.
+   */
+  private async listRouteTasks(
+    route: GatewayMessageRoute,
+    conversationKey: string,
+  ): Promise<readonly Task[]> {
+    const collected = new Map<string, Task>()
+    const add = (tasks: readonly Task[]): void => {
+      for (const task of tasks) collected.set(task.id, task)
+    }
+    const workspaceId = route.workspaceId?.trim() || undefined
+    const topicId = route.topicId?.trim() || undefined
+    if (workspaceId !== undefined) {
+      if (this.deps.tasks.listByWorkspace !== undefined) {
+        add(await this.deps.tasks.listByWorkspace(workspaceId))
+      } else {
+        add((await this.deps.tasks.listAll()).filter(task => task.workspaceId === workspaceId))
+      }
+    }
+    if (topicId !== undefined) {
+      add(await this.deps.tasks.listByTopic(topicId))
+    }
+    if (workspaceId === undefined && topicId === undefined) {
+      add(await this.deps.commands.listTasks(conversationKey))
+    }
+    return [...collected.values()]
+  }
+
+  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
+    const tasks = (await this.listRouteTasks(route, conversationKey))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const card: CardRenderIntent = {
       kind: 'card',
@@ -1186,7 +1220,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (taskId === '') {
       // Bare `/status` is intentionally functional: Feishu owners often use it
       // to inspect the current conversation instead of copying a long task id.
-      const tasks = (await this.deps.commands.listTasks(conversationKey))
+      const tasks = (await this.listRouteTasks(route, conversationKey))
         .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
         .sort((left, right) => right.seq - left.seq)
       const recent = tasks.slice(0, 8)
@@ -1245,8 +1279,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
-    const tasks = (await this.deps.commands.listTasks(conversationKey))
+  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
+    const tasks = (await this.listRouteTasks(route, conversationKey))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)

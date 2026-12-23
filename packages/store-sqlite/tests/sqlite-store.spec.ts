@@ -62,7 +62,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(37)
+    expect(first.schemaVersion()).toBe(38)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -81,7 +81,7 @@ describe('SQLite store', () => {
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['task.enqueued'])
     expect(submitted.task.topicId).toBeUndefined()
-    expect(second.schemaVersion()).toBe(37)
+    expect(second.schemaVersion()).toBe(38)
     second.close()
   })
 
@@ -139,9 +139,8 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
     await first.topics.save({
-      id: 'topic-route', conversationKey: 'chat-route', displayNo: '1', title: 'Route',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
-      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+      id: 'topic-route', conversationKey: 'chat-route', title: 'Route',
+      status: 'active', createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
     })
     await first.conversationRoutes.save({
       connectorId: 'feishu-owner',
@@ -235,7 +234,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(37)
+    expect(store.schemaVersion()).toBe(38)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -413,8 +412,8 @@ describe('SQLite store', () => {
     const store = SqliteStore.open(path)
     const now = 1_000
     await store.topics.save({
-      id: 'topic-artifact', conversationKey: 'artifact', displayNo: '1', title: 'Artifact',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-artifact', conversationKey: 'artifact', title: 'Artifact',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await store.tasks.save({
@@ -462,8 +461,8 @@ describe('SQLite store', () => {
     const store = SqliteStore.open(path)
     const now = 1_700_000_000_000
     await store.topics.save({
-      id: 'topic-1', conversationKey: 'feishu:chat-1', displayNo: '1', title: 'Topic 1',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-1', conversationKey: 'feishu:chat-1', title: 'Topic 1',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await store.conversationBindings.save({
@@ -518,8 +517,8 @@ describe('SQLite store', () => {
     const now = 1_700_000_000_000
     for (const topicId of ['topic-1', 'topic-2']) {
       await store.topics.save({
-        id: topicId, conversationKey: topicId, displayNo: '1', title: topicId,
-        workspaceKey: 'default', status: 'active', activeTaskId: null,
+        id: topicId, conversationKey: topicId, title: topicId,
+        status: 'active',
         createdAt: now, updatedAt: now, lastActiveAt: now,
       })
     }
@@ -580,8 +579,8 @@ describe('SQLite store', () => {
     const now = 1_700_000_000_000
     const first = SqliteStore.open(path)
     await first.topics.save({
-      id: 'topic-1', conversationKey: 'schedule', displayNo: '1', title: 'Schedule',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-1', conversationKey: 'schedule', title: 'Schedule',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await first.schedules.save({
@@ -720,8 +719,8 @@ describe('SQLite store', () => {
     const now = 1_000
     await store.run(async () => {
       await store.topics.save({
-        id: 'topic-tx', conversationKey: 'tx', displayNo: '1', title: 'TX', workspaceKey: 'default',
-        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+        id: 'topic-tx', conversationKey: 'tx', title: 'TX',
+        status: 'active', createdAt: now, updatedAt: now, lastActiveAt: now,
       })
       await store.tasks.save({
         id: 'task-tx', topicId: 'topic-tx', seq: 1, status: 'queued', priority: 'interactive',
@@ -732,7 +731,7 @@ describe('SQLite store', () => {
       })
       await store.events.append([{
         eventId: 'event-tx', aggregateType: 'topic', aggregateId: 'topic-tx', type: 'topic.created',
-        occurredAt: now, payload: { topicId: 'topic-tx', conversationKey: 'tx', workspaceKey: 'default', displayNo: '1' },
+        occurredAt: now, payload: { topicId: 'topic-tx', conversationKey: 'tx' },
       }])
     })
     expect(await store.topics.get('topic-tx')).toBeDefined()
@@ -741,8 +740,8 @@ describe('SQLite store', () => {
 
     await expect(store.run(async () => {
       await store.topics.save({
-        id: 'topic-rollback', conversationKey: 'rollback', displayNo: '2', title: 'Rollback', workspaceKey: 'default',
-        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+        id: 'topic-rollback', conversationKey: 'rollback', title: 'Rollback',
+        status: 'active', createdAt: now, updatedAt: now, lastActiveAt: now,
       })
       throw new Error('rollback')
     })).rejects.toThrow('rollback')
@@ -756,13 +755,13 @@ describe('SQLite store', () => {
     const now = 1_000
     await store.run(async () => {
       await store.topics.save({
-        id: 'outer-topic', conversationKey: 'outer', displayNo: '1', title: 'Outer', workspaceKey: 'default',
-        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+        id: 'outer-topic', conversationKey: 'outer', title: 'Outer',
+        status: 'active', createdAt: now, updatedAt: now, lastActiveAt: now,
       })
       await expect(store.transaction(async () => {
         await store.topics.save({
-          id: 'inner-topic', conversationKey: 'inner', displayNo: '1', title: 'Inner', workspaceKey: 'default',
-          status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+          id: 'inner-topic', conversationKey: 'inner', title: 'Inner',
+          status: 'active', createdAt: now, updatedAt: now, lastActiveAt: now,
         })
         throw new Error('nested rollback')
       })).rejects.toThrow('nested rollback')
@@ -845,7 +844,7 @@ describe('SQLite store', () => {
     })
     await expect(queue.claimNext({ topicId: submitted.topic.id, ownerId: 'worker-tx' })).rejects.toThrow('lease write failed')
     expect(await store.tasks.get(submitted.task.id)).toMatchObject({ status: 'queued' })
-    expect((await store.topics.get(submitted.topic.id))?.activeTaskId).toBeNull()
+    expect((await store.topics.get(submitted.topic.id))?.title).toBeTypeOf('string')
     store.close()
   })
 
@@ -877,8 +876,8 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
     await store.topics.save({
-      id: 'topic-pref', conversationKey: 'pref', displayNo: '1', title: 'Preference',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-pref', conversationKey: 'pref', title: 'Preference',
+      status: 'active',
       createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
     })
     await store.agentSessions.save({
@@ -971,8 +970,8 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
     await first.topics.save({
-      id: 'topic-coordination', conversationKey: 'coordination', displayNo: '1', title: 'Coordination',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-coordination', conversationKey: 'coordination', title: 'Coordination',
+      status: 'active',
       createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
     })
     await first.agentGroups.save({
@@ -1007,8 +1006,8 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
     await first.topics.save({
-      id: 'topic-filter', conversationKey: 'filter', displayNo: '1', title: 'Filter',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-filter', conversationKey: 'filter', title: 'Filter',
+      status: 'active',
       createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
     })
     for (const [id, name] of [['ws-a', 'Workspace A'], ['ws-b', 'Workspace B']] as const) {
@@ -1137,8 +1136,8 @@ describe('SQLite store', () => {
     const store = SqliteStore.open(path)
     const now = 1_000
     await store.topics.save({
-      id: 'topic-workspace', conversationKey: 'chat-workspace', displayNo: '1', title: 'Workspace topic',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-workspace', conversationKey: 'chat-workspace', title: 'Workspace topic',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await store.workspaces.save({
@@ -1237,8 +1236,8 @@ describe('SQLite store', () => {
     const first = SqliteStore.open(path)
     const now = 1_000
     await first.topics.save({
-      id: 'topic-legacy-scope', conversationKey: 'chat-legacy-scope', displayNo: '1', title: 'Legacy scope',
-      workspaceKey: 'legacy-workspace-key', status: 'active', activeTaskId: null,
+      id: 'topic-legacy-scope', conversationKey: 'chat-legacy-scope', title: 'Legacy scope',
+      status: 'active',
       defaultAgentId: 'agent-legacy', createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await first.agentSessions.save({
@@ -1390,7 +1389,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(37)
+    expect(store.schemaVersion()).toBe(38)
     expect(await store.tasks.get('task-v35')).toMatchObject({ id: 'task-v35', topicId: 'topic-v35', status: 'queued' })
     expect(await store.agentSessions.get('session-v35')).toMatchObject({ topicId: 'topic-v35', agentId: 'agent-v35' })
     expect(await store.schedules.get('schedule-v35')).toMatchObject({ topicId: 'topic-v35', title: 'V35 schedule' })
@@ -1417,6 +1416,13 @@ describe('SQLite store', () => {
     }
     expect((raw.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger'").get() as { count: number }).count)
       .toBe(triggerCountBefore)
+    const topicColumnsAfter = (raw.prepare('PRAGMA table_info(topics)').all() as unknown as Array<{ name: string }>)
+      .map(row => row.name)
+    expect(topicColumnsAfter).toContain('conversation_key')
+    expect(topicColumnsAfter).not.toContain('display_no')
+    expect(topicColumnsAfter).not.toContain('workspace_key')
+    expect(topicColumnsAfter).not.toContain('active_task_id')
+    expect(topicColumnsAfter).not.toContain('concurrency_policy')
     raw.prepare(`
       INSERT INTO tasks (id, topic_id, seq, status, priority, risk, request_hash, request_excerpt, attachments_json, created_at, updated_at)
       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1461,8 +1467,8 @@ describe('SQLite store', () => {
     const store = SqliteStore.open(path)
     const now = 1_000
     await store.topics.save({
-      id: 'topic-backup', conversationKey: 'backup', displayNo: '1', title: 'Backup',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-backup', conversationKey: 'backup', title: 'Backup',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     const backupPath = join(path, '..', 'backup.db')
@@ -1473,7 +1479,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(37)
+    expect(reopened.schemaVersion()).toBe(38)
     reopened.close()
   })
 
@@ -1493,7 +1499,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(37)
+    expect(store.schemaVersion()).toBe(38)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1531,12 +1537,12 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(37)
+    expect(store.schemaVersion()).toBe(38)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
-      id: 'topic-compat', conversationKey: 'chat-compat', displayNo: '1', title: 'Compat',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-compat', conversationKey: 'chat-compat', title: 'Compat',
+      status: 'active',
       createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
     })
     await store.conversationRoutes.save({
@@ -1587,7 +1593,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(37)
+    expect(store.schemaVersion()).toBe(38)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

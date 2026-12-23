@@ -1,6 +1,6 @@
 /** Pure domain state machines. Only these helpers should mutate task/topic state. */
 
-import type { ArtifactId, Task, TaskId, TaskStatus, Topic, TopicStatus } from './domain.js'
+import type { ArtifactId, Task, TaskStatus, Topic, TopicStatus } from './domain.js'
 
 export const TASK_WAITING_STATUSES = new Set<TaskStatus>([
   'waiting_reply',
@@ -130,8 +130,6 @@ export function transitionTask(task: Task, to: TaskStatus, at: number, patch: Ta
 }
 
 export interface TopicTransitionPatch {
-  readonly displayNo?: string | null
-  readonly activeTaskId?: TaskId | null
   readonly title?: string
 }
 
@@ -140,8 +138,6 @@ export function transitionTopic(topic: Topic, to: TopicStatus, at: number, patch
   return {
     ...topic,
     status: to,
-    displayNo: patch.displayNo !== undefined ? patch.displayNo : topic.displayNo,
-    activeTaskId: patch.activeTaskId !== undefined ? patch.activeTaskId : topic.activeTaskId,
     title: patch.title !== undefined ? patch.title : topic.title,
     updatedAt: at,
     lastActiveAt: at,

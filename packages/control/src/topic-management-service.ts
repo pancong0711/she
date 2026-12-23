@@ -12,7 +12,6 @@ import type {
   ScheduleRepository,
   TaskRepository,
   Topic,
-  TopicConcurrencyPolicy,
   TopicAgentSessionPreferenceRepository,
   TopicRepository,
   TopicStatus,
@@ -57,7 +56,6 @@ export interface TopicManagementDeps {
 }
 
 const TOPIC_STATUSES = new Set<TopicStatus>(['active', 'paused', 'archived'])
-const CONCURRENCY_POLICIES = new Set<TopicConcurrencyPolicy>(['serial', 'per-agent', 'per-session', 'parallel'])
 const SESSION_STATES = new Set<AgentSession['state']>(['starting', 'ready', 'busy', 'idle', 'failed', 'closed'])
 
 function requiredText(value: string | undefined, field: string): string {
@@ -77,11 +75,11 @@ function normalizeTags(tags: readonly string[] | undefined): readonly string[] |
   return normalized.length === 0 ? undefined : normalized
 }
 
+const TOPIC_UPDATE_FIELDS = ['title', 'description', 'defaultAgentId', 'tags', 'status'] as const
+
 function changedFields(input: UpdateTopicRequest): readonly string[] {
-  return Object.entries(input)
-    .filter(([, value]) => value !== undefined)
-    .map(([field]) => field)
-    .sort()
+  const record = input as Readonly<Record<string, unknown>>
+  return TOPIC_UPDATE_FIELDS.filter(field => record[field] !== undefined).sort()
 }
 
 export class TopicManagementService {
@@ -94,11 +92,6 @@ export class TopicManagementService {
   async createTopic(input: CreateTopicRequest): Promise<Topic> {
     return await this.atomic(async () => {
     const title = requiredText(input.title, 'title')
-    const workspaceKey = requiredText(input.workspaceKey, 'workspaceKey')
-    const concurrencyPolicy = input.concurrencyPolicy ?? 'per-session'
-    if (!CONCURRENCY_POLICIES.has(concurrencyPolicy)) {
-      throw new TopicManagementError('invalid_request', `invalid concurrencyPolicy: ${String(concurrencyPolicy)}`)
-    }
     const now = this.deps.clock.now()
     const id = this.deps.ids.next('topic')
     const requestedConversationKey = optionalText(input.conversationKey)
@@ -109,21 +102,16 @@ export class TopicManagementService {
       }
     }
     const conversationKey = requestedConversationKey ?? `local:topic:${id}`
-    const displayNo = requestedConversationKey === undefined ? null : await this.deps.topics.nextDisplayNo(requestedConversationKey)
     const description = optionalText(input.description)
     const defaultAgentId = optionalText(input.defaultAgentId)
     const tags = normalizeTags(input.tags)
     const topic: Topic = {
       id,
       conversationKey,
-      displayNo,
       title,
-      workspaceKey,
       status: 'active',
-      activeTaskId: null,
       ...(description === undefined ? {} : { description }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
-      concurrencyPolicy,
       ...(tags === undefined ? {} : { tags }),
       createdAt: now,
       updatedAt: now,
@@ -138,9 +126,7 @@ export class TopicManagementService {
       occurredAt: now,
       payload: {
         topicId: topic.id,
-        conversationKey,
-        workspaceKey,
-        displayNo,
+        ...(requestedConversationKey === undefined ? {} : { conversationKey: requestedConversationKey }),
       },
     }]
     let binding: ConversationBinding | undefined
@@ -181,12 +167,6 @@ export class TopicManagementService {
     const fields = changedFields(input)
     if (fields.length === 0) throw new TopicManagementError('invalid_request', 'at least one topic field is required')
     const title = input.title === undefined ? current.title : requiredText(input.title, 'title')
-    const workspaceKey = input.workspaceKey === undefined
-      ? current.workspaceKey
-      : requiredText(input.workspaceKey, 'workspaceKey')
-    if (input.concurrencyPolicy !== undefined && !CONCURRENCY_POLICIES.has(input.concurrencyPolicy)) {
-      throw new TopicManagementError('invalid_request', `invalid concurrencyPolicy: ${String(input.concurrencyPolicy)}`)
-    }
     if (input.status !== undefined && !TOPIC_STATUSES.has(input.status)) {
       throw new TopicManagementError('invalid_request', `invalid status: ${String(input.status)}`)
     }
@@ -201,14 +181,10 @@ export class TopicManagementService {
     const persisted: Topic = {
       id: current.id,
       conversationKey: current.conversationKey,
-      displayNo: current.displayNo,
       title,
-      workspaceKey,
       status: input.status ?? current.status,
-      activeTaskId: input.status === 'archived' ? null : current.activeTaskId,
       ...(description === undefined ? {} : { description }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
-      concurrencyPolicy: input.concurrencyPolicy ?? current.concurrencyPolicy ?? 'serial',
       ...(tags === undefined ? {} : { tags }),
       createdAt: current.createdAt,
       updatedAt: now,
@@ -237,7 +213,6 @@ export class TopicManagementService {
     const next: Topic = {
       ...current,
       status: 'archived',
-      activeTaskId: null,
       updatedAt: now,
     }
     await this.deps.topics.save(next)
@@ -331,11 +306,11 @@ export class TopicManagementService {
     const agentId = requiredText(input.agentId, 'agentId')
     const adapterId = optionalText(input.adapterId) ?? agentId
     const requestedWorkspaceId = optionalText(input.workspaceId)
-    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic!)
-    const workspaceKey = optionalText(input.workspaceKey) ?? topic?.workspaceKey ?? workspaceId
-    if (workspaceKey === undefined) {
-      throw new TopicManagementError('invalid_request', 'workspaceKey must not be empty')
-    }
+    const workspaceId = requestedWorkspaceId
+      ?? (topic === undefined ? undefined : await this.deps.workspaceIdForTopic?.(topic))
+    // AgentSession.workspaceKey is runtime metadata only; hard scope is
+    // workspaceId. Legacy Topic-only sessions keep the historical default.
+    const workspaceKey = optionalText(input.workspaceKey) ?? workspaceId ?? 'default'
     const state = input.state ?? 'idle'
     if (!SESSION_STATES.has(state)) {
       throw new TopicManagementError('invalid_request', `invalid session state: ${String(state)}`)

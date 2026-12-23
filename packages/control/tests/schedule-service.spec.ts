@@ -20,8 +20,8 @@ class FixedClock {
 
 function topic(now: number): Topic {
   return {
-    id: 'topic-1', conversationKey: 'pwa:test', displayNo: '1', title: 'Project',
-    workspaceKey: 'default', status: 'active', activeTaskId: null,
+    id: 'topic-1', conversationKey: 'pwa:test', title: 'Project',
+    status: 'active',
     createdAt: now, updatedAt: now, lastActiveAt: now,
   }
 }
@@ -289,7 +289,6 @@ describe('ScheduleService', () => {
       ...topic(clock.now()),
       id: 'topic-system-unfiled',
       conversationKey: '__unfiled__',
-      displayNo: null,
       title: '未归类',
     })
     const secondTopic = { ...topic(clock.now()), id: 'topic-2', title: 'Other', status: 'archived' as const }

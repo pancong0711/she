@@ -37,15 +37,9 @@ function optionalStringArray(value: unknown): readonly string[] | undefined {
 export function isCreateTopicRequest(value: unknown): value is CreateTopicRequest {
   if (!isRecord(value)) return false
   return typeof value.title === 'string'
-    && typeof value.workspaceKey === 'string'
     && (value.description === undefined || typeof value.description === 'string')
     && (value.defaultAgentId === undefined || typeof value.defaultAgentId === 'string')
     && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
-    && (value.concurrencyPolicy === undefined
-      || value.concurrencyPolicy === 'serial'
-      || value.concurrencyPolicy === 'per-agent'
-      || value.concurrencyPolicy === 'per-session'
-      || value.concurrencyPolicy === 'parallel')
     && (value.tags === undefined || optionalStringArray(value.tags) !== undefined)
 }
 
@@ -53,13 +47,7 @@ export function isUpdateTopicRequest(value: unknown): value is UpdateTopicReques
   if (!isRecord(value)) return false
   return (value.title === undefined || typeof value.title === 'string')
     && (value.description === undefined || value.description === null || typeof value.description === 'string')
-    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
     && (value.defaultAgentId === undefined || value.defaultAgentId === null || typeof value.defaultAgentId === 'string')
-    && (value.concurrencyPolicy === undefined
-      || value.concurrencyPolicy === 'serial'
-      || value.concurrencyPolicy === 'per-agent'
-      || value.concurrencyPolicy === 'per-session'
-      || value.concurrencyPolicy === 'parallel')
     && (value.tags === undefined || value.tags === null || optionalStringArray(value.tags) !== undefined)
     && (value.status === undefined || value.status === 'active' || value.status === 'paused' || value.status === 'archived')
 }

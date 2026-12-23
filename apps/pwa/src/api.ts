@@ -70,7 +70,6 @@ export type {
   SandboxBrokerHealth,
   SandboxStats,
   SandboxView,
-  TopicConcurrencyPolicyView,
   CancelTaskRequest,
   ClearTopicHistoryResultView,
   CreateScheduleRequest,

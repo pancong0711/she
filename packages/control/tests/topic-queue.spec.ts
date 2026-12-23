@@ -58,14 +58,14 @@ async function submitTwo(service: TaskService) {
 }
 
 describe('TopicQueue', () => {
-  it('claims one task at a time and marks the topic active', async () => {
+  it('claims one task at a time for a legacy Topic label', async () => {
     const { service, queue } = createHarness()
     const { topicId, first } = await submitTwo(service)
 
     const claimed = await queue.claimNext({ topicId, ownerId: 'worker-1' })
     expect(claimed?.task.id).toBe(first.id)
     expect(claimed?.task.status).toBe('dispatching')
-    expect(claimed?.topic.activeTaskId).toBe(first.id)
+    expect(claimed?.topic.id).toBe(topicId)
     expect(claimed?.lease.ownerId).toBe('worker-1')
     expect(claimed?.lease.expiresAt).toBe(1_100)
 
@@ -155,76 +155,25 @@ describe('TopicQueue', () => {
     expect(next?.task.id).toBe(second.id)
   })
 
-  it('runs different sessions concurrently under per-session policy', async () => {
-    const { service, queue, topics } = createHarness()
+  it('keeps legacy TopicQueue serial regardless of AgentSession under the label', async () => {
+    const { service, queue } = createHarness()
     const initial = await service.submit({ conversationKey: 'chat-lane', workspaceKey: 'workspace-1', request: 'bootstrap' })
-    const topic = await topics.get(initial.topic.id)
-    if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, concurrencyPolicy: 'per-session' })
-    const first = await service.submit({ topicId: topic.id, request: 'session a first', agentSessionId: 'session-a', sessionMode: 'reuse' })
-    const second = await service.submit({ topicId: topic.id, request: 'session a second', agentSessionId: 'session-a', sessionMode: 'reuse' })
-    const third = await service.submit({ topicId: topic.id, request: 'session b first', agentSessionId: 'session-b', sessionMode: 'reuse' })
-    expect(first.task.laneKey).toBe('session:session-a')
-    expect(third.task.laneKey).toBe('session:session-b')
+    const topicId = initial.topic.id
+    const first = await service.submit({ topicId, request: 'session a first', agentSessionId: 'session-a', sessionMode: 'reuse' })
+    const second = await service.submit({ topicId, request: 'session b first', agentSessionId: 'session-b', sessionMode: 'reuse' })
+    expect(first.task.laneKey).toBe(`topic:${topicId}`)
+    expect(second.task.laneKey).toBe(`topic:${topicId}`)
 
-    // Complete the bootstrap task first.
-    const bootstrap = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-0' })
+    const bootstrap = await queue.claimNext({ topicId, ownerId: 'worker-0' })
     if (bootstrap === undefined) throw new Error('bootstrap claim expected')
     await service.transitionTask(bootstrap.task.id, 'failed', 'test')
 
-    const a = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-1' })
-    const b = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-2' })
-    expect(a?.task.agentSessionId).toBe('session-a')
-    expect(b?.task.agentSessionId).toBe('session-b')
-    expect(await queue.claimNext({ topicId: topic.id, ownerId: 'worker-3' })).toBeUndefined()
-
+    const a = await queue.claimNext({ topicId, ownerId: 'worker-1' })
+    expect(a?.task.id).toBe(first.task.id)
+    expect(await queue.claimNext({ topicId, ownerId: 'worker-2' })).toBeUndefined()
     await service.transitionTask(a!.task.id, 'failed', 'test')
-    const nextA = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-4' })
-    expect(nextA?.task.id).toBe(second.task.id)
-  })
-
-  it('serializes per-agent lanes while allowing another agent to run', async () => {
-    const { service, queue, topics } = createHarness()
-    const initial = await service.submit({ conversationKey: 'chat-agent-lane', workspaceKey: 'workspace-1', request: 'bootstrap' })
-    const topic = await topics.get(initial.topic.id)
-    if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, concurrencyPolicy: 'per-agent' })
-    const a1 = await service.submit({ topicId: topic.id, request: 'agent a 1', agentId: 'agent-a' })
-    const a2 = await service.submit({ topicId: topic.id, request: 'agent a 2', agentId: 'agent-a' })
-    const b1 = await service.submit({ topicId: topic.id, request: 'agent b 1', agentId: 'agent-b' })
-    expect(a1.task.laneKey).toBe(`topic:${topic.id}:agent:agent-a`)
-    expect(b1.task.laneKey).toBe(`topic:${topic.id}:agent:agent-b`)
-
-    const bootstrap = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-0' })
-    if (bootstrap === undefined) throw new Error('bootstrap claim expected')
-    await service.transitionTask(bootstrap.task.id, 'failed', 'test')
-    const firstA = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-1' })
-    const firstB = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-2' })
-    expect(firstA?.task.id).toBe(a1.task.id)
-    expect(firstB?.task.id).toBe(b1.task.id)
-    expect(await queue.claimNext({ topicId: topic.id, ownerId: 'worker-3' })).toBeUndefined()
-    await service.transitionTask(firstA!.task.id, 'failed', 'test')
-    expect((await queue.claimNext({ topicId: topic.id, ownerId: 'worker-4' }))?.task.id).toBe(a2.task.id)
-  })
-
-  it('never runs two tasks for the same session concurrently, even in parallel policy', async () => {
-    const { service, queue, topics } = createHarness()
-    const initial = await service.submit({ conversationKey: 'chat-parallel', workspaceKey: 'workspace-1', request: 'bootstrap' })
-    const topic = await topics.get(initial.topic.id)
-    if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, concurrencyPolicy: 'parallel' })
-    const first = await service.submit({ topicId: topic.id, request: 'same session 1', agentSessionId: 'session-shared', sessionMode: 'reuse' })
-    const second = await service.submit({ topicId: topic.id, request: 'same session 2', agentSessionId: 'session-shared', sessionMode: 'reuse' })
-    expect(first.task.laneKey).not.toBe(second.task.laneKey)
-
-    const bootstrap = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-0' })
-    if (bootstrap === undefined) throw new Error('bootstrap claim expected')
-    await service.transitionTask(bootstrap.task.id, 'failed', 'test')
-    const one = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-1' })
-    expect(one?.task.id).toBe(first.task.id)
-    expect(await queue.claimNext({ topicId: topic.id, ownerId: 'worker-2' })).toBeUndefined()
-    await service.transitionTask(one!.task.id, 'failed', 'test')
-    expect((await queue.claimNext({ topicId: topic.id, ownerId: 'worker-3' }))?.task.id).toBe(second.task.id)
+    const next = await queue.claimNext({ topicId, ownerId: 'worker-3' })
+    expect(next?.task.id).toBe(second.task.id)
   })
 
   it('prioritizes a ready (resumed) task over older queued work', async () => {
@@ -241,31 +190,6 @@ describe('TopicQueue', () => {
     expect(resumed?.task.id).toBe(first.id)
     expect(resumed?.resumed).toBe(true)
     expect((await service.getTask(second.id))?.status).toBe('queued')
-  })
-
-  it('keeps the AgentSession occupied while waiting without letting a second session be blocked in parallel policy', async () => {
-    const { service, queue, topics } = createHarness()
-    const initial = await service.submit({ conversationKey: 'chat-waiting-lane', workspaceKey: 'workspace-1', request: 'bootstrap' })
-    const topic = await topics.get(initial.topic.id)
-    if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, concurrencyPolicy: 'parallel' })
-    const a1 = await service.submit({ topicId: topic.id, request: 'session a 1', agentSessionId: 'session-a', sessionMode: 'reuse' })
-    const a2 = await service.submit({ topicId: topic.id, request: 'session a 2', agentSessionId: 'session-a', sessionMode: 'reuse' })
-    const b1 = await service.submit({ topicId: topic.id, request: 'session b 1', agentSessionId: 'session-b', sessionMode: 'reuse' })
-    const bootstrap = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-0' })
-    if (bootstrap === undefined) throw new Error('bootstrap claim expected')
-    await service.transitionTask(bootstrap.task.id, 'failed', 'test')
-    const first = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-1' })
-    expect(first?.task.id).toBe(a1.task.id)
-    await service.transitionTask(first!.task.id, 'submitted', 'session')
-    await service.transitionTask(first!.task.id, 'running', 'prompt')
-    await service.transitionTask(first!.task.id, 'waiting_reply', 'awaiting_reply')
-    await queue.releaseLease(first!.lease.id, 'worker-1')
-    // Same session stays blocked while the other isolated session can run.
-    const other = await queue.claimNext({ topicId: topic.id, ownerId: 'worker-2' })
-    expect(other?.task.id).toBe(b1.task.id)
-    expect(await queue.claimNext({ topicId: topic.id, ownerId: 'worker-3' })).toBeUndefined()
-    expect((await service.getTask(a2.task.id))?.status).toBe('queued')
   })
 
   it('heartbeats only for the owner and extends expiry', async () => {
@@ -298,7 +222,6 @@ describe('TopicQueue', () => {
     expect(recovered[0]?.reason).toBe('lease_expired')
     expect(recovered[0]?.task?.status).toBe('needs_attention')
     expect(recovered[0]?.task?.error?.code).toBe('lease_expired')
-    expect(recovered[0]?.topic?.activeTaskId).toBeNull()
     expect(await queue.getLease(claimed.lease.id)).toBeUndefined()
 
     const next = await queue.claimNext({ topicId, ownerId: 'worker-2' })

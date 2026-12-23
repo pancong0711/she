@@ -91,8 +91,8 @@ async function setup(
   const bindings = new InMemoryConversationBindingRepository()
   let now = 1_000
   await topics.save({
-    id: 'topic-alpha', conversationKey: 'pwa:team-alpha', displayNo: '1', title: 'Team Alpha',
-    workspaceKey: 'workspace', status: 'active', activeTaskId: null,
+    id: 'topic-alpha', conversationKey: 'pwa:team-alpha', title: 'Team Alpha',
+    status: 'active',
     createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
   })
   const agents = new Map([secretary, secretaryB, workerA, workerB, workerOffline].map(agent => [agent.id, agent]))
@@ -187,8 +187,8 @@ async function setup(
   const approvalAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrants, clock: { now: () => now } })
   let repliedPermission = 0
   await topics.save({
-    id: 'topic-system-unfiled', conversationKey: '__unfiled__', displayNo: null, title: '未归类',
-    workspaceKey: 'default', status: 'active', activeTaskId: null,
+    id: 'topic-system-unfiled', conversationKey: '__unfiled__', title: '未归类',
+    status: 'active',
     createdAt: 900, updatedAt: 900, lastActiveAt: 900,
   })
   const service = new TeamToolService({
@@ -979,8 +979,8 @@ describe('TeamToolService', () => {
   it('supports Secretary federation send and automatic federated reply routing', async () => {
     const { service, groups, sessions, topics, federation, teamLeadGrantService } = await setup()
     await topics.save({
-      id: 'topic-beta', conversationKey: 'pwa:team-beta', displayNo: '2', title: 'Team Beta',
-      workspaceKey: 'workspace', status: 'active', activeTaskId: null,
+      id: 'topic-beta', conversationKey: 'pwa:team-beta', title: 'Team Beta',
+      status: 'active',
       createdAt: 2_000, updatedAt: 2_000, lastActiveAt: 2_000,
     })
     await groups.save({

@@ -169,12 +169,15 @@ export class TaskSubmissionService {
       || task.status === 'waiting_resource'
       || task.status === 'waiting_job'
     let active = 0
-    if (quota.workspaceId !== undefined && quota.workspaceId.trim() !== ''
-      && this.deps.tasks.listByWorkspace !== undefined) {
+    const quotaWorkspaceId = quota.workspaceId?.trim()
+    if (quotaWorkspaceId !== undefined) {
       // Label-free Tasks cannot be found through Topic conversation keys.
       // Charge the principal-scoped route's hard Workspace (optionally one
       // bound Agent) so quota cannot be bypassed by omitting a Topic label.
-      active = (await this.deps.tasks.listByWorkspace(quota.workspaceId.trim()))
+      const workspaceTasks = this.deps.tasks.listByWorkspace !== undefined
+        ? await this.deps.tasks.listByWorkspace(quotaWorkspaceId)
+        : (await this.deps.tasks.listAll()).filter(task => task.workspaceId === quotaWorkspaceId)
+      active = workspaceTasks
         .filter(task => quota.agentId === undefined || task.agentId === quota.agentId)
         .filter(charged)
         .length
@@ -368,7 +371,6 @@ export class TaskSubmissionService {
       if (conversationKey !== undefined && explicitWorkspaceId === undefined && parentTask?.workspaceId === undefined) {
         topic = await this.deps.topicManagement.createTopic({
           title: input.title?.trim() || commentExcerpt(request),
-          workspaceKey: input.workspaceKey?.trim() || 'pwa',
           conversationKey,
           defaultAgentId: agent.id,
         })
@@ -499,7 +501,7 @@ export class TaskSubmissionService {
         ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
         adapterId: agent.adapterId,
         ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
-        workspaceKey: agent.workspaceKey ?? topic?.workspaceKey ?? resolvedWorkspaceId ?? 'default',
+        workspaceKey: agent.workspaceKey ?? resolvedWorkspaceId ?? 'default',
         state: 'idle',
         ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
         ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),

@@ -12,7 +12,6 @@ export type ScheduleRunId = string
 export type CommunicationId = string
 
 export type TopicStatus = 'active' | 'paused' | 'archived'
-export type TopicConcurrencyPolicy = 'serial' | 'per-agent' | 'per-session' | 'parallel'
 
 /** Hard project/file scope. Topic is only an optional label on top of this. */
 export type WorkspaceStatus = 'active' | 'archived'
@@ -95,20 +94,23 @@ export interface DomainError {
   readonly details?: Readonly<Record<string, unknown>>
 }
 
+/**
+ * Optional grouping label. Topic no longer carries execution, queue, permission,
+ * or file-visibility fields; Workspace/TeamGroup/Session/TaskTree are the hard
+ * scopes.
+ */
 export interface Topic {
   readonly id: TopicId
-  /** Opaque conversation identity supplied by a gateway adapter. */
+  /**
+   * @deprecated Legacy conversation lookup key retained until legacy
+   * conversationKey-only auto-creation is removed in TP4.1 Stage 4.
+   */
   readonly conversationKey: string
-  /** User-visible per-conversation label; null while archived. */
-  readonly displayNo: string | null
   readonly title: string
-  readonly workspaceKey: string
   readonly status: TopicStatus
-  readonly activeTaskId: TaskId | null
-  /** Optional project metadata; legacy topics may omit these fields. */
+  /** Optional label metadata. */
   readonly description?: string
   readonly defaultAgentId?: string
-  readonly concurrencyPolicy?: TopicConcurrencyPolicy
   readonly tags?: readonly string[]
   readonly createdAt: number
   readonly updatedAt: number

@@ -115,9 +115,7 @@ export function topicSummaryView(topic: Topic, sessions: readonly AgentSession[]
     title: topic.title,
     ...(topic.description === undefined ? {} : { description: topic.description }),
     status: topic.status,
-    workspaceKey: topic.workspaceKey,
     ...(topic.defaultAgentId === undefined ? {} : { defaultAgentId: topic.defaultAgentId }),
-    concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
     ...(topic.tags === undefined ? {} : { tags: topic.tags }),
     counts: {
       agents: new Set(sessions.map(session => session.agentId)).size,
@@ -152,9 +150,7 @@ export class TopicQueryService {
         ...(topic.description === undefined ? {} : { description: topic.description }),
         title: topic.title,
         status: topic.status,
-        workspaceKey: topic.workspaceKey,
         ...(topic.defaultAgentId === undefined ? {} : { defaultAgentId: topic.defaultAgentId }),
-        concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
         ...(topic.tags === undefined ? {} : { tags: topic.tags }),
         counts: {
           agents: sessionSummary?.agents ?? 0,

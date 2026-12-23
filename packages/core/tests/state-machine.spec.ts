@@ -38,11 +38,8 @@ function topic(overrides: Partial<Topic> = {}): Topic {
   return {
     id: 'topic-1',
     conversationKey: 'conversation-1',
-    displayNo: '1',
     title: 'Topic',
-    workspaceKey: 'workspace-1',
     status: 'active',
-    activeTaskId: null,
     createdAt: 100,
     updatedAt: 100,
     lastActiveAt: 100,
@@ -96,9 +93,9 @@ describe('topic state machine', () => {
   })
 
   it('updates activity and optional fields', () => {
-    const paused = transitionTopic(topic(), 'paused', 200, { activeTaskId: 'task-1' })
+    const paused = transitionTopic(topic(), 'paused', 200, { title: 'Renamed' })
     expect(paused.status).toBe('paused')
-    expect(paused.activeTaskId).toBe('task-1')
+    expect(paused.title).toBe('Renamed')
     expect(paused.updatedAt).toBe(200)
   })
 })

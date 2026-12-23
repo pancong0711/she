@@ -47,9 +47,8 @@ export interface TaskStatusChangedPayload {
 
 export interface TopicCreatedPayload {
   readonly topicId: string
-  readonly conversationKey: string
-  readonly workspaceKey: string
-  readonly displayNo: string | null
+  /** Legacy conversation key; omitted for standalone label Topics. */
+  readonly conversationKey?: string
 }
 
 export interface ArtifactCreatedPayload {

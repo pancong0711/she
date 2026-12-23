@@ -166,22 +166,18 @@ export class TaskService {
     if (explicitTopicId !== undefined && topic === undefined) {
       throw new TaskServiceError('not_found', `topic not found: ${explicitTopicId}`)
     }
-    const workspaceKey = input.workspaceKey?.trim() || topic?.workspaceKey || ''
+    const workspaceKey = input.workspaceKey?.trim() || ''
     const events: Parameters<EventStore['append']>[0][number][] = []
     if (topic === undefined && conversationKey !== '' && explicitWorkspaceId === undefined) {
       // Legacy conversationKey-only callers retain automatic Topic creation
       // until Phase 4 removes the legacy queue and entry path. Workspace-scoped
       // callers never create a Topic implicitly.
       if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
-      const displayNo = await this.deps.topics.nextDisplayNo(conversationKey)
       topic = {
         id: this.deps.ids.next('topic'),
         conversationKey,
-        displayNo,
         title: input.title?.trim() || excerptTwenty(request),
-        workspaceKey,
         status: 'active',
-        activeTaskId: null,
         createdAt: now,
         updatedAt: now,
         lastActiveAt: now,
@@ -196,8 +192,6 @@ export class TaskService {
         payload: {
           topicId: topic.id,
           conversationKey,
-          workspaceKey,
-          displayNo,
         },
       })
     }
@@ -371,20 +365,10 @@ export class TaskService {
       },
     }
     const stored = await this.deps.events.append([event])
+    // Topic is a label snapshot only; task state transitions never write
+    // queue ownership fields back onto it.
     const topic = next.topicId === undefined ? undefined : await this.deps.topics.get(next.topicId)
-    let updatedTopic = topic
-    if (topic !== undefined && next.topicId !== undefined
-      && (to === 'succeeded' || to === 'failed' || to === 'interrupted' || to === 'needs_attention' || to === 'cancelled')) {
-      const activeTasks = (await this.deps.tasks.listByTopic(next.topicId))
-        .filter(item => ['dispatching', 'submitted', 'running'].includes(item.status))
-        .sort((left, right) => left.seq - right.seq)
-      const activeTaskId = activeTasks[0]?.id ?? null
-      if (topic.activeTaskId !== activeTaskId) {
-        updatedTopic = { ...topic, activeTaskId, updatedAt: now, lastActiveAt: now }
-        await this.deps.topics.save(updatedTopic)
-      }
-    }
-    return { topic: updatedTopic, task: next, event: stored[0] }
+    return { topic, task: next, event: stored[0] }
   
     })}
 }

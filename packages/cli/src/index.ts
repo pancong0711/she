@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
-import type { AgentInstanceView, AgentSessionView, ConversationBindingView, CreateScheduleRequest, ScheduleRunView, ScheduleTriggerView, SandboxView, ScheduleView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
+import type { AgentInstanceView, AgentSessionView, ConversationBindingView, CreateScheduleRequest, ScheduleRunView, ScheduleTriggerView, SandboxView, ScheduleView, TopicSummaryView } from '@she/protocol'
 import { runBackupCommand } from './backup-command.js'
 
 interface CliOptions {
@@ -372,12 +372,6 @@ function parseRisk(value: string | undefined): 'read-only' | 'workspace-write' |
   throw new SheClientError('invalid_request', `invalid risk: ${value}`)
 }
 
-function parsePolicy(value: string | undefined): TopicConcurrencyPolicyView | undefined {
-  if (value === undefined) return undefined
-  if (value === 'serial' || value === 'per-agent' || value === 'per-session' || value === 'parallel') return value
-  throw new SheClientError('invalid_request', `invalid policy: ${value}`)
-}
-
 function parseTags(value: string | undefined): readonly string[] | undefined {
   if (value === undefined) return undefined
   const tags = value.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
@@ -642,17 +636,11 @@ async function main(): Promise<void> {
       if (options.title === undefined || options.title.trim() === '') {
         throw new SheClientError('invalid_request', 'topic create requires --title <title>')
       }
-      if (options.workspace === undefined || options.workspace.trim() === '') {
-        throw new SheClientError('invalid_request', 'topic create requires --workspace <workspace-key>')
-      }
-      const policy = parsePolicy(options.policy)
       const tags = parseTags(options.tags)
       const topic = await client.createTopic({
         title: options.title.trim(),
-        workspaceKey: options.workspace.trim(),
         ...(options.description === undefined ? {} : { description: options.description }),
         ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
-        ...(policy === undefined ? {} : { concurrencyPolicy: policy }),
         ...(tags === undefined ? {} : { tags }),
         ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
       })
@@ -660,14 +648,11 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'topic' && (args[1] === 'update' || args[1] === 'edit') && args[2] !== undefined) {
-      const policy = parsePolicy(options.policy)
       const tags = parseTags(options.tags)
       const patch = {
         ...(options.title === undefined ? {} : { title: options.title }),
         ...(options.description === undefined ? {} : { description: options.description }),
-        ...(options.workspace === undefined ? {} : { workspaceKey: options.workspace }),
         ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
-        ...(policy === undefined ? {} : { concurrencyPolicy: policy }),
         ...(tags === undefined ? {} : { tags }),
       }
       if (Object.keys(patch).length === 0) throw new SheClientError('invalid_request', 'topic update requires at least one field flag')

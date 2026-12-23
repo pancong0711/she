@@ -52,12 +52,6 @@ function topicWarnings(topic: Topic): readonly string[] {
   if (isSystemUnfiledTopic(topic)) {
     warnings.push('system unfiled placeholder; exclude from user-facing Topic labels after Contract phase')
   }
-  if (topic.workspaceKey !== 'default') {
-    warnings.push(`legacy workspaceKey "${topic.workspaceKey}" requires explicit host-workspace/shared-folder mapping`)
-  }
-  if (topic.activeTaskId !== null) {
-    warnings.push('legacy activeTaskId is not carried into Workspace/Project; queue state moves to Scheduler')
-  }
   return warnings
 }
 
@@ -102,7 +96,6 @@ export class TopicMigrationDryRunService {
         title: topic.title,
         status: topic.status,
         conversationKey: topic.conversationKey,
-        workspaceKey: topic.workspaceKey,
         system: isSystemUnfiledTopic(topic),
         derivedWorkspaceId: derivedWorkspaceId(topic.id),
         derivedWorkspaceName: topic.title,

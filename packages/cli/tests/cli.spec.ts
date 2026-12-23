@@ -20,8 +20,7 @@ describe('she CLI', () => {
     cleanup.push(() => rm(root, { recursive: true, force: true }))
     const socketPath = join(root, 'control.sock')
     const topic = {
-      id: 'topic-1', title: 'CLI topic', status: 'active' as const, workspaceKey: 'default',
-      concurrencyPolicy: 'serial' as const,
+      id: 'topic-1', title: 'CLI topic', status: 'active' as const,
       counts: { agents: 0, sessions: 0, tasks: 0, runningTasks: 0 },
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     }
@@ -71,8 +70,7 @@ describe('she CLI', () => {
     cleanup.push(() => rm(root, { recursive: true, force: true }))
     const socketPath = join(root, 'control.sock')
     const topic = {
-      id: 'topic-1', title: 'Base', status: 'active' as const, workspaceKey: 'default',
-      concurrencyPolicy: 'serial' as const,
+      id: 'topic-1', title: 'Base', status: 'active' as const,
       counts: { agents: 0, sessions: 0, tasks: 0, runningTasks: 0 },
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     }

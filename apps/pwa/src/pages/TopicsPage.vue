@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TopicConcurrencyPolicyView, TopicDetailView, TopicSummaryView } from '../api'
+import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TopicDetailView, TopicSummaryView } from '../api'
 import {
   archiveTopic,
   clearSessionHistory,
@@ -42,20 +42,16 @@ const createBusy = ref(false)
 const createError = ref('')
 const createDraft = ref({
   title: '',
-  workspaceKey: 'default',
   description: '',
   defaultAgentId: 'opencode',
-  concurrencyPolicy: 'per-session' as TopicConcurrencyPolicyView,
   tags: '',
 })
 const editBusy = ref(false)
 const editError = ref('')
 const editDraft = ref({
   title: '',
-  workspaceKey: '',
   description: '',
   defaultAgentId: '',
-  concurrencyPolicy: 'serial' as TopicConcurrencyPolicyView,
   tags: '',
 })
 const bindingDraft = ref({ conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' })
@@ -82,10 +78,8 @@ function sessionLabel(session: AgentSessionView): string {
 function applyEditDraft(topic: TopicDetailView): void {
   editDraft.value = {
     title: topic.title,
-    workspaceKey: topic.workspaceKey,
     description: topic.description ?? '',
     defaultAgentId: topic.defaultAgentId ?? '',
-    concurrencyPolicy: topic.concurrencyPolicy,
     tags: topic.tags?.join(', ') ?? '',
   }
   bindingDraft.value = { conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' }
@@ -94,7 +88,7 @@ function applyEditDraft(topic: TopicDetailView): void {
     adapterId: topic.defaultAgentId ?? 'opencode',
     sandboxName: '',
     externalSessionId: '',
-    workspaceKey: topic.workspaceKey,
+    workspaceKey: '',
   }
 }
 
@@ -135,9 +129,8 @@ function closeTopic(): void {
 async function createTopicAction(): Promise<void> {
   if (createBusy.value) return
   const title = createDraft.value.title.trim()
-  const workspaceKey = createDraft.value.workspaceKey.trim()
-  if (title === '' || workspaceKey === '') {
-    createError.value = '标题和 workspaceKey 不能为空。'
+  if (title === '') {
+    createError.value = '标题不能为空。'
     return
   }
   createBusy.value = true
@@ -145,10 +138,8 @@ async function createTopicAction(): Promise<void> {
   try {
     const created = await createTopic({
       title,
-      workspaceKey,
       ...(createDraft.value.description.trim() === '' ? {} : { description: createDraft.value.description.trim() }),
       ...(createDraft.value.defaultAgentId.trim() === '' ? {} : { defaultAgentId: createDraft.value.defaultAgentId.trim() }),
-      concurrencyPolicy: createDraft.value.concurrencyPolicy,
       ...(createDraft.value.tags.trim() === '' ? {} : { tags: createDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
     })
     selected.value = created
@@ -156,7 +147,7 @@ async function createTopicAction(): Promise<void> {
     emit('openTopic', created.id)
     mutationMessage.value = `已创建 Topic ${created.id}。`
     createOpen.value = false
-    createDraft.value = { title: '', workspaceKey: 'default', description: '', defaultAgentId: 'opencode', concurrencyPolicy: 'per-session', tags: '' }
+    createDraft.value = { title: '', description: '', defaultAgentId: 'opencode', tags: '' }
     await refreshList()
   } catch (cause) {
     createError.value = cause instanceof Error ? cause.message : String(cause)
@@ -168,9 +159,8 @@ async function createTopicAction(): Promise<void> {
 async function saveDetails(): Promise<void> {
   if (selected.value === null || editBusy.value) return
   const title = editDraft.value.title.trim()
-  const workspaceKey = editDraft.value.workspaceKey.trim()
-  if (title === '' || workspaceKey === '') {
-    editError.value = '标题和 workspaceKey 不能为空。'
+  if (title === '') {
+    editError.value = '标题不能为空。'
     return
   }
   editBusy.value = true
@@ -178,10 +168,8 @@ async function saveDetails(): Promise<void> {
   try {
     selected.value = await updateTopic(selected.value.id, {
       title,
-      workspaceKey,
       description: editDraft.value.description.trim() === '' ? null : editDraft.value.description.trim(),
       defaultAgentId: editDraft.value.defaultAgentId.trim() === '' ? null : editDraft.value.defaultAgentId.trim(),
-      concurrencyPolicy: editDraft.value.concurrencyPolicy,
       tags: editDraft.value.tags.trim() === '' ? null : editDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean),
     })
     applyEditDraft(selected.value)
@@ -373,20 +361,11 @@ watch(() => props.initialTopicId, topicId => {
         <h3>新建 Topic</h3>
         <div class="settings-grid">
           <label>标题<input v-model="createDraft.title" placeholder="例如：论文项目" /></label>
-          <label>Workspace key<input v-model="createDraft.workspaceKey" placeholder="default" /></label>
           <label>默认 Agent<input v-model="createDraft.defaultAgentId" placeholder="opencode" /></label>
-          <label>并发策略
-            <select v-model="createDraft.concurrencyPolicy">
-              <option value="serial">serial（Topic 串行）</option>
-              <option value="per-agent">per-agent</option>
-              <option value="per-session">per-session（推荐）</option>
-              <option value="parallel">parallel（高风险）</option>
-            </select>
-          </label>
           <label>标签（逗号分隔）<input v-model="createDraft.tags" placeholder="research, writing" /></label>
           <label>描述<input v-model="createDraft.description" placeholder="项目目标、范围或备注" /></label>
         </div>
-        <p class="muted small-note">per-session 允许不同 AgentSession 并行，同一 session 仍然串行；parallel 仅适合明确知道写入冲突风险的项目。</p>
+        <p class="muted small-note">Topic 只是可选归类标签；执行串行、Workspace 写锁与并发由 Workspace / AgentSession / Team 硬范围决定。</p>
         <p v-if="createError" class="error-text">{{ createError }}</p>
         <div class="job-actions">
           <button class="primary" :disabled="createBusy" @click="createTopicAction">{{ createBusy ? '创建中…' : '创建 Topic' }}</button>
@@ -397,15 +376,14 @@ watch(() => props.initialTopicId, topicId => {
       <p v-if="topics.length === 0 && !createOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
       <div v-else-if="topics.length > 0" class="support-table-wrap">
         <table class="support-table">
-        <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
+        <thead><tr><th>Topic</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
         <tbody>
           <tr v-for="topic in topics" :key="topic.id">
             <td>
               <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
-              <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}</small>
+              <br /><small>{{ topic.id }} · {{ topic.status }}</small>
               <div class="job-actions"><button class="secondary" @click="$emit('openChat', topic.id)">在 Chat 中继续</button></div>
             </td>
-            <td><code>{{ topic.workspaceKey }}</code></td>
             <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
             <td>{{ topic.counts.tasks }} total · {{ topic.counts.runningTasks }} running</td>
             <td>{{ relativeTime(topic.updatedAt) }}</td>
@@ -419,7 +397,7 @@ watch(() => props.initialTopicId, topicId => {
         <div class="section-head">
           <div>
             <h3>{{ selected.title }}</h3>
-            <p class="muted"><code>{{ selected.id }}</code> · <span :class="['pill', selected.status]">{{ selected.status }}</span> · {{ selected.concurrencyPolicy }}</p>
+            <p class="muted"><code>{{ selected.id }}</code> · <span :class="['pill', selected.status]">{{ selected.status }}</span></p>
           </div>
           <div class="job-actions">
             <button v-if="selected.status !== 'active'" class="secondary" @click="setStatus('active')">恢复为 active</button>
@@ -435,16 +413,7 @@ watch(() => props.initialTopicId, topicId => {
           <h3>Topic 设置</h3>
           <div class="settings-grid">
             <label>标题<input v-model="editDraft.title" /></label>
-            <label>Workspace key<input v-model="editDraft.workspaceKey" /></label>
             <label>默认 Agent<input v-model="editDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
-            <label>并发策略
-              <select v-model="editDraft.concurrencyPolicy">
-                <option value="serial">serial</option>
-                <option value="per-agent">per-agent</option>
-                <option value="per-session">per-session</option>
-                <option value="parallel">parallel</option>
-              </select>
-            </label>
             <label>标签（逗号分隔）<input v-model="editDraft.tags" /></label>
             <label>描述<input v-model="editDraft.description" /></label>
           </div>

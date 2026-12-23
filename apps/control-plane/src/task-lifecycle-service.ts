@@ -103,8 +103,6 @@ export class TaskLifecycleService {
         id: topic.id,
         title: topic.title,
         status: topic.status,
-        workspaceKey: topic.workspaceKey,
-        concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
       },
       session: session === undefined ? null : topicSessionView(session),
       lease: lease === undefined ? null : {

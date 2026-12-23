@@ -142,7 +142,7 @@ describe('WorkspaceService', () => {
     expect(created).toMatchObject({ name: 'Runtime Project', status: 'active' })
     expect(await runtime.routeHandlers.list()).toHaveLength(1)
     expect(await runtime.routeHandlers.get(created.id)).toMatchObject({ id: created.id })
-    const topic = await topicManagement.createTopic({ title: 'Runtime Topic', workspaceKey: 'default', defaultAgentId: agent.id })
+    const topic = await topicManagement.createTopic({ title: 'Runtime Topic', defaultAgentId: agent.id })
     expect(await runtime.resolveWorkspaceIdForTopicId(topic.id)).toBe(`workspace-legacy-${topic.id}`)
     expect((await runtime.routeHandlers.migrationShadow()).summary.missingDerivedWorkspaces).toBe(0)
   })
@@ -209,8 +209,8 @@ describe('WorkspaceService', () => {
     } = harness()
     const now = clock.now()
     await topics.save({
-      id: 'topic-legacy', conversationKey: 'chat-legacy', displayNo: '1', title: 'Legacy Project',
-      workspaceKey: 'legacy-key', status: 'active', activeTaskId: null,
+      id: 'topic-legacy', conversationKey: 'chat-legacy', title: 'Legacy Project',
+      status: 'active',
       defaultAgentId: agent.id, createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await sessions.save({
@@ -304,8 +304,8 @@ describe('WorkspaceService', () => {
     const { clock, topics, tasks, sessions, workspaceService } = harness()
     const now = clock.now()
     await topics.save({
-      id: 'topic-shadow', conversationKey: 'chat-shadow', displayNo: '1', title: 'Shadow',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-shadow', conversationKey: 'chat-shadow', title: 'Shadow',
+      status: 'active',
       createdAt: now, updatedAt: now, lastActiveAt: now,
     })
     await workspaceService.backfill()
@@ -350,7 +350,7 @@ describe('WorkspaceService', () => {
     expect(await tasks.get(conversationOnly.task.taskId)).toMatchObject({ workspaceId: derivedId })
 
     const explicitTopic = await topicManagement.createTopic({
-      title: 'Explicit topic', workspaceKey: 'default', defaultAgentId: agent.id,
+      title: 'Explicit topic', defaultAgentId: agent.id,
     })
     const topicOnly = await taskSubmission.submit({
       topicId: explicitTopic.id,
@@ -376,13 +376,13 @@ describe('WorkspaceService', () => {
   it('dual-writes workspaceId on proposals, WorkTasks and TaskExecutionGrants', async () => {
     const { clock, ids, topics, proposals, workTasks, proposalTaskLinks, executionGrants, workspaceService } = harness()
     const topic = await workspaceService.ensureForTopic({
-      id: 'topic-proposal-scope', conversationKey: 'chat-proposal-scope', displayNo: '1',
-      title: 'Proposal Project', workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-proposal-scope', conversationKey: 'chat-proposal-scope',
+      title: 'Proposal Project', status: 'active',
       createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
     }).then(async workspace => {
       await topics.save({
-        id: workspace.id.replace('workspace-legacy-', ''), conversationKey: 'chat-proposal-scope', displayNo: '1',
-        title: 'Proposal Project', workspaceKey: 'default', status: 'active', activeTaskId: null,
+        id: workspace.id.replace('workspace-legacy-', ''), conversationKey: 'chat-proposal-scope',
+        title: 'Proposal Project', status: 'active',
         createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
       })
       return workspace
@@ -434,7 +434,7 @@ describe('WorkspaceService', () => {
   it('prefers Agent+Workspace session preference and falls back to legacy Topic preference', async () => {
     const { topicManagement, taskSubmission, preferences, sessionPreferences, workspaces } = harness()
     const topic = await topicManagement.createTopic({
-      title: 'Preference topic', workspaceKey: 'default', defaultAgentId: agent.id,
+      title: 'Preference topic', defaultAgentId: agent.id,
     })
     const workspaceId = `workspace-legacy-${topic.id}`
     await workspaces.save({
@@ -476,7 +476,7 @@ describe('WorkspaceService', () => {
   it('dual-writes workspaceId on new Schedules while preserving topicId input compatibility', async () => {
     const { topicManagement, scheduleService, workspaces } = harness()
     const topic = await topicManagement.createTopic({
-      title: 'Schedule topic', workspaceKey: 'default', defaultAgentId: agent.id,
+      title: 'Schedule topic', defaultAgentId: agent.id,
     })
     const input: CreateScheduleRequest = {
       topicId: topic.id,

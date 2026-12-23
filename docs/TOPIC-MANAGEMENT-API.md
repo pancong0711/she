@@ -6,7 +6,8 @@
 
 ## 1. 原则
 
-- Topic 是项目容器；独立 Topic 不要求先有外部 conversation。
+- Topic 是可选归类标签；项目/文件硬范围是 Workspace，执行上下文是 AgentSession，Task/TaskTree 承载任务树。
+- 独立 Topic 不要求先有外部 conversation。
 - ConversationBinding 是外部入口映射；同一 `conversationKey` 同时只能有一个 active binding。
 - AgentSession 是 agent 在 Topic 内的可恢复会话；一个 Topic 可有多个 session。
 - 写入先经过 control-plane；PWA、CLI 不直接改 SQLite。
@@ -42,14 +43,14 @@ POST   /v1/topics/:id/archive
 ```json
 {
   "title": "论文项目",
-  "workspaceKey": "default",
   "description": "可选",
   "defaultAgentId": "opencode",
-  "concurrencyPolicy": "per-session",
   "tags": ["research"],
-  "conversationKey": "可选；创建时同时生成 binding"
+  "conversationKey": "可选；创建时同时生成 binding（Stage 4 清理）"
 }
 ```
+
+`workspaceKey`、`concurrencyPolicy` 已从 Topic 合同移除；旧客户端发送会被忽略。
 
 更新请求只发送需要修改的字段。`description`、`defaultAgentId`、`tags` 使用
 `null` 清空：
@@ -59,7 +60,6 @@ POST   /v1/topics/:id/archive
   "title": "新标题",
   "description": null,
   "defaultAgentId": "hermes",
-  "concurrencyPolicy": "per-agent",
   "status": "paused"
 }
 ```

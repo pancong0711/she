@@ -606,7 +606,7 @@ export class TaskRunner {
     return {
       agent: this.deps.agent,
       agentId: task.agentId ?? this.deps.agent.descriptor.adapterId,
-      workspaceKey: topic?.workspaceKey ?? task.workspaceId ?? 'default',
+      workspaceKey: task.workspaceId ?? 'default',
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
@@ -621,7 +621,7 @@ export class TaskRunner {
     const sessions = this.deps.sessions
     const workspacePath = runtime.workspacePath ?? input.workspacePath
     const model = runtime.ignoreDefaultModel === true ? undefined : (runtime.model ?? input.model)
-    const workspaceKey = runtime.workspaceKey ?? topic?.workspaceKey ?? task.workspaceId ?? 'default'
+    const workspaceKey = runtime.workspaceKey ?? task.workspaceId ?? 'default'
     const workspace = {
       key: workspaceKey,
       ...(workspacePath === undefined ? {} : { path: workspacePath }),

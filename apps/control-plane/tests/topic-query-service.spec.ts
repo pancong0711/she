@@ -68,7 +68,6 @@ describe('TopicQueryService', () => {
     expect(list).toHaveLength(1)
     expect(list[0]).toMatchObject({
       id: submitted.topic.id,
-      concurrencyPolicy: 'serial',
       counts: { agents: 1, sessions: 1, tasks: 1, runningTasks: 0 },
     })
 

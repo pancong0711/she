@@ -30,13 +30,13 @@ describe('TopicMigrationDryRunService', () => {
     const groups = new InMemoryAgentGroupRepository()
 
     await topics.save({
-      id: 'topic-1', conversationKey: 'feishu:chat-1', displayNo: '1', title: 'Project One',
-      workspaceKey: 'project-dir', status: 'active', activeTaskId: 'task-1',
+      id: 'topic-1', conversationKey: 'feishu:chat-1', title: 'Project One',
+      status: 'active',
       createdAt: 10, updatedAt: 10, lastActiveAt: 10,
     })
     await topics.save({
-      id: UNFILED_TOPIC_ID, conversationKey: '__unfiled__', displayNo: null, title: '未归类',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: UNFILED_TOPIC_ID, conversationKey: '__unfiled__', title: '未归类',
+      status: 'active',
       createdAt: 20, updatedAt: 20, lastActiveAt: 20,
     })
     await bindings.save({
@@ -130,10 +130,7 @@ describe('TopicMigrationDryRunService', () => {
         bindings: 1, routes: 1, sessions: 1, tasks: 1, schedules: 1,
         proposals: 1, workTasks: 1, executionGrants: 1, teamGroups: 1,
       },
-      warnings: expect.arrayContaining([
-        expect.stringContaining('workspaceKey "project-dir"'),
-        expect.stringContaining('activeTaskId'),
-      ]),
+      warnings: [],
     })
     expect(report.topics.find(topic => topic.topicId === UNFILED_TOPIC_ID)?.system).toBe(true)
     expect(report.diagnostics).toEqual(expect.arrayContaining([

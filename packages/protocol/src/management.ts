@@ -6,7 +6,6 @@ import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
 import type { ModelProxyApiProtocol, ModelProxyAuthMode, SandboxSpec, SandboxView } from './sandbox.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
-export type TopicConcurrencyPolicyView = 'serial' | 'per-agent' | 'per-session' | 'parallel'
 export type AgentSessionStateView = 'starting' | 'ready' | 'busy' | 'idle' | 'failed' | 'closed'
 
 export interface TopicSummaryView {
@@ -14,9 +13,7 @@ export interface TopicSummaryView {
   readonly title: string
   readonly description?: string
   readonly status: TopicStatusView
-  readonly workspaceKey: string
   readonly defaultAgentId?: string
-  readonly concurrencyPolicy: TopicConcurrencyPolicyView
   readonly tags?: readonly string[]
   readonly counts: {
     readonly agents: number
@@ -151,7 +148,6 @@ export interface TopicMigrationDryRunTopicView {
   readonly title: string
   readonly status: TopicStatusView
   readonly conversationKey: string
-  readonly workspaceKey: string
   readonly system: boolean
   readonly derivedWorkspaceId: string
   readonly derivedWorkspaceName: string
@@ -268,10 +264,8 @@ export interface WorkspaceMigrationShadowReportView {
 /** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */
 export interface CreateTopicRequest {
   readonly title: string
-  readonly workspaceKey: string
   readonly description?: string
   readonly defaultAgentId?: string
-  readonly concurrencyPolicy?: TopicConcurrencyPolicyView
   readonly tags?: readonly string[]
   /** Optional legacy-compatible external conversation entry. */
   readonly conversationKey?: string
@@ -281,9 +275,7 @@ export interface CreateTopicRequest {
 export interface UpdateTopicRequest {
   readonly title?: string
   readonly description?: string | null
-  readonly workspaceKey?: string
   readonly defaultAgentId?: string | null
-  readonly concurrencyPolicy?: TopicConcurrencyPolicyView
   readonly tags?: readonly string[] | null
   readonly status?: TopicStatusView
 }
@@ -1265,8 +1257,6 @@ export interface TaskDetailView {
     readonly id: string
     readonly title: string
     readonly status: TopicStatusView
-    readonly workspaceKey: string
-    readonly concurrencyPolicy: TopicConcurrencyPolicyView
   } | null
   readonly session: AgentSessionView | null
   readonly lease: TaskLeaseView | null

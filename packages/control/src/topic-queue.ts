@@ -154,22 +154,7 @@ export class TopicQueue {
           break
         }
 
-        if (selected === undefined) {
-          const activeTaskId = active[0]?.id ?? null
-          if (topic.activeTaskId !== activeTaskId) {
-            await this.atomic(async () => {
-              const current = await this.deps.topics.get(topicId)
-              if (current === undefined || current.status !== 'active') return
-              if (current.activeTaskId === activeTaskId) return
-              await this.deps.topics.save({
-                ...current,
-                activeTaskId,
-                updatedAt: this.deps.clock.now(),
-              })
-            })
-          }
-          return undefined
-        }
+        if (selected === undefined) return undefined
 
         try {
           const result = await this.atomic(async (): Promise<ClaimNextResult | undefined> => {
@@ -200,17 +185,10 @@ export class TopicQueue {
               ttlMs,
             }
             const transitioned = await this.taskService.transitionTask(currentTask, 'dispatching', 'claimed')
-            const updatedTopic: Topic = {
-              ...transitioned.topic ?? currentTopic,
-              activeTaskId: currentActive[0]?.id ?? currentTask.id,
-              updatedAt: now,
-              lastActiveAt: now,
-            }
-            await this.deps.topics.save(updatedTopic)
             await this.deps.leases.save(lease)
             return {
               task: transitioned.task,
-              topic: updatedTopic,
+              topic: transitioned.topic ?? currentTopic,
               lease,
               ...(selected.resumed ? { resumed: true } : {}),
             }

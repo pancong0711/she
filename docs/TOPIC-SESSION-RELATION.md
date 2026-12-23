@@ -1,6 +1,6 @@
 # Topic、AgentSession 与 Task 的关系
 
-> 日期：2026-11-30（2026-12-23 Topic 降级 Phase 4.1b 后更新）
+> 日期：2026-11-30（2026-12-23 Topic 降级 Phase 4.1c 后更新）
 > 关联：`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`、`docs/TOPIC-MANAGEMENT-API.md`、`docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`
 > 注：Topic 已降级为可选归类标签；AgentSession 与 Task 的硬范围是 Workspace/Team/TaskTree，Session 查询主键是 `workspaceId` / `agentSessionId`。新写入未选标签时 `topicId` 为空，不再写隐藏占位。
 
@@ -30,14 +30,17 @@ ConversationBinding(conversationKey)
 ```ts
 Topic {
   id
-  conversationKey
+  conversationKey   // legacy 查找键，Stage 4 删除
+  title
+  status
+  description?
   defaultAgentId?
-  concurrencyPolicy
-  ...
+  tags?
+  createdAt / updatedAt / lastActiveAt
 }
 ```
 
-`defaultAgentId` 只决定默认 Agent，不决定默认 Session。
+`defaultAgentId` 只决定默认 Agent，不决定默认 Session。`displayNo/workspaceKey/activeTaskId/concurrencyPolicy` 已在 Phase 4.1c 删除，Topic 不再承载队列或并发策略。
 
 ### AgentSession
 

@@ -49,11 +49,8 @@ async function harness() {
   await topics.save({
     id: 'topic-1',
     conversationKey: 'chat-1',
-    displayNo: '1',
     title: 'Topic',
-    workspaceKey: 'default',
     status: 'active',
-    activeTaskId: null,
     createdAt: NOW,
     updatedAt: NOW,
     lastActiveAt: NOW,

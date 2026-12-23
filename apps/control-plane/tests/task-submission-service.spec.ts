@@ -784,13 +784,13 @@ describe('TaskSubmissionService', () => {
       status: 'active', createdAt: 1, updatedAt: 1,
     })
     await topics.save({
-      id: 'topic-label-a', conversationKey: 'pwa:label-a', displayNo: '1', title: 'Label A',
-      workspaceKey: 'default', status: 'archived', activeTaskId: null,
+      id: 'topic-label-a', conversationKey: 'pwa:label-a', title: 'Label A',
+      status: 'archived',
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     })
     await topics.save({
-      id: 'topic-label-b', conversationKey: 'pwa:label-b', displayNo: '2', title: 'Label B',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-label-b', conversationKey: 'pwa:label-b', title: 'Label B',
+      status: 'active',
       createdAt: 2, updatedAt: 2, lastActiveAt: 2,
     })
     const first = await service.submit({
@@ -813,13 +813,13 @@ describe('TaskSubmissionService', () => {
       status: 'active', createdAt: 1, updatedAt: 1,
     })
     await topics.save({
-      id: 'topic-parent', conversationKey: 'pwa:parent-label', displayNo: '1', title: 'Parent Label',
-      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      id: 'topic-parent', conversationKey: 'pwa:parent-label', title: 'Parent Label',
+      status: 'active',
       createdAt: 1, updatedAt: 1, lastActiveAt: 1,
     })
     await topics.save({
-      id: 'topic-child', conversationKey: 'pwa:child-label', displayNo: '2', title: 'Child Label',
-      workspaceKey: 'default', status: 'archived', activeTaskId: null,
+      id: 'topic-child', conversationKey: 'pwa:child-label', title: 'Child Label',
+      status: 'archived',
       createdAt: 2, updatedAt: 2, lastActiveAt: 2,
     })
     const parent = await service.submit({

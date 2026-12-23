@@ -69,7 +69,7 @@ describe('TaskWorker concurrency', () => {
     const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
     const commands = new TaskService(deps)
     const management = new TopicManagementService({ ...deps, bindings, sessions })
-    const topic = await management.createTopic({ title: 'Concurrent', workspaceKey: 'workspace', concurrencyPolicy: 'per-session', defaultAgentId: 'agent-fake' })
+    const topic = await management.createTopic({ title: 'Concurrent', defaultAgentId: 'agent-fake' })
     const sessionA = await management.createSession(topic.id, { agentId: 'agent-fake', externalSessionId: 'ext-session-a' })
     const sessionB = await management.createSession(topic.id, { agentId: 'agent-fake', externalSessionId: 'ext-session-b' })
     const a1 = await commands.submit({ topicId: topic.id, request: 'a1', agentId: 'agent-fake', agentSessionId: sessionA.id, sessionMode: 'reuse' })
@@ -126,7 +126,7 @@ describe('TaskWorker concurrency', () => {
     })
     const topic = await topics.get(submitted.topic.id)
     if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, status: 'archived', activeTaskId: null })
+    await topics.save({ ...topic, status: 'archived' })
 
     const agent = new GatedAgent()
     const worker = new TaskWorker({
@@ -165,7 +165,7 @@ describe('TaskWorker concurrency', () => {
     })
     const archivedTopic = await topics.get(archived.topic.id)
     if (archivedTopic === undefined) throw new Error('topic expected')
-    await topics.save({ ...archivedTopic, status: 'archived', activeTaskId: null })
+    await topics.save({ ...archivedTopic, status: 'archived' })
 
     const agent = new GatedAgent()
     const worker = new TaskWorker({

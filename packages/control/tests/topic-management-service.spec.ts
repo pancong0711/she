@@ -37,7 +37,6 @@ describe('TopicManagementService', () => {
     const { service, topics, events } = harness()
     const topic = await service.createTopic({
       title: '  Paper project  ',
-      workspaceKey: 'research',
       description: 'A long-running project',
       defaultAgentId: 'opencode',
       tags: ['paper', ' paper ', 'writing'],
@@ -45,9 +44,7 @@ describe('TopicManagementService', () => {
 
     expect(topic).toMatchObject({
       title: 'Paper project',
-      workspaceKey: 'research',
       status: 'active',
-      concurrencyPolicy: 'per-session',
       defaultAgentId: 'opencode',
       description: 'A long-running project',
       tags: ['paper', 'writing'],
@@ -58,17 +55,15 @@ describe('TopicManagementService', () => {
 
   it('updates metadata, clears optional fields and archives without deleting history', async () => {
     const { service } = harness()
-    const topic = await service.createTopic({ title: 'Project', workspaceKey: 'default' })
+    const topic = await service.createTopic({ title: 'Project' })
     const updated = await service.updateTopic(topic.id, {
       title: 'Renamed',
       description: null,
       defaultAgentId: null,
-      concurrencyPolicy: 'per-agent',
       tags: ['one', 'two'],
     })
     expect(updated).toMatchObject({
       title: 'Renamed',
-      concurrencyPolicy: 'per-agent',
       tags: ['one', 'two'],
     })
     expect(updated.description).toBeUndefined()
@@ -80,8 +75,8 @@ describe('TopicManagementService', () => {
 
   it('enforces one active conversation binding per conversationKey', async () => {
     const { service, bindings } = harness()
-    const first = await service.createTopic({ title: 'First', workspaceKey: 'default' })
-    const second = await service.createTopic({ title: 'Second', workspaceKey: 'default' })
+    const first = await service.createTopic({ title: 'First' })
+    const second = await service.createTopic({ title: 'Second' })
     const binding = await service.createBinding(first.id, {
       conversationKey: 'feishu:chat-1',
       channel: 'feishu',
@@ -102,7 +97,6 @@ describe('TopicManagementService', () => {
     const { service, sessions } = harness()
     const topic = await service.createTopic({
       title: 'Multi-agent project',
-      workspaceKey: 'shared',
       defaultAgentId: 'opencode',
     })
     const one = await service.createSession(topic.id, {
@@ -115,7 +109,7 @@ describe('TopicManagementService', () => {
       adapterId: 'hermes-adapter',
     })
     expect(await sessions.listByTopic(topic.id)).toHaveLength(2)
-    expect(two).toMatchObject({ adapterId: 'hermes-adapter', workspaceKey: 'shared', state: 'idle' })
+    expect(two).toMatchObject({ adapterId: 'hermes-adapter', state: 'idle' })
 
     expect((await service.closeSession(one.id)).state).toBe('closed')
     expect((await service.resumeSession(one.id)).state).toBe('idle')
@@ -136,7 +130,7 @@ describe('TopicManagementService', () => {
 
   it('clears Chat history markers without deleting tasks, events or session identity', async () => {
     const { service, sessions, events } = harness()
-    const topic = await service.createTopic({ title: 'History project', workspaceKey: 'default' })
+    const topic = await service.createTopic({ title: 'History project' })
     const one = await service.createSession(topic.id, { agentId: 'opencode', metadata: { keep: 'value' } })
     const two = await service.createSession(topic.id, { agentId: 'qwen' })
     const cleared = await service.clearSessionHistory(one.id)
@@ -152,9 +146,36 @@ describe('TopicManagementService', () => {
     expect(await sessions.get(two.id)).toBeDefined()
   })
 
+  it('creates a label-free session with Workspace scope without consulting a Topic resolver', async () => {
+    const topics = new InMemoryTopicRepository()
+    const tasks = new InMemoryTaskRepository()
+    const bindings = new InMemoryConversationBindingRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const service = new TopicManagementService({
+      clock: new SystemClock(),
+      ids: new SequentialIdGenerator(),
+      topics,
+      tasks,
+      bindings,
+      sessions,
+      events: new InMemoryEventStore(),
+      // Passing undefined here used to crash callers that created a
+      // Workspace/Team-scoped session without a Topic label.
+      workspaceIdForTopic: () => { throw new Error('workspaceIdForTopic must not run without a Topic') },
+    })
+    const session = await service.createSession(undefined, {
+      agentId: 'opencode',
+      workspaceId: 'workspace-1',
+      workspaceKey: 'default',
+    })
+    expect(session.topicId).toBeUndefined()
+    expect(session.workspaceId).toBe('workspace-1')
+    expect(await sessions.get(session.id)).toMatchObject({ workspaceId: 'workspace-1' })
+  })
+
   it('validates required fields and unknown topic/session ids', async () => {
     const { service } = harness()
-    await expect(service.createTopic({ title: ' ', workspaceKey: 'default' }))
+    await expect(service.createTopic({ title: ' ' }))
       .rejects.toBeInstanceOf(TopicManagementError)
     await expect(service.updateTopic('missing', { title: 'x' }))
       .rejects.toMatchObject({ code: 'not_found' })
@@ -163,7 +184,7 @@ describe('TopicManagementService', () => {
   })
   it('does not cascade Topic pause/archive into active schedules', async () => {
     const { service, schedules } = harness()
-    const topic = await service.createTopic({ title: 'Scheduled project', workspaceKey: 'default' })
+    const topic = await service.createTopic({ title: 'Scheduled project' })
     const now = Date.now()
     await schedules.save({
       id: 'schedule-1', topicId: topic.id, title: 'Hourly', request: 'work',

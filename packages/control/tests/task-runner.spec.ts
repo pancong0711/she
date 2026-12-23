@@ -251,7 +251,7 @@ describe('TaskRunner', () => {
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.agentSessionId).toBe(`session-${submitted.topic.id}`)
     expect(result?.agentEvents.map(event => event.event.kind)).toEqual(['text-delta', 'turn-end'])
-    expect(result?.topic?.activeTaskId).toBeNull()
+    expect(result?.topic?.id).toBe(submitted.topic.id)
     expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
     expect(await requests.get(submitted.task.id)).toBeUndefined()
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
@@ -563,11 +563,8 @@ describe('TaskRunner', () => {
     await topics.save({
       id: 'topic-preset',
       conversationKey: 'chat-preset',
-      displayNo: '1',
       title: 'Preset topic',
-      workspaceKey: 'workspace-1',
       status: 'active',
-      activeTaskId: null,
       createdAt: 1_000,
       updatedAt: 1_000,
       lastActiveAt: 1_000,

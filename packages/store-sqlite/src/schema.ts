@@ -1291,4 +1291,28 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+
+  {
+    version: 38,
+    name: 'cleanup legacy topic execution fields',
+    sql: '',
+    apply: (db) => {
+      // TP4.1 Stage 3: Topic is a soft label. These columns only described
+      // the old queue/session ownership model and must not be read or written.
+      // Drop them in place while preserving the table, conversation_key for
+      // the remaining Stage 4 compatibility lookup, indexes and all rows.
+      const table = db.prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'topics'",
+      ).get() as { present: number } | undefined
+      if (table === undefined) return
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(topics)').all() as unknown as Array<{ name: string }>)
+          .map(row => row.name),
+      )
+      for (const column of ['display_no', 'workspace_key', 'active_task_id', 'concurrency_policy']) {
+        if (columns.has(column)) db.exec(`ALTER TABLE topics DROP COLUMN ${column}`)
+      }
+    },
+  },
+
 ]

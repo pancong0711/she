@@ -116,8 +116,6 @@ async function harness(options: {
     id: 'topic-1',
     title: 'Topic 1',
     status: 'active' as const,
-    workspaceKey: 'default',
-    concurrencyPolicy: 'per-session' as const,
     counts: { agents: 1, sessions: 1, tasks: 1, runningTasks: 0 },
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,
@@ -141,7 +139,7 @@ async function harness(options: {
     async listBindings(topicId: string) { return topicId === 'topic-1' ? topicDetail.bindings : [] },
     async listSessions(topicId: string) { return topicId === 'topic-1' ? topicDetail.sessions : [] },
     async createTopic(input: CreateTopicRequest) {
-      return { ...topicDetail, id: 'topic-created', title: input.title, concurrencyPolicy: input.concurrencyPolicy ?? 'per-session' }
+      return { ...topicDetail, id: 'topic-created', title: input.title }
     },
     async updateTopic(topicId: string, input: UpdateTopicRequest) {
       return { ...topicDetail, id: topicId, ...(input.title === undefined ? {} : { title: input.title }) }
@@ -336,7 +334,7 @@ async function harness(options: {
       async getTask(taskId: string) {
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId },
-          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
+          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const },
           session: topicDetail.sessions[0]!,
           lease: null,
           artifacts: [],
@@ -346,7 +344,7 @@ async function harness(options: {
       async cancelTask(taskId: string) {
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId, status: 'cancelled' },
-          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
+          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const },
           session: topicDetail.sessions[0]!, lease: null, artifacts: [], events: [],
         }
       },
@@ -759,7 +757,7 @@ describe('control-plane gateway.v1 server', () => {
     const { client } = await harness()
     const topics = await client.topics()
     expect(topics).toHaveLength(1)
-    expect(topics[0]).toMatchObject({ id: 'topic-1', concurrencyPolicy: 'per-session' })
+    expect(topics[0]).toMatchObject({ id: 'topic-1', title: 'Topic 1' })
     const topic = await client.topic('topic-1')
     expect(topic.bindings[0]?.conversationKey).toBe('feishu:chat-1')
     expect(topic.sessions[0]?.id).toBe('session-1')
@@ -827,8 +825,8 @@ describe('control-plane gateway.v1 server', () => {
 
   it('writes topics, bindings and sessions through the management API', async () => {
     const { client } = await harness()
-    const created = await client.createTopic({ title: 'Created topic', workspaceKey: 'default' })
-    expect(created).toMatchObject({ id: 'topic-created', title: 'Created topic', concurrencyPolicy: 'per-session' })
+    const created = await client.createTopic({ title: 'Created topic' })
+    expect(created).toMatchObject({ id: 'topic-created', title: 'Created topic' })
     const updated = await client.updateTopic('topic-created', { title: 'Renamed topic' })
     expect(updated.title).toBe('Renamed topic')
     expect((await client.archiveTopic('topic-created')).status).toBe('archived')
@@ -921,7 +919,7 @@ describe('control-plane gateway.v1 server', () => {
     const detail = await client.task('task-1')
     expect(detail).toMatchObject({
       task: { taskId: 'task-1' },
-      topic: { id: 'topic-1', concurrencyPolicy: 'per-session' },
+      topic: { id: 'topic-1' },
       session: { id: 'session-1' },
     })
     expect(detail.events[0]).toMatchObject({ type: 'task.enqueued' })

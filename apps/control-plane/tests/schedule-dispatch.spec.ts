@@ -70,7 +70,7 @@ describe('Schedule -> standard Task integration', () => {
   it('dispatches through the normal TaskService lane/session/event path', async () => {
     const { clock, tasks, requests, events, runs, topicManagement, service, agent } = await harness()
     const topic = await topicManagement.createTopic({
-      title: 'Scheduled project', workspaceKey: 'default', defaultAgentId: agent.id, concurrencyPolicy: 'per-session',
+      title: 'Scheduled project', defaultAgentId: agent.id,
     })
     const detail = await service.create({
       topicId: topic.id,
@@ -93,7 +93,7 @@ describe('Schedule -> standard Task integration', () => {
       status: 'queued',
     })
     expect(task?.agentSessionId).not.toBeNull()
-    expect(task?.laneKey).toBe(`session:${task?.agentSessionId}`)
+    expect(task?.laneKey).toBe(`topic:${topic.id}`)
     expect(await requests.get(task!.id)).toBe('produce the report')
     const taskEvents = await events.listByAggregate('task', task!.id)
     expect(taskEvents.map(item => item.event.type)).toEqual(['task.enqueued'])
@@ -135,7 +135,7 @@ describe('Schedule -> standard Task integration', () => {
   it('dispatches an archived-Topic schedule and keeps the Topic only as a label', async () => {
     const { clock, topics, tasks, runs, topicManagement, service, agent } = await harness()
     const topic = await topicManagement.createTopic({
-      title: 'Archived label', workspaceKey: 'default', defaultAgentId: agent.id, concurrencyPolicy: 'per-session',
+      title: 'Archived label', defaultAgentId: agent.id,
     })
     await topics.save({ ...topic, status: 'archived' })
     const detail = await service.create({

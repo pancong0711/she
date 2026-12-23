@@ -140,7 +140,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
       ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       adapterId: target.agent.adapterId,
       ...(target.agent.sandboxName === undefined ? {} : { sandboxName: target.agent.sandboxName }),
-      workspaceKey: target.agent.workspaceKey ?? target.topic?.workspaceKey ?? target.workspaceId ?? 'default',
+      workspaceKey: target.agent.workspaceKey ?? target.workspaceId ?? 'default',
       state: 'idle',
       ...(agentPreset === undefined ? {} : { agentPreset }),
     })

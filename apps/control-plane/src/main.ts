@@ -1472,15 +1472,26 @@ async function main(): Promise<void> {
     if (agentId === undefined || agentId === '') return undefined
     const agent = await agentRuntime.get(agentId)
     if (agent === undefined) return undefined
-    const topic = route?.topicId === undefined
-      ? await store.topics.findActiveByConversation(command.conversation.id)
-      : await store.topics.get(route.topicId)
-    const sessions = topic === undefined ? [] : await store.agentSessions.listByTopic(topic.id)
+    // An existing ConversationRoute is authoritative even when its Topic
+    // label is absent. Only stores without a route may read a legacy Topic.
+    const topic = route !== undefined
+      ? (route.topicId === undefined ? undefined : await store.topics.get(route.topicId))
+      : await store.topics.findActiveByConversation(command.conversation.id)
     const preferredSession = route?.activeAgentSessionId === undefined
       ? undefined
-      : sessions.find(item => item.id === route.activeAgentSessionId)
+      : await store.agentSessions.get(route.activeAgentSessionId)
+    const sessions = preferredSession !== undefined
+      ? [preferredSession]
+      : route?.workspaceId !== undefined && store.agentSessions.listByWorkspace !== undefined
+        ? await store.agentSessions.listByWorkspace(route.workspaceId)
+        : topic === undefined
+          ? []
+          : await store.agentSessions.listByTopic(topic.id)
     const session = preferredSession ?? [...sessions]
       .filter(item => item.agentId === agentId)
+      .filter(item => route?.workspaceId === undefined
+        || item.workspaceId === undefined
+        || item.workspaceId === route.workspaceId)
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]
     const metadata = session?.metadata
     const providerId = metadata?.modelProvider?.trim() || agent.model?.providerId
@@ -1882,22 +1893,24 @@ async function main(): Promise<void> {
         // such as `/model` and `/session` immediately follow the Agent that
         // `/connect` just selected, instead of reading the previous route.
         const previousRoute = await conversationRouteService.get(connectorId, command.conversation.id)
-        const activeTopicId = previousRoute?.topicId
-          ?? (await store.topics.findActiveByConversation(command.conversation.id))?.id
-        if (activeTopicId !== undefined) {
-          const activeTopic = await store.topics.get(activeTopicId)
-          if (activeTopic !== undefined && activeTopic.status === 'active') {
-            await conversationRouteService.remember({
-              connectorId,
-              conversationKey: command.conversation.id,
-              topicId: activeTopic.id,
-              agentId,
-              ...(previousRoute?.activeAgentId === agentId && previousRoute.activeAgentSessionId !== undefined
-                ? { agentSessionId: previousRoute.activeAgentSessionId }
-                : {}),
-              selectedBy: { kind: 'user', id: command.actor.id },
-            })
-          }
+        // Existing routes are authoritative: never re-read a legacy
+        // conversation Topic after `/tag clear`. A Workspace-only route is
+        // still kept in sync when `/connect` selects a new Agent.
+        const activeTopicId = previousRoute !== undefined
+          ? previousRoute.topicId
+          : (await store.topics.findActiveByConversation(command.conversation.id))?.id
+        if (previousRoute !== undefined || activeTopicId !== undefined) {
+          await conversationRouteService.remember({
+            connectorId,
+            conversationKey: command.conversation.id,
+            ...(activeTopicId === undefined ? {} : { topicId: activeTopicId }),
+            ...(previousRoute?.workspaceId === undefined ? {} : { workspaceId: previousRoute.workspaceId }),
+            agentId,
+            ...(previousRoute?.activeAgentId === agentId && previousRoute.activeAgentSessionId !== undefined
+              ? { agentSessionId: previousRoute.activeAgentSessionId }
+              : {}),
+            selectedBy: { kind: 'user', id: command.actor.id },
+          })
         }
         return { agentId: route.entryAgentId, routeId: route.id }
       },
@@ -1997,8 +2010,8 @@ async function main(): Promise<void> {
       const connectorId = command.connectorId?.trim() || undefined
       await authorizeConnectorOwner(connectorId, command.actor.id)
       const currentRoute = await conversationRouteService.get(connectorId, command.conversation.id)
-      const topic = currentRoute?.topicId !== undefined
-        ? await store.topics.get(currentRoute.topicId)
+      const topic = currentRoute !== undefined
+        ? (currentRoute.topicId === undefined ? undefined : await store.topics.get(currentRoute.topicId))
         : await store.topics.findActiveByConversation(command.conversation.id)
       const workspaceId = currentRoute?.workspaceId
       if (topic === undefined && workspaceId === undefined) {
@@ -2016,7 +2029,7 @@ async function main(): Promise<void> {
             ...(workspaceId === undefined ? {} : { workspaceId }),
             adapterId: target.adapterId,
             ...(target.sandboxName === undefined ? {} : { sandboxName: target.sandboxName }),
-            workspaceKey: target.workspaceKey ?? topic?.workspaceKey ?? workspaceId ?? 'default',
+            workspaceKey: target.workspaceKey ?? workspaceId ?? 'default',
             state: 'idle',
           })
         : undefined

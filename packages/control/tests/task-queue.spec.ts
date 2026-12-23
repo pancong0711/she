@@ -59,14 +59,12 @@ describe('TaskQueue v2', () => {
     })
     const topic = await topics.get(submitted.topic.id)
     if (topic === undefined) throw new Error('topic expected')
-    await topics.save({ ...topic, status: 'archived', activeTaskId: null })
+    await topics.save({ ...topic, status: 'archived' })
 
     const claimed = await queue.claimNext({ ownerId: 'worker-1' })
     expect(claimed?.task.id).toBe(submitted.task.id)
     expect(claimed?.task.status).toBe('dispatching')
     expect(claimed?.topic?.status).toBe('archived')
-    // Topic.activeTaskId is a legacy projection and is not written by v2.
-    expect(claimed?.topic?.activeTaskId).toBeNull()
   })
 
   it('claims a task whose Topic row is missing entirely (topicId is a tag snapshot)', async () => {
