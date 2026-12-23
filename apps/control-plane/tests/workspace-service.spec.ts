@@ -8,6 +8,7 @@ import {
   InMemoryEventStore,
   InMemoryScheduleRepository,
   InMemoryScheduleRunRepository,
+  InMemoryProposalTaskLinkRepository,
   InMemoryTaskExecutionGrantStore,
   InMemoryTaskProposalRepository,
   InMemoryTaskRepository,
@@ -18,6 +19,9 @@ import {
   InMemoryWorkspaceRepository,
   ScheduleService,
   SequentialIdGenerator,
+  TaskExecutionGrantService,
+  TaskProposalService,
+  WorkTaskService,
   SystemClock,
   TaskService,
   TopicManagementService,
@@ -58,6 +62,7 @@ function harness() {
   const proposals = new InMemoryTaskProposalRepository()
   const workTasks = new InMemoryWorkTaskRepository()
   const executionGrants = new InMemoryTaskExecutionGrantStore()
+  const proposalTaskLinks = new InMemoryProposalTaskLinkRepository()
 
   const workspaceService = new WorkspaceService({
     clock,
@@ -113,7 +118,7 @@ function harness() {
   })
   return {
     clock, ids, topics, workspaces, tasks, sessions, bindings, schedules, routes,
-    proposals, workTasks, executionGrants, events, workspaceService,
+    proposals, workTasks, executionGrants, proposalTaskLinks, events, workspaceService,
     topicManagement, taskSubmission, scheduleService,
   }
 }
@@ -318,6 +323,64 @@ describe('WorkspaceService', () => {
     })
     expect(explicit.task.workspaceId).toBe(explicitWorkspace.id)
     expect(await sessions.get(explicit.agentSessionId!)).toMatchObject({ workspaceId: explicitWorkspace.id })
+  })
+
+  it('dual-writes workspaceId on proposals, WorkTasks and TaskExecutionGrants', async () => {
+    const { clock, ids, topics, proposals, workTasks, proposalTaskLinks, executionGrants, workspaceService } = harness()
+    const topic = await workspaceService.ensureForTopic({
+      id: 'topic-proposal-scope', conversationKey: 'chat-proposal-scope', displayNo: '1',
+      title: 'Proposal Project', workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
+    }).then(async workspace => {
+      await topics.save({
+        id: workspace.id.replace('workspace-legacy-', ''), conversationKey: 'chat-proposal-scope', displayNo: '1',
+        title: 'Proposal Project', workspaceKey: 'default', status: 'active', activeTaskId: null,
+        createdAt: clock.now(), updatedAt: clock.now(), lastActiveAt: clock.now(),
+      })
+      return workspace
+    })
+    const topicId = topic.id.replace('workspace-legacy-', '')
+    const resolveWorkspaceId = async (id: string) => `workspace-legacy-${id}`
+    const proposalService = new TaskProposalService({
+      proposals, clock, ids, resolveWorkspaceId,
+    })
+    const proposal = await proposalService.create({
+      topicId,
+      title: 'Plan',
+      motivation: 'm',
+      goal: 'g',
+      scope: 's',
+      acceptanceCriteria: [],
+      expectedOutputs: [],
+      plan: [],
+      risk: 'low',
+    })
+    expect(proposal.workspaceId).toBe(`workspace-legacy-${topicId}`)
+
+    await proposals.save({ ...proposal, status: 'approved' })
+    const workTaskService = new WorkTaskService({
+      workTasks, links: proposalTaskLinks, clock, ids,
+    })
+    const materialized = await workTaskService.materializeFromProposal(
+      (await proposals.get(proposal.proposalId))!,
+      { workTaskIds: ['worktask-proposal-scope'] },
+    )
+    expect(materialized.tasks[0]).toMatchObject({ workspaceId: `workspace-legacy-${topicId}` })
+
+    const grantService = new TaskExecutionGrantService({
+      grants: executionGrants,
+      proposals,
+      clock,
+      ids,
+      resolveWorkspaceId,
+    })
+    const grant = await grantService.create({
+      granteeAgentId: agent.id,
+      topicId,
+      allowedRisk: 'low',
+      expiresAt: clock.now() + 60_000,
+    }, { kind: 'user', id: 'owner' })
+    expect(grant.workspaceId).toBe(`workspace-legacy-${topicId}`)
   })
 
   it('dual-writes workspaceId on new Schedules while preserving topicId input compatibility', async () => {

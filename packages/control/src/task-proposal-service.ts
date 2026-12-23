@@ -13,6 +13,8 @@ export interface TaskProposalServiceOptions {
   readonly proposals: TaskProposalRepository
   readonly clock: Clock
   readonly ids: IdGenerator
+  /** Optional dual-write resolver for additive TaskProposal.workspaceId. */
+  readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
 }
 
 export class TaskProposalServiceError extends Error {
@@ -45,9 +47,12 @@ export class TaskProposalService {
     const createdByAgentId = optionalText(input.createdByAgentId)
     const createdByAgentSessionId = optionalText(input.createdByAgentSessionId)
     const sourceSessionId = optionalText(input.sourceSessionId)
+    const topicId = requiredText(input.topicId, 'topicId')
+    const workspaceId = optionalText(input.workspaceId) ?? await this.options.resolveWorkspaceId?.(topicId)
     const base: TaskProposal = {
       proposalId: this.options.ids.next('proposal'),
-      topicId: requiredText(input.topicId, 'topicId'),
+      topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       title: requiredText(input.title, 'title'),
       motivation: requiredText(input.motivation, 'motivation'),
       goal: requiredText(input.goal, 'goal'),

@@ -17,6 +17,7 @@ import type {
 
 export interface CreateTaskProposalRequest {
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly motivation: string
   readonly goal: string

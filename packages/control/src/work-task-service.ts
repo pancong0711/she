@@ -140,6 +140,7 @@ export class WorkTaskService {
       const task: WorkTask = existing ?? {
         taskId,
         topicId: proposal.topicId,
+        ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
         title,
         status: 'approved' as WorkTaskStatus,
         ...(proposal.sourceSessionId === undefined ? {} : { createdFromSessionId: proposal.sourceSessionId }),

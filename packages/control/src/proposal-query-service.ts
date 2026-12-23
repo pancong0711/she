@@ -86,6 +86,7 @@ export function taskProposalView(proposal: TaskProposal): TaskProposalView {
   return {
     proposalId: proposal.proposalId,
     topicId: proposal.topicId,
+    ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
     title: proposal.title,
     motivation: proposal.motivation,
     goal: proposal.goal,
@@ -154,6 +155,7 @@ export function workTaskView(
   return {
     taskId: task.taskId,
     topicId: task.topicId,
+    ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
     title: task.title,
     status: task.status,
     ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
@@ -183,6 +185,7 @@ export function proposalListItemView(proposal: TaskProposal): ProposalListItemVi
   return {
     proposalId: proposal.proposalId,
     topicId: proposal.topicId,
+    ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
     title: proposal.title,
     status: proposal.status,
     risk: proposal.risk as ProposalRiskView,

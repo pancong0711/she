@@ -6,6 +6,7 @@ export interface TaskExecutionGrantView {
   readonly grantId: string
   readonly granteeAgentId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly allowedRisk: Extract<ProposalRiskView, 'low' | 'medium'>
   /** Mirrors ProposalBudget.maxCost. */
   readonly maxBudget?: number
@@ -24,6 +25,7 @@ export interface TaskExecutionGrantView {
 export interface CreateTaskExecutionGrantRequest {
   readonly granteeAgentId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly allowedRisk: Extract<ProposalRiskView, 'low' | 'medium'>
   readonly maxBudget?: number
   readonly maxChildTasks?: number

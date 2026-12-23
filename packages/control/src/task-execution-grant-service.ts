@@ -25,11 +25,14 @@ export interface TaskExecutionGrantServiceOptions {
   readonly onAudit?: (input: TaskExecutionGrantAuditInput) => Promise<void> | void
   /** Optional host-level entity/membership validation before persistence. */
   readonly validateGrant?: (input: CreateTaskExecutionGrantInput) => Promise<void> | void
+  /** Optional dual-write resolver for additive TaskExecutionGrant.workspaceId. */
+  readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
 }
 
 export interface CreateTaskExecutionGrantInput {
   readonly granteeAgentId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly allowedRisk: 'low' | 'medium'
   readonly maxBudget?: number
   readonly maxChildTasks?: number
@@ -110,10 +113,13 @@ export class TaskExecutionGrantService {
       throw Object.assign(new Error('allowedRisk must be low or medium'), { code: 'invalid_request' })
     }
     await this.options.validateGrant?.(input)
+    const topicId = requiredText(input.topicId, 'topicId')
+    const workspaceId = input.workspaceId?.trim() || await this.options.resolveWorkspaceId?.(topicId)
     const grant: TaskExecutionGrant = {
       grantId: this.options.ids.next('task-execution-grant'),
       granteeAgentId: requiredText(input.granteeAgentId, 'granteeAgentId'),
-      topicId: requiredText(input.topicId, 'topicId'),
+      topicId,
+      ...(workspaceId === undefined || workspaceId === '' ? {} : { workspaceId }),
       allowedRisk: input.allowedRisk,
       ...(input.maxBudget === undefined ? {} : { maxBudget: optionalPositiveInteger(input.maxBudget, 'maxBudget')! }),
       ...(input.maxChildTasks === undefined ? {} : { maxChildTasks: optionalPositiveInteger(input.maxChildTasks, 'maxChildTasks')! }),

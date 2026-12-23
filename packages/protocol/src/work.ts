@@ -64,6 +64,7 @@ export interface ProposalWorkTaskMaterializationView {
 export interface TaskProposalView {
   readonly proposalId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly motivation: string
   readonly goal: string
@@ -121,6 +122,7 @@ export type WorkTaskStatusView =
 export interface WorkTaskView {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly status: WorkTaskStatusView
   readonly parentTaskId?: string
@@ -186,6 +188,7 @@ export interface WorkTaskResultItemView {
 export interface ProposalListItemView {
   readonly proposalId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly status: ProposalLifecycleStatusView
   readonly risk: ProposalRiskView
