@@ -1102,6 +1102,12 @@ export interface SubmitTaskRequest {
   readonly conversationKey?: string
   /** Additive hard project/file scope; legacy topicId/conversationKey still derive one. */
   readonly workspaceId?: string
+  /**
+   * Explicit Workspace write intent. Omitted/`workspace-root` keeps the normal
+   * Workspace write lock; `personal-shared-folder` means only the Agent's own
+   * shared folder is written and the task does not hold the Workspace lock.
+   */
+  readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
   readonly workspaceKey?: string
   readonly title?: string
   /** Server-uploaded inbound attachments to materialize for the target Agent. */

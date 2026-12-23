@@ -1097,5 +1097,14 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON schedules(team_group_id, updated_at);
     `,
   },
+  {
+    version: 34,
+    name: 'task explicit workspace write intent',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN workspace_write_intent TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_workspace_intent
+        ON tasks(workspace_id, workspace_write_intent, status);
+    `,
+  },
 
 ]

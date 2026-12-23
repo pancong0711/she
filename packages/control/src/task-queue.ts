@@ -97,8 +97,15 @@ function workspaceIdOf(task: Task): string | undefined {
   return workspaceId === undefined || workspaceId === '' ? undefined : workspaceId
 }
 
-/** True when a task writes to its Workspace scope rather than reading only. */
+/**
+ * True when a task writes to its Workspace root scope.
+ *
+ * Read-only tasks and tasks explicitly scoped to their Agent personal shared
+ * folder do not hold the Workspace write lock; they remain serialized by
+ * AgentSession and limited by per-Agent concurrency.
+ */
 export function taskWritesWorkspace(task: Task): boolean {
+  if (task.workspaceWriteIntent === 'personal-shared-folder') return false
   return workspaceIdOf(task) !== undefined && task.risk !== 'read-only'
 }
 

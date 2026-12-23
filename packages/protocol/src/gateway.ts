@@ -548,6 +548,8 @@ export interface GatewayTaskSnapshot {
   readonly topicId: string
   /** Additive hard project/file scope; absent on legacy rows before backfill. */
   readonly workspaceId?: string
+  /** Explicit Workspace write intent; omitted means workspace-root compatibility. */
+  readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
   readonly seq: number
   readonly status: string
   readonly priority: string

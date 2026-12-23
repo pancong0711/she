@@ -37,6 +37,7 @@ export function topicTaskView(task: Task): GatewayTaskSnapshot {
     taskId: task.id,
     topicId: task.topicId,
     ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+    ...(task.workspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: task.workspaceWriteIntent }),
     seq: task.seq,
     status: task.status,
     priority: task.priority,

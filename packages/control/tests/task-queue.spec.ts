@@ -144,6 +144,45 @@ describe('TaskQueue v2', () => {
     expect((await queue.claimNext({ ownerId: 'worker-4' }))?.task.id).toBe(writerTwo.task.id)
   })
 
+  it('lets personal-shared-folder workers bypass the Workspace write lock while root writers stay serialized', async () => {
+    const { service, queue } = createHarness()
+    const rootOne = await service.submit({
+      conversationKey: 'chat-root-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'root writer one', agentId: 'agent-root-1', agentSessionId: 'session-root-1', sessionMode: 'reuse',
+      workspaceWriteIntent: 'workspace-root',
+    })
+    const rootTwo = await service.submit({
+      conversationKey: 'chat-root-2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'root writer two', agentId: 'agent-root-2', agentSessionId: 'session-root-2', sessionMode: 'reuse',
+      workspaceWriteIntent: 'workspace-root',
+    })
+    const workerOne = await service.submit({
+      conversationKey: 'chat-worker-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'worker personal folder one', agentId: 'agent-worker-1', agentSessionId: 'session-worker-1', sessionMode: 'reuse',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+    const workerTwo = await service.submit({
+      conversationKey: 'chat-worker-2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'worker personal folder two', agentId: 'agent-worker-2', agentSessionId: 'session-worker-2', sessionMode: 'reuse',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+
+    // The root writer holds the Workspace lock. Both personal-folder workers
+    // may still claim concurrently on their own Sessions, while the second
+    // root writer stays queued.
+    expect((await queue.claimNext({ ownerId: 'worker-a' }))?.task.id).toBe(rootOne.task.id)
+    expect((await queue.claimNext({ ownerId: 'worker-b' }))?.task.id).toBe(workerOne.task.id)
+    expect((await queue.claimNext({ ownerId: 'worker-c' }))?.task.id).toBe(workerTwo.task.id)
+    expect(await queue.claimNext({ ownerId: 'worker-d' })).toBeUndefined()
+    expect(await service.getTask(rootTwo.task.id)).toMatchObject({
+      status: 'queued',
+      workspaceWriteIntent: 'workspace-root',
+    })
+
+    await service.transitionTask(rootOne.task.id, 'failed', 'root done')
+    expect((await queue.claimNext({ ownerId: 'worker-e' }))?.task.id).toBe(rootTwo.task.id)
+  })
+
   it('allows parallel writers in different Workspaces and with the lock disabled', async () => {
     const { service, queue } = createHarness()
     const one = await service.submit({

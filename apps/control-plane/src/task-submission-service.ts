@@ -73,6 +73,8 @@ export interface InternalTaskSubmissionOptions {
   readonly createdByAgentSessionId?: string
   readonly teamGroupId?: string
   readonly rootTaskId?: string
+  /** Explicit Workspace write intent supplied by trusted Team delegation paths. */
+  readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
   readonly delegationDepth?: number
   /** Audit-only coordinator attribution supplied by trusted Team tool paths. */
   readonly coordinatorAgentId?: string
@@ -451,9 +453,11 @@ export class TaskSubmissionService {
       updatedAt: this.deps.now(),
     })
 
+    const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent ?? internal.workspaceWriteIntent
     const submitted = await this.deps.commands.submit({
       topicId: topic.id,
       ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
+      ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),
       request,
       agentId: agent.id,
       ...(input.attachments === undefined || input.attachments.length === 0 ? {} : { attachments: input.attachments }),

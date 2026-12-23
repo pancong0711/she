@@ -587,6 +587,33 @@ describe('TaskSubmissionService', () => {
     ])
   })
 
+  it('persists explicit and delegated Workspace write intent', async () => {
+    const { service, tasks } = harness()
+    const explicit = await service.submit({
+      request: 'write personal folder',
+      conversationKey: 'pwa:write-intent-explicit',
+      agentId: sandboxAgent.id,
+      workspaceId: 'workspace-1',
+      sessionMode: 'new',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+    expect(await tasks.get(explicit.task.taskId)).toMatchObject({
+      workspaceId: 'workspace-1',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+    const delegated = await service.submit({
+      request: 'delegated root write',
+      conversationKey: 'pwa:write-intent-delegated',
+      agentId: sandboxAgent.id,
+      workspaceId: 'workspace-1',
+      sessionMode: 'new',
+    }, { workspaceWriteIntent: 'workspace-root' })
+    expect(await tasks.get(delegated.task.taskId)).toMatchObject({
+      workspaceId: 'workspace-1',
+      workspaceWriteIntent: 'workspace-root',
+    })
+  })
+
   it('preserves caller priority and risk on submitted tasks', async () => {
     const { service, tasks } = harness()
     const result = await service.submit({

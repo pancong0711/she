@@ -9,6 +9,7 @@ interface TaskRow {
   id: string
   topic_id: string
   workspace_id: string | null
+  workspace_write_intent: string | null
   seq: number
   status: string
   priority: string
@@ -47,6 +48,9 @@ function taskOf(row: TaskRow): Task {
     id: row.id,
     topicId: row.topic_id,
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
+    ...(row.workspace_write_intent === null
+      ? {}
+      : { workspaceWriteIntent: row.workspace_write_intent as NonNullable<Task['workspaceWriteIntent']> }),
     seq: row.seq,
     status: row.status as TaskStatus,
     priority: row.priority as TaskPriority,
@@ -295,13 +299,14 @@ export class SqliteTaskRepository implements TaskRepository {
     return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO tasks (
-        id, topic_id, workspace_id, seq, status, priority, risk, request_hash, request_excerpt,
+        id, topic_id, workspace_id, workspace_write_intent, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
         agent_id, schedule_id, parent_task_id, root_task_id, coordinator_agent_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         workspace_id = excluded.workspace_id,
+        workspace_write_intent = excluded.workspace_write_intent,
         status = excluded.status,
         priority = excluded.priority,
         risk = excluded.risk,
@@ -332,6 +337,7 @@ export class SqliteTaskRepository implements TaskRepository {
       task.id,
       task.topicId,
       task.workspaceId ?? null,
+      task.workspaceWriteIntent ?? null,
       task.seq,
       task.status,
       task.priority,

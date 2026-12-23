@@ -507,12 +507,21 @@ export function communicationUnread(message: Pick<CommunicationMessage, 'state'>
   return message.state === 'queued' || message.state === 'claimed' || message.state === 'delivered'
 }
 
+export type TaskWorkspaceWriteIntent = 'workspace-root' | 'personal-shared-folder'
+
 export interface Task {
   readonly id: TaskId
   /** Legacy Topic label snapshot; never used for authorization or queue correctness. */
   readonly topicId: TopicId
   /** Additive hard project/file scope. Absent on legacy rows until backfill. */
   readonly workspaceId?: WorkspaceId
+  /**
+   * Explicit write scope for Workspace scheduling. Absent or `workspace-root`
+   * keeps the default Workspace write-lock behavior; `personal-shared-folder`
+   * means the task only writes its own Agent personal shared folder and must
+   * not hold the Workspace root write lock.
+   */
+  readonly workspaceWriteIntent?: TaskWorkspaceWriteIntent
   /** Monotonic sequence inside the topic; display form is `<topic>.<seq>`. */
   readonly seq: number
   readonly status: TaskStatus

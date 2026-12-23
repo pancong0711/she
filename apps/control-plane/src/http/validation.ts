@@ -89,6 +89,9 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
   return (value.topicId === undefined || typeof value.topicId === 'string')
     && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
     && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
+    && (value.workspaceWriteIntent === undefined
+      || value.workspaceWriteIntent === 'workspace-root'
+      || value.workspaceWriteIntent === 'personal-shared-folder')
     && (value.title === undefined || typeof value.title === 'string')
     && (value.agentId === undefined || typeof value.agentId === 'string')
     && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')

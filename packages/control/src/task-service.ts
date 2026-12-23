@@ -48,6 +48,8 @@ export interface SubmitTaskInput {
   readonly conversationKey?: string
   /** Additive hard project/file scope. Legacy callers may omit it. */
   readonly workspaceId?: string
+  /** Explicit Workspace write intent; omitted keeps workspace-root behavior. */
+  readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
   readonly workspaceKey?: string
   readonly request: string
   readonly title?: string
@@ -206,6 +208,8 @@ export class TaskService {
       ? undefined
       : await this.deps.tasks.get(resolvedParentTaskId)
     const resolvedWorkspaceId = input.workspaceId?.trim() || parentTask?.workspaceId
+    const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent
+      ?? parentTask?.workspaceWriteIntent
     const taskId = this.deps.ids.next('task')
     const resolvedRootTaskId = input.rootTaskId?.trim()
       || parentTask?.rootTaskId
@@ -225,6 +229,7 @@ export class TaskService {
       id: taskId,
       topicId: topic.id,
       ...(resolvedWorkspaceId === undefined || resolvedWorkspaceId === '' ? {} : { workspaceId: resolvedWorkspaceId }),
+      ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),
       seq,
       status: 'queued',
       priority: input.priority ?? 'interactive',
