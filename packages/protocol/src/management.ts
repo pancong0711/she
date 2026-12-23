@@ -217,6 +217,8 @@ export interface WorkspaceView {
   readonly ownerPrincipalId: string
   /** Omitted for a virtual Workspace; files live in per-agent shared folders. */
   readonly root?: WorkspaceRootView
+  /** Resolved container mount path for a shared-folder root (e.g. /shared/<id>). */
+  readonly mountPath?: string
   readonly defaultAgentId?: string
   readonly status: WorkspaceStatusView
   readonly createdAt: number

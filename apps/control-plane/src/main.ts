@@ -190,6 +190,9 @@ async function main(): Promise<void> {
   if (migratedTaskRecords > 0) {
     process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
   }
+  // Wired after SharedWorkspaceService construction; validation is only used
+  // by workspace routes, which are not served until startup has completed.
+  let resolveSharedFolderResource: ((resourceId: string) => Promise<{ readonly mountPath?: string } | undefined>) | undefined
   const workspaceRuntime = createWorkspaceRuntime({
     clock,
     ids,
@@ -202,6 +205,10 @@ async function main(): Promise<void> {
     workTasks: store.workTasks,
     executionGrants: store.taskExecutionGrants,
     routes: store.conversationRoutes,
+    resolveSharedFolder: async resourceId => {
+      if (resolveSharedFolderResource === undefined) return undefined
+      return await resolveSharedFolderResource(resourceId)
+    },
   })
   const workspaceBackfill = await workspaceRuntime.backfill()
   const workspaceBackfillCount = workspaceBackfill.workspacesEnsured
@@ -836,6 +843,8 @@ async function main(): Promise<void> {
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
+        queueMode: config.workerQueueMode,
+        workspaceWriteLock: config.workerWorkspaceWriteLock,
         cancellations: taskCancellations,
         diagnostics: migrationDiagnostics,
         runAgentTurn: async (agentId, fn, sessionId) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId), sessionId === undefined ? {} : { sessionId }),
@@ -2109,6 +2118,10 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     hasActiveAgentWork,
   })
+  resolveSharedFolderResource = async resourceId => {
+    const shared = await sharedWorkspaceService.get(resourceId)
+    return shared === undefined ? undefined : { mountPath: shared.mountPath }
+  }
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
     broker: brokerClient,
@@ -2283,6 +2296,7 @@ async function main(): Promise<void> {
           payload: {
             taskId: session.lastTaskId,
             topicId: session.topicId,
+            ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
             agentSessionId: session.id,
             interactionId,
           },

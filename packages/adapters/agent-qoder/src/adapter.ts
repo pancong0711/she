@@ -407,6 +407,7 @@ export class QoderAgentAdapter implements AgentAdapter {
         requestId: event.requestId,
         ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
         ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
+        ...(input.metadata?.workspaceId === undefined ? {} : { workspaceId: input.metadata.workspaceId }),
       })
       await this.client.replyToolRequest(input.sessionId, event.requestId, { ok: true, result })
     } catch (error) {

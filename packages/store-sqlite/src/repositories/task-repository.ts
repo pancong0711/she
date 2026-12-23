@@ -118,6 +118,17 @@ export class SqliteTaskRepository implements TaskRepository {
     })
   }
 
+  async listByStatuses(statuses: readonly TaskStatus[]): Promise<readonly Task[]> {
+    if (statuses.length === 0) return []
+    return await this.executor.read(async () => {
+      const placeholders = statuses.map(() => '?').join(', ')
+      const rows = this.db.prepare(
+        `SELECT * FROM tasks WHERE status IN (${placeholders}) ORDER BY created_at ASC, seq ASC`,
+      ).all(...statuses) as unknown as TaskRow[]
+      return rows.map(taskOf)
+    })
+  }
+
   async listAll(): Promise<readonly Task[]> {
     return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, topic_id ASC, seq ASC')

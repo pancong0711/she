@@ -372,6 +372,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       topicId: string
       seq: number
       queuePosition: number
+      workspaceId?: string
       agentSessionId?: string
     }
     return {
@@ -382,6 +383,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
         taskId: payload.taskId,
         topicId: payload.topicId,
+        ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
         taskRef: String(payload.seq),
         queuePosition: payload.queuePosition,
       },
@@ -394,16 +396,19 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       from: string
       to: 'queued' | 'dispatching' | 'submitted' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'needs_attention' | 'cancelled'
       reason?: string
+      workspaceId?: string
       agentSessionId?: string
       error?: { code: string; message: string; retryable?: boolean }
     }
     const sessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
+    const workspaceRef = payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }
     if (payload.to === 'succeeded') {
       return {
         type: 'task',
         event: {
           ...base,
           ...sessionRef,
+          ...workspaceRef,
           type: 'task.completed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -425,6 +430,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         event: {
           ...base,
           ...sessionRef,
+          ...workspaceRef,
           type: 'task.failed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -438,6 +444,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       type: 'task',
       event: {
         ...base,
+        ...workspaceRef,
         type: 'task.progress',
         taskId: payload.taskId,
         topicId: payload.topicId,
@@ -450,6 +457,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const payload = event.payload as {
       taskId: string
       topicId: string
+      workspaceId?: string
       agentSessionId?: string
       event:
         | { kind: 'text-delta'; text: string }
@@ -466,12 +474,14 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     }
     const agentEvent = payload.event
     const eventSessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
+    const eventWorkspaceRef = payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }
     if (agentEvent.kind === 'text-delta') {
       return {
         type: 'task',
         event: {
           ...base,
           ...eventSessionRef,
+          ...eventWorkspaceRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -486,6 +496,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         event: {
           ...base,
           ...eventSessionRef,
+          ...eventWorkspaceRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -500,6 +511,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         event: {
           ...base,
           ...eventSessionRef,
+          ...eventWorkspaceRef,
           type: 'tool.call',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -515,6 +527,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         event: {
           ...base,
           ...eventSessionRef,
+          ...eventWorkspaceRef,
           type: 'interaction.requested',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -531,6 +544,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const payload = event.payload as {
       taskId: string
       topicId: string
+      workspaceId?: string
       agentSessionId?: string
       agentId?: string
       text: string
@@ -540,6 +554,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       event: {
         ...base,
         ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
+        ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
         type: 'user.message',
         taskId: payload.taskId,
         topicId: payload.topicId,

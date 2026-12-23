@@ -45,7 +45,7 @@ const agent: AgentInstanceView = {
   capabilities: ['agent.prompt'],
 }
 
-function harness() {
+function harness(options: { readonly resolveSharedFolder?: (resourceId: string) => { readonly mountPath?: string } | undefined } = {}) {
   const clock = new SystemClock()
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -79,6 +79,7 @@ function harness() {
     workTasks,
     executionGrants,
     routes,
+    ...(options.resolveSharedFolder === undefined ? {} : { resolveSharedFolder: options.resolveSharedFolder }),
   })
   const workspaceIdForTopic = (topic: import('@she/core').Topic) => workspaceService.workspaceIdForTopic(topic)
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
@@ -174,6 +175,31 @@ describe('WorkspaceService', () => {
     })
     await expect(workspaceService.update(created.id, { name: '   ' })).rejects.toThrow(/name must not be empty/)
     await expect(workspaceService.update('missing-workspace', { name: 'x' })).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('validates shared-folder roots through the broker resolver and exposes the resolved mountPath', async () => {
+    const shared = new Map<string, { readonly mountPath: string }>([
+      ['shared-ok', { mountPath: '/shared/shared-ok' }],
+    ])
+    const { workspaceService } = harness({ resolveSharedFolder: id => shared.get(id) })
+    const created = await workspaceService.create({
+      name: 'Shared Project',
+      root: { kind: 'shared-folder', resourceId: 'shared-ok' },
+    })
+    expect(await workspaceService.view(created)).toMatchObject({
+      root: { kind: 'shared-folder', resourceId: 'shared-ok' },
+      mountPath: '/shared/shared-ok',
+    })
+    await expect(workspaceService.create({
+      name: 'Missing Shared Project',
+      root: { kind: 'shared-folder', resourceId: 'shared-missing' },
+    })).rejects.toMatchObject({
+      code: 'not_found',
+      message: expect.stringContaining('shared folder resource not found'),
+    })
+    await expect(workspaceService.update(created.id, {
+      root: { kind: 'shared-folder', resourceId: 'shared-missing' },
+    })).rejects.toMatchObject({ code: 'not_found' })
   })
 
   it('derives one virtual Workspace per Topic, backfills all additive workspaceId fields, and reaches zero unexplained shadow diffs', async () => {

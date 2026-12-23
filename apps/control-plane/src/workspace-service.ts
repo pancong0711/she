@@ -31,6 +31,12 @@ export interface WorkspaceServiceDeps {
   readonly clock: Clock
   readonly ids?: IdGenerator
   readonly workspaces: WorkspaceRepository
+  /**
+   * Resolve a broker-managed shared-folder root. When present, Create/Update
+   * validates the resource exists and read views may include its mountPath.
+   */
+  readonly resolveSharedFolder?: (resourceId: string) =>
+    Promise<{ readonly mountPath?: string } | undefined> | { readonly mountPath?: string } | undefined
   readonly topics?: TopicRepository
   readonly sessions?: AgentSessionRepository
   readonly tasks?: TaskRepository
@@ -74,7 +80,10 @@ function normalizeRoot(root: WorkspaceRootView | null | undefined): Workspace['r
   throw new TopicManagementError('invalid_request', 'root.kind must be host-workspace or shared-folder')
 }
 
-export function workspaceView(workspace: Workspace): WorkspaceView {
+export function workspaceView(
+  workspace: Workspace,
+  extras: { readonly mountPath?: string } = {},
+): WorkspaceView {
   return {
     id: workspace.id,
     name: workspace.name,
@@ -84,6 +93,7 @@ export function workspaceView(workspace: Workspace): WorkspaceView {
         ? { kind: 'host-workspace' as const, grantId: workspace.root.grantId }
         : { kind: 'shared-folder' as const, resourceId: workspace.root.resourceId },
     }),
+    ...(extras.mountPath === undefined || extras.mountPath === '' ? {} : { mountPath: extras.mountPath }),
     ...(workspace.defaultAgentId === undefined ? {} : { defaultAgentId: workspace.defaultAgentId }),
     status: workspace.status,
     createdAt: workspace.createdAt,
@@ -102,10 +112,19 @@ export class WorkspaceService {
     return await this.deps.workspaces.listAll()
   }
 
+  private async assertSharedFolderRoot(root: Workspace['root'] | null | undefined): Promise<void> {
+    if (root?.kind !== 'shared-folder' || this.deps.resolveSharedFolder === undefined) return
+    const resolved = await this.deps.resolveSharedFolder(root.resourceId)
+    if (resolved === undefined) {
+      throw new TopicManagementError('not_found', `shared folder resource not found: ${root.resourceId}`)
+    }
+  }
+
   async create(input: CreateWorkspaceRequest, ownerPrincipalId?: string): Promise<Workspace> {
     const name = requiredText(input.name, 'name')
     const owner = optionalText(input.ownerPrincipalId) ?? optionalText(ownerPrincipalId) ?? 'local-owner'
     const root = normalizeRoot(input.root)
+    await this.assertSharedFolderRoot(root)
     const defaultAgentId = optionalText(input.defaultAgentId)
     const now = this.deps.clock.now()
     const id = this.deps.ids?.next('workspace') ?? `workspace-${String(now)}`
@@ -131,6 +150,7 @@ export class WorkspaceService {
     if (current === undefined) throw new TopicManagementError('not_found', `workspace not found: ${id}`)
     const name = input.name === undefined ? current.name : requiredText(input.name, 'name')
     const root = input.root === undefined ? current.root : normalizeRoot(input.root)
+    if (input.root !== undefined) await this.assertSharedFolderRoot(root)
     const defaultAgentId = input.defaultAgentId === undefined
       ? current.defaultAgentId
       : (optionalText(input.defaultAgentId ?? undefined))
@@ -150,6 +170,15 @@ export class WorkspaceService {
     }
     await this.deps.workspaces.save(updated)
     return updated
+  }
+
+  /** Resolve optional presentation data such as a shared-folder mount path. */
+  async view(workspace: Workspace): Promise<WorkspaceView> {
+    if (workspace.root?.kind !== 'shared-folder' || this.deps.resolveSharedFolder === undefined) {
+      return workspaceView(workspace)
+    }
+    const resolved = await Promise.resolve(this.deps.resolveSharedFolder(workspace.root.resourceId)).catch(() => undefined)
+    return workspaceView(workspace, resolved?.mountPath === undefined ? {} : { mountPath: resolved.mountPath })
   }
 
   /** Ensure the deterministic virtual Workspace derived from one legacy Topic exists. */

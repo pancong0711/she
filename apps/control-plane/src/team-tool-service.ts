@@ -1286,8 +1286,10 @@ export class TeamToolService {
     if (delegatedTopicId === undefined) {
       throw new TopicManagementError('conflict', 'delegation requires an inherited Topic label or a configured unfiled Topic')
     }
+    const inheritedWorkspaceId = parentTask?.workspaceId ?? actor.workspaceId
     const submitted = await taskServices.taskSubmission.submit({
       topicId: delegatedTopicId,
+      ...(inheritedWorkspaceId === undefined ? {} : { workspaceId: inheritedWorkspaceId }),
       request: requestText,
       ...(input.title === undefined ? {} : { title: input.title }),
       target: { kind: 'agent', agentId: worker.id },

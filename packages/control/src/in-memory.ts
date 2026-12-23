@@ -637,6 +637,13 @@ export class InMemoryTaskRepository implements TaskRepository {
       .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
   }
 
+  async listByStatuses(statuses: readonly Task['status'][]): Promise<readonly Task[]> {
+    const wanted = new Set(statuses)
+    return [...this.tasks.values()]
+      .filter(task => wanted.has(task.status))
+      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+  }
+
   async listAll(): Promise<readonly Task[]> {
     return [...this.tasks.values()].sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
   }

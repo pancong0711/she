@@ -47,8 +47,10 @@ export interface TeamToolActorContext {
   readonly promptId?: string
   /** Current SHE Task id when the tool is invoked from a task turn. */
   readonly taskId?: string
-  /** Current SHE Topic id when known. */
+  /** Current SHE Topic id when known; a tag only, never an authorization boundary. */
   readonly topicId?: string
+  /** Additive hard project/file scope when known. */
+  readonly workspaceId?: string
 }
 
 export interface TeamToolTeamContextView {

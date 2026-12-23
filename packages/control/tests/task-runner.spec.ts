@@ -251,7 +251,7 @@ describe('TaskRunner', () => {
     expect(result?.finalStatus).toBe('succeeded')
     expect(result?.task.agentSessionId).toBe(`session-${submitted.topic.id}`)
     expect(result?.agentEvents.map(event => event.event.kind)).toEqual(['text-delta', 'turn-end'])
-    expect(result?.topic.activeTaskId).toBeNull()
+    expect(result?.topic?.activeTaskId).toBeNull()
     expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
     expect(await requests.get(submitted.task.id)).toBeUndefined()
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()

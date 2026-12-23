@@ -210,6 +210,8 @@ export interface TaskRepository {
   findByIdempotencyKey(key: string): Promise<Task | undefined>
   listByTopic(topicId: TopicId): Promise<readonly Task[]>
   listByWorkspace?(workspaceId: WorkspaceId): Promise<readonly Task[]>
+  /** Optional status-filtered queue scan; avoids loading terminal history. */
+  listByStatuses?(statuses: readonly Task['status'][]): Promise<readonly Task[]>
   listAll(): Promise<readonly Task[]>
   /** Bounded newest-first task query used by API/page read models. */
   listPage(query: TaskListQuery): Promise<readonly Task[]>

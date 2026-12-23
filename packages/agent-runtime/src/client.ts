@@ -501,6 +501,7 @@ export class RuntimeHttpAdapter implements AgentAdapter {
         requestId: request.requestId,
         ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
         ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
+        ...(input.metadata?.workspaceId === undefined ? {} : { workspaceId: input.metadata.workspaceId }),
       })
       await this.client.replyToolRequest(input.sessionId, request.requestId, { ok: true, result })
     } catch (error) {

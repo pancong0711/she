@@ -32,6 +32,7 @@ import {
 } from '@she/core'
 import { TaskService, type TaskServiceDeps } from './task-service.js'
 import { TopicQueue, type TopicQueueDeps, type TopicQueueOptions } from './topic-queue.js'
+import { TaskQueue } from './task-queue.js'
 
 /** One task attachment materialized where the target Agent can read it. */
 export interface PreparedTaskAttachment {
@@ -59,7 +60,7 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   /** Single-adapter mode used by tests and legacy callers. */
   readonly agent?: AgentAdapter
   /** Per-task runtime resolution used by multi-agent workers. */
-  readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
+  readonly resolveAgent?: (task: Task, topic: Topic | undefined) => Promise<ResolvedTaskAgent>
   /** Durable SHE sessions; when present, tasks reuse/resume adapter sessions. */
   readonly sessions?: AgentSessionRepository
   /** Durable AgentRun records for proposal/result projections. */
@@ -115,7 +116,12 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
 }
 
 export interface RunNextInput {
-  readonly topicId: string
+  /**
+   * Legacy TopicQueue mode: restrict claims to one active Topic. Omit this
+   * field to use the global scope-based TaskQueue (v2), where Topic is only a
+   * tag snapshot and never gates execution.
+   */
+  readonly topicId?: string
   readonly ownerId: string
   readonly leaseTtlMs?: number
   readonly model?: AgentModelRef
@@ -127,10 +133,16 @@ export interface RunNextInput {
 
 export interface RunNextResult {
   readonly task: Task
-  readonly topic: Topic
+  /** Present when the legacy Topic row exists; never required in v2 mode. */
+  readonly topic: Topic | undefined
   readonly agentSession: AgentSessionRef | undefined
   readonly agentEvents: readonly AgentEventEnvelope[]
   readonly finalStatus: Task['status']
+}
+
+export interface TaskRunnerOptions extends TopicQueueOptions {
+  /** Serialize active non-read-only tasks that share a WorkspaceId. */
+  readonly workspaceWriteLock?: boolean
 }
 
 function toDomainError(error: unknown, code = 'agent_error'): DomainError {
@@ -170,13 +182,18 @@ export function taskAttachmentPromptContext(attachments: readonly PreparedTaskAt
 export class TaskRunner {
   private readonly taskService: TaskService
   private readonly queue: TopicQueue
+  private readonly taskQueue: TaskQueue
 
   constructor(
     private readonly deps: TaskRunnerDeps,
-    options: TopicQueueOptions = {},
+    options: TaskRunnerOptions = {},
   ) {
     this.taskService = new TaskService(deps)
     this.queue = new TopicQueue(deps, options)
+    this.taskQueue = new TaskQueue(deps, {
+      ...(options.defaultLeaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.defaultLeaseTtlMs }),
+      ...(options.workspaceWriteLock === undefined ? {} : { workspaceWriteLock: options.workspaceWriteLock }),
+    })
   }
 
   private async atomic<T>(fn: () => Promise<T>): Promise<T> {
@@ -188,18 +205,22 @@ export class TaskRunner {
    * Returns `undefined` when there is no claimable task.
    */
   async runNext(input: RunNextInput): Promise<RunNextResult | undefined> {
-    const claimed = await this.queue.claimNext({
-      ...input,
+    const queueOptions = {
+      ownerId: input.ownerId,
+      ...(input.leaseTtlMs === undefined ? {} : { leaseTtlMs: input.leaseTtlMs }),
       ...(this.deps.agentConcurrencyLimit === undefined ? {} : { agentConcurrencyLimit: this.deps.agentConcurrencyLimit }),
       ...(this.deps.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: this.deps.reserveAgentSlot }),
       ...(this.deps.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: this.deps.releaseAgentSlot }),
-    })
+    }
+    const claimed = input.topicId === undefined
+      ? await this.taskQueue.claimNext(queueOptions)
+      : await this.queue.claimNext({ ...queueOptions, topicId: input.topicId })
     if (claimed === undefined) return undefined
     input.onClaim?.(claimed.task)
 
     let agentSession: AgentSessionRef | undefined
     let agentEvents: readonly AgentEventEnvelope[] = []
-    let final: { readonly task: Task; readonly topic: Topic } | undefined
+    let final: { readonly task: Task; readonly topic: Topic | undefined } | undefined
     let heartbeatFailure: DomainError | undefined
     let executionAgentId: string | undefined
     let agentRun: AgentRun | undefined
@@ -259,6 +280,7 @@ export class TaskRunner {
           payload: {
             taskId: running.task.id,
             topicId: running.task.topicId,
+            ...(running.task.workspaceId === undefined ? {} : { workspaceId: running.task.workspaceId }),
             ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
             ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
             text: requestText,
@@ -577,13 +599,13 @@ export class TaskRunner {
     })
   }
 
-  private async resolveTaskAgent(task: Task, topic: Topic, input: RunNextInput): Promise<ResolvedTaskAgent> {
+  private async resolveTaskAgent(task: Task, topic: Topic | undefined, input: RunNextInput): Promise<ResolvedTaskAgent> {
     if (this.deps.resolveAgent !== undefined) return await this.deps.resolveAgent(task, topic)
     if (this.deps.agent === undefined) throw new Error('task runner has neither agent nor resolveAgent')
     return {
       agent: this.deps.agent,
       agentId: task.agentId ?? this.deps.agent.descriptor.adapterId,
-      workspaceKey: topic.workspaceKey,
+      workspaceKey: topic?.workspaceKey ?? task.workspaceId ?? 'default',
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
@@ -591,18 +613,21 @@ export class TaskRunner {
 
   private async prepareAgentSession(
     task: Task,
-    topic: Topic,
+    topic: Topic | undefined,
     runtime: ResolvedTaskAgent,
     input: RunNextInput,
   ): Promise<{ readonly ref: AgentSessionRef; readonly sheSessionId?: string }> {
     const sessions = this.deps.sessions
     const workspacePath = runtime.workspacePath ?? input.workspacePath
     const model = runtime.ignoreDefaultModel === true ? undefined : (runtime.model ?? input.model)
+    const workspaceKey = runtime.workspaceKey ?? topic?.workspaceKey ?? task.workspaceId ?? 'default'
     const workspace = {
-      key: runtime.workspaceKey ?? topic.workspaceKey,
+      key: workspaceKey,
       ...(workspacePath === undefined ? {} : { path: workspacePath }),
     }
-    const metadata = { taskId: task.id, topicId: topic.id }
+    // Topic is a tag snapshot; the task's topicId remains the durable tag even
+    // when the Topic row no longer exists in v2 queue mode.
+    const metadata = { taskId: task.id, topicId: topic?.id ?? task.topicId }
     const surfaceAgentId = runtime.agentId ?? task.agentId ?? runtime.agent.descriptor.adapterId
     const allowedTeamTools = this.deps.allowedTeamToolsForAgent === undefined
       ? undefined
@@ -612,7 +637,7 @@ export class TaskRunner {
       return {
         ref: await runtime.agent.createSession({
           adapterId: runtime.agent.descriptor.adapterId,
-          sessionKey: topic.id,
+          sessionKey: topic?.id ?? task.topicId,
           workspace,
           ...(model === undefined ? {} : { model }),
           ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
@@ -626,9 +651,16 @@ export class TaskRunner {
     if (task.agentSessionId !== null) {
       session = await sessions.get(task.agentSessionId)
       if (session === undefined) throw new Error(`agent session not found: ${task.agentSessionId}`)
-      if (session.topicId !== task.topicId) throw new Error(`agent session ${session.id} belongs to another topic`)
+      // Workspace is the hard scope; Topic is only a tag and no longer proves
+      // session ownership. Reject only a known cross-workspace mismatch.
+      if (session.workspaceId !== undefined && task.workspaceId !== undefined
+        && session.workspaceId !== task.workspaceId) {
+        throw new Error(`agent session ${session.id} belongs to another workspace`)
+      }
     } else if (task.sessionMode === 'reuse' || task.sessionMode === 'resume') {
-      const candidates = (await sessions.listByTopic(topic.id))
+      const candidates = (task.workspaceId !== undefined && sessions.listByWorkspace !== undefined
+        ? await sessions.listByWorkspace(task.workspaceId)
+        : await sessions.listByTopic(topic?.id ?? task.topicId))
         .filter(item => item.agentId === runtime.agentId && item.state !== 'closed')
         .sort((left, right) => right.updatedAt - left.updatedAt)
       session = candidates[0]
@@ -678,11 +710,12 @@ export class TaskRunner {
     const now = this.deps.clock.now()
     const created: AgentSession = {
       id: sheSessionId,
-      topicId: topic.id,
+      topicId: topic?.id ?? task.topicId,
+      ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
       agentId: runtime.agentId ?? runtime.agent.descriptor.adapterId,
       adapterId: runtime.agent.descriptor.adapterId,
       ...(runtime.sandboxName === undefined ? {} : { sandboxName: runtime.sandboxName }),
-      workspaceKey: runtime.workspaceKey ?? topic.workspaceKey,
+      workspaceKey,
       externalSessionId: ref.sessionId,
       state: 'busy',
       lastTaskId: task.id,
@@ -814,6 +847,7 @@ export class TaskRunner {
       ...(promptMetadata ?? {}),
       taskId: task.id,
       topicId: task.topicId,
+      ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
       agentSessionId: sheSessionId,
     }
     try {
@@ -847,6 +881,7 @@ export class TaskRunner {
             payload: {
               taskId: task.id,
               topicId: task.topicId,
+              ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
               ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
               event: envelope.event,
             },
@@ -890,7 +925,7 @@ export class TaskRunner {
     task: Task,
     error: DomainError,
     reason: string,
-  ): Promise<{ readonly task: Task; readonly topic: Topic }> {
+  ): Promise<{ readonly task: Task; readonly topic: Topic | undefined }> {
     return this.transitionRequired(task, 'failed', reason, { error })
   }
 
@@ -899,10 +934,10 @@ export class TaskRunner {
     to: TaskStatus,
     reason?: string,
     patch: TaskTransitionPatch = {},
-  ): Promise<{ readonly task: Task; readonly topic: Topic }> {
+  ): Promise<{ readonly task: Task; readonly topic: Topic | undefined }> {
     const result = await this.taskService.transitionTask(task, to, reason, patch)
     const topic = result.topic ?? await this.deps.topics.get(result.task.topicId)
-    if (topic === undefined) throw new Error(`topic ${result.task.topicId} is missing for task ${result.task.id}`)
+    // A missing Topic row is valid in v2: topicId is a tag snapshot only.
     return { task: result.task, topic }
   }
 }

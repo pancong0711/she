@@ -343,6 +343,7 @@ export class TaskService {
       payload: {
         taskId: next.id,
         topicId: next.topicId,
+        ...(next.workspaceId === undefined ? {} : { workspaceId: next.workspaceId }),
         from: task.status,
         to,
         ...(reason === undefined ? {} : { reason }),

@@ -534,6 +534,7 @@ export class TaskSubmissionService {
         payload: {
           taskId: submitted.task.id,
           topicId: submitted.task.topicId,
+          ...(submitted.task.workspaceId === undefined ? {} : { workspaceId: submitted.task.workspaceId }),
           requestedTarget: routing.requestedTarget,
           selectedAgentId: routing.selectedAgentId,
           ...(routing.selectedGroupId === undefined ? {} : { selectedGroupId: routing.selectedGroupId }),

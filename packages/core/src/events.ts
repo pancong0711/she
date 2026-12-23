@@ -24,6 +24,8 @@ export interface StoredEvent<TEvent extends DomainEvent = DomainEvent> {
 export interface TaskEnqueuedPayload {
   readonly taskId: string
   readonly topicId: string
+  /** Additive hard project/file scope. */
+  readonly workspaceId?: string
   readonly seq: number
   readonly priority: TaskPriority
   readonly queuePosition: number
@@ -33,6 +35,7 @@ export interface TaskEnqueuedPayload {
 export interface TaskStatusChangedPayload {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly from: TaskStatus
   readonly to: TaskStatus
   readonly reason?: string
@@ -120,6 +123,7 @@ export interface TopicHistoryClearedPayload {
 export interface TaskAgentEventPayload {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly agentSessionId?: string
   readonly event: AgentEvent
 }
@@ -127,6 +131,7 @@ export interface TaskAgentEventPayload {
 export interface TaskUserMessagePayload {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly agentSessionId?: string
   readonly agentId?: string
   readonly text: string
@@ -135,6 +140,7 @@ export interface TaskUserMessagePayload {
 export interface TaskInteractionRepliedPayload {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly agentSessionId?: string
   readonly interactionId: string
 }
@@ -142,6 +148,7 @@ export interface TaskInteractionRepliedPayload {
 export interface TaskWorkerSelectedPayload {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly requestedTarget:
     | { readonly kind: 'agent'; readonly agentId: string }
     | {

@@ -143,6 +143,7 @@ export class TopicMigrationDryRunService {
     const runtime = this.deps.runtimeDiagnostics?.() ?? {}
     const legacyTopicReads = runtime.legacy_topic_reads ?? 0
     const legacyQueueClaims = runtime.legacy_queue_claims ?? 0
+    const v2QueueClaims = runtime.v2_queue_claims ?? 0
 
     return {
       schema: 1,
@@ -171,6 +172,7 @@ export class TopicMigrationDryRunService {
         metric('legacy_topic_reads', legacyTopicReads, 'In-process reads through legacy Topic entry points since control-plane start.'),
         metric('missing_workspace_id', missingWorkspaceId, 'Session/Task/Schedule/Proposal/WorkTask/TaskExecutionGrant rows still needing workspaceId backfill.'),
         metric('legacy_queue_claims', legacyQueueClaims, 'Claims dispatched through the legacy per-Topic queue since control-plane start.'),
+        metric('v2_queue_claims', v2QueueClaims, 'Claims dispatched through the scope-based TaskQueue v2 since control-plane start.'),
         metric('legacy_topic_references', legacyTopicReferences, 'Stored records still carrying a Topic reference.'),
         metric('team_groups_without_topic', teamGroupsWithoutTopic, 'TeamGroups that no longer need a Topic after Phase 1 decoupling.'),
       ],

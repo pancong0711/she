@@ -46,6 +46,8 @@ export interface AgentHostToolInvocationContext {
   readonly requestId: string
   readonly taskId?: string
   readonly topicId?: string
+  /** Additive hard project/file scope; Topic is only a tag. */
+  readonly workspaceId?: string
 }
 
 /** Host-mediated tool handler passed to adapters that support in-process MCP tools. */

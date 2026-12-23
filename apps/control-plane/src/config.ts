@@ -46,6 +46,10 @@ export interface ControlPlaneConfig {
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
+  /** Legacy per-Topic queue or global scope-based TaskQueue v2. */
+  readonly workerQueueMode: 'legacy' | 'v2'
+  /** Serialize active non-read-only tasks that share a WorkspaceId. */
+  readonly workerWorkspaceWriteLock: boolean
   /** Loopback companion HTTP API used only for owner-triggered SHE updates. */
   readonly companionApiUrl?: string
   readonly agentDefaultConcurrency: number
@@ -132,6 +136,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
+  const workerQueueMode = env.SHE_QUEUE_MODE?.trim().toLowerCase() === 'legacy' ? 'legacy' as const : 'v2' as const
+  const workerWorkspaceWriteLock = env.SHE_QUEUE_WORKSPACE_LOCK !== '0'
   const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
   const agentMaxQueuedTasks = Number(env.SHE_AGENT_MAX_QUEUED_TASKS ?? 5)
   const agentMaxWaitingTasks = Number(env.SHE_AGENT_MAX_WAITING_TASKS ?? 50)
@@ -191,6 +197,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
+    workerQueueMode,
+    workerWorkspaceWriteLock,
     ...(env.SHE_COMPANION_API_URL?.trim() ? { companionApiUrl: env.SHE_COMPANION_API_URL.trim().replace(/\/+$/, '') } : {}),
     agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
       ? Math.min(agentDefaultConcurrency, 64)

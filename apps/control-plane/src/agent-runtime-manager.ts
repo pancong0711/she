@@ -335,6 +335,7 @@ export class AgentRuntimeManager {
               promptId: context.promptId,
               ...(context.taskId === undefined ? {} : { taskId: context.taskId }),
               ...(context.topicId === undefined ? {} : { topicId: context.topicId }),
+              ...(context.workspaceId === undefined ? {} : { workspaceId: context.workspaceId }),
             },
             toolName: request.toolName as import('@she/protocol').TeamToolName,
             input: request.input,

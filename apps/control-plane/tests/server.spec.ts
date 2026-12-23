@@ -530,18 +530,18 @@ describe('control-plane gateway event mapping', () => {
       cursor: 'evt:1', sequence: 1,
       event: {
         eventId: 'event-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt: 1,
-        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'hello' },
+        payload: { taskId: 'task-1', topicId: 'topic-1', workspaceId: 'workspace-1', agentSessionId: 'session-1', text: 'hello' },
       },
     } as StoredEvent<SheDomainEvent>)
     expect(user).toMatchObject({
-      type: 'task', event: { type: 'user.message', text: 'hello', agentSessionId: 'session-1' },
+      type: 'task', event: { type: 'user.message', text: 'hello', agentSessionId: 'session-1', workspaceId: 'workspace-1' },
     })
     const interaction = mapDomainEventToGateway({
       cursor: 'evt:2', sequence: 2,
       event: {
         eventId: 'event-interaction', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: 2,
         payload: {
-          taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1',
+          taskId: 'task-1', topicId: 'topic-1', workspaceId: 'workspace-1', agentSessionId: 'session-1',
           event: {
             kind: 'interaction-request', interactionId: 'frm-1', title: 'Confirm',
             fields: [{ key: 'q0', title: 'Continue?', type: 'select', required: true }],
@@ -552,7 +552,7 @@ describe('control-plane gateway event mapping', () => {
     expect(interaction).toMatchObject({
       type: 'task',
       event: {
-        type: 'interaction.requested', interactionId: 'frm-1', agentSessionId: 'session-1',
+        type: 'interaction.requested', interactionId: 'frm-1', agentSessionId: 'session-1', workspaceId: 'workspace-1',
         fields: [{ key: 'q0', type: 'select' }],
       },
     })

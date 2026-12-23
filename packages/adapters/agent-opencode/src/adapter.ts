@@ -309,6 +309,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
           requestId,
           ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
           ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
+          ...(input.metadata?.workspaceId === undefined ? {} : { workspaceId: input.metadata.workspaceId }),
         })
       })
       try {

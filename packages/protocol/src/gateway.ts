@@ -312,6 +312,8 @@ export interface GatewayTaskEventBase {
   readonly emittedAt: number
   readonly taskId: string
   readonly topicId: string
+  /** Additive hard project/file scope; Topic is only a tag. */
+  readonly workspaceId?: string
   /** Delivery scope metadata, when the host can resolve it. */
   readonly connectorId?: string
   readonly principalId?: string

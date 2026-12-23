@@ -58,7 +58,7 @@ const workerOffline: AgentInstanceView = {
 function actor(
   agentId: string,
   requestId: string,
-  extra: { readonly taskId?: string; readonly topicId?: string } = {},
+  extra: { readonly taskId?: string; readonly topicId?: string; readonly workspaceId?: string } = {},
 ): TeamToolActorContext {
   return {
     requestId,
@@ -765,6 +765,43 @@ describe('TeamToolService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+
+  it('inherits Workspace hard scope from the parent task or actor tool context', async () => {
+    const { service, groups, tasks, taskSubmission } = await setup()
+    const group = await groups.get('team-alpha')
+    const groupWithoutTopic = { ...group! }
+    delete (groupWithoutTopic as { topicId?: string }).topicId
+    await groups.save(groupWithoutTopic)
+
+    const fromActor = await service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-workspace-actor', { workspaceId: 'workspace-actor' }),
+      { teamId: 'team-alpha', workerAgentId: workerA.id, request: 'use actor workspace' },
+    ) as { task: { taskId: string } }
+    expect((await tasks.get(fromActor.task.taskId))?.workspaceId).toBe('workspace-actor')
+
+    const parent = await taskSubmission.submit({
+      request: 'coordinate in project workspace',
+      topicId: 'topic-alpha',
+      workspaceId: 'workspace-parent',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    await tasks.save({
+      ...(await tasks.get(parent.task.taskId))!,
+      teamGroupId: 'team-alpha',
+    })
+    const fromParent = await service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-workspace-parent', {
+        taskId: parent.task.taskId,
+        topicId: 'topic-alpha',
+        workspaceId: 'workspace-other-actor',
+      }),
+      { teamId: 'team-alpha', workerAgentId: workerA.id, request: 'inherit parent workspace' },
+    ) as { task: { taskId: string } }
+    expect((await tasks.get(fromParent.task.taskId))?.workspaceId).toBe('workspace-parent')
+  })
 
   it('uses the reserved unfiled Topic when delegation has neither parent nor TeamGroup Topic labels', async () => {
     const { service, groups, tasks, sessions } = await setup()

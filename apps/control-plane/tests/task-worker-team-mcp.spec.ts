@@ -121,6 +121,7 @@ describe('TaskWorker Team MCP actor context integration', () => {
     const submitted = await commands.submit({
       conversationKey: 'chat-team',
       workspaceKey: 'workspace-1',
+      workspaceId: 'workspace-team',
       request: 'delegate work to the team',
       agentId: 'worker-agent',
       createdByAgentId: 'coordinator-1',
@@ -137,6 +138,7 @@ describe('TaskWorker Team MCP actor context integration', () => {
           if (context.taskId !== undefined && context.topicId !== undefined) {
             const child = await commands.submit({
               topicId: context.topicId,
+              ...(context.workspaceId === undefined ? {} : { workspaceId: context.workspaceId }),
               request: 'delegated child task',
               agentId: 'worker-agent',
               parentTaskId: context.taskId,
@@ -184,15 +186,18 @@ describe('TaskWorker Team MCP actor context integration', () => {
     expect(backend.lastPrompt?.metadata).toMatchObject({
       taskId: submitted.task.id,
       topicId: submitted.topic.id,
+      workspaceId: 'workspace-team',
       agentSessionId: finalTask?.agentSessionId,
     })
     expect(hostToolContext).toMatchObject({
       agentId: 'worker-agent',
       taskId: submitted.task.id,
       topicId: submitted.topic.id,
+      workspaceId: 'workspace-team',
       sessionId: finalTask?.agentSessionId,
     })
     expect(childTask).toMatchObject({
+      workspaceId: 'workspace-team',
       parentTaskId: submitted.task.id,
       rootTaskId: submitted.task.id,
       coordinatorAgentId: 'coordinator-1',

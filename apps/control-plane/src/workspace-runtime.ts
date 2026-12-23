@@ -15,7 +15,7 @@ import type {
   WorkspaceRepository,
 } from '@she/core'
 import type { WorkspaceRouteHandlers } from './routes/workspaces.js'
-import { WorkspaceService, workspaceView, type WorkspaceBackfillResult } from './workspace-service.js'
+import { WorkspaceService, type WorkspaceBackfillResult } from './workspace-service.js'
 
 export interface WorkspaceRuntimeDeps {
   readonly clock: Clock
@@ -29,6 +29,8 @@ export interface WorkspaceRuntimeDeps {
   readonly workTasks: Pick<WorkTaskRepository, 'listAll' | 'save'>
   readonly executionGrants: Pick<TaskExecutionGrantRepository, 'listAll' | 'save'>
   readonly routes: Pick<ConversationRouteRepository, 'listAll' | 'save'>
+  /** Optional broker-backed shared-folder resolver for root validation/mountPath. */
+  readonly resolveSharedFolder?: ConstructorParameters<typeof WorkspaceService>[0]['resolveSharedFolder']
 }
 
 export interface WorkspaceRuntime {
@@ -54,6 +56,7 @@ export function createWorkspaceRuntime(deps: WorkspaceRuntimeDeps): WorkspaceRun
     workTasks: deps.workTasks,
     executionGrants: deps.executionGrants,
     routes: deps.routes,
+    ...(deps.resolveSharedFolder === undefined ? {} : { resolveSharedFolder: deps.resolveSharedFolder }),
   })
   return {
     service,
@@ -63,13 +66,13 @@ export function createWorkspaceRuntime(deps: WorkspaceRuntimeDeps): WorkspaceRun
       return topic === undefined ? undefined : await service.workspaceIdForTopic(topic)
     },
     routeHandlers: {
-      list: async () => (await service.list()).map(workspaceView),
+      list: async () => await Promise.all((await service.list()).map(workspace => service.view(workspace))),
       get: async id => {
         const workspace = await service.get(id)
-        return workspace === undefined ? undefined : workspaceView(workspace)
+        return workspace === undefined ? undefined : await service.view(workspace)
       },
-      create: async input => workspaceView(await service.create(input)),
-      update: async (id, input) => workspaceView(await service.update(id, input)),
+      create: async input => await service.view(await service.create(input)),
+      update: async (id, input) => await service.view(await service.update(id, input)),
       migrationShadow: async () => await service.shadowReport(),
     },
     backfill: async () => await service.backfill(),

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   InMemoryEventStore,
   SequentialIdGenerator,
+  TaskQueue,
   TaskService,
   TopicQueue,
 } from '@she/control'
@@ -278,6 +279,86 @@ describe('SQLite store', () => {
     expect(await second.leases.get(claimed?.lease.id ?? '')).toBeUndefined()
     expect(await second.tasks.get(submitted.task.id)).toMatchObject({ status: 'needs_attention' })
     second.close()
+  })
+
+  it('claims tasks with TaskQueue v2 across reopen and keeps the workspace write lock durable', async () => {
+    const path = await databasePath()
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const first = SqliteStore.open(path)
+    const deps = {
+      clock,
+      ids,
+      topics: first.topics,
+      tasks: first.tasks,
+      artifacts: first.artifacts,
+      requests: first.requests,
+      events: first.events,
+      leases: first.leases,
+      unitOfWork: first,
+    }
+    const service = new TaskService(deps)
+    const submittedOne = await service.submit({
+      conversationKey: 'chat-v2-1', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'v2 write one', agentId: 'agent-a', agentSessionId: 'session-a', sessionMode: 'reuse',
+    })
+    const submittedTwo = await service.submit({
+      conversationKey: 'chat-v2-2', workspaceKey: 'workspace-1', workspaceId: 'workspace-shared',
+      request: 'v2 write two', agentId: 'agent-b', agentSessionId: 'session-b', sessionMode: 'reuse',
+    })
+    const queue = new TaskQueue(deps, { defaultLeaseTtlMs: 100 })
+    const claimed = await queue.claimNext({ ownerId: 'worker-1' })
+    expect(claimed?.task.id).toBe(submittedOne.task.id)
+    expect(await queue.claimNext({ ownerId: 'worker-2' })).toBeUndefined()
+    first.close()
+
+    const second = SqliteStore.open(path)
+    clock.advance(101)
+    const reopened = {
+      clock,
+      ids,
+      topics: second.topics,
+      tasks: second.tasks,
+      artifacts: second.artifacts,
+      requests: second.requests,
+      events: second.events,
+      leases: second.leases,
+      unitOfWork: second,
+    }
+    const recovered = await new TaskQueue(reopened, { defaultLeaseTtlMs: 100 }).recoverExpiredLeases()
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]?.task?.status).toBe('needs_attention')
+    expect(await second.tasks.get(submittedTwo.task.id)).toMatchObject({ status: 'queued' })
+    expect((await new TaskQueue(reopened).claimNext({ ownerId: 'worker-3' }))?.task.id).toBe(submittedTwo.task.id)
+    second.close()
+  })
+
+  it('rolls back TaskQueue v2 claims when lease persistence fails', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const taskService = new TaskService({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, unitOfWork: store,
+    })
+    const submitted = await taskService.submit({
+      conversationKey: 'queue-v2-tx', workspaceKey: 'workspace', request: 'claim atomically',
+    })
+    const failingLeases = {
+      get: store.leases.get.bind(store.leases),
+      findByTaskId: store.leases.findByTaskId.bind(store.leases),
+      listExpired: store.leases.listExpired.bind(store.leases),
+      save: async (): Promise<void> => { throw new Error('lease write failed') },
+      delete: store.leases.delete.bind(store.leases),
+    }
+    const queue = new TaskQueue({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, leases: failingLeases, unitOfWork: store,
+    })
+    await expect(queue.claimNext({ ownerId: 'worker-tx' })).rejects.toThrow('lease write failed')
+    expect(await store.tasks.get(submitted.task.id)).toMatchObject({ status: 'queued' })
+    store.close()
   })
 
   it('persists artifacts and keeps event cursor ordering', async () => {
