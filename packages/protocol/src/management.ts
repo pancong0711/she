@@ -8,6 +8,40 @@ import type { ModelProxyApiProtocol, ModelProxyAuthMode, SandboxSpec, SandboxVie
 export type TopicStatusView = 'active' | 'paused' | 'archived'
 export type AgentSessionStateView = 'starting' | 'ready' | 'busy' | 'idle' | 'failed' | 'closed'
 
+/** Active host-side turn metadata exposed by `/v1/runtime/activity` and `/status`. */
+export interface RuntimeTurnView {
+  readonly turnId: string
+  readonly agentId: string
+  readonly sessionId?: string
+  readonly taskId?: string
+  readonly source: 'task' | 'mailbox' | 'other'
+  readonly startedAt: number
+  readonly lastEventAt: number
+  readonly holdingAgentSlot?: boolean
+  readonly forcedRelease?: boolean
+}
+
+/** Active durable wait metadata (reply/approval/resource/job). */
+export interface RuntimeWaitView {
+  readonly waitId: string
+  readonly taskId: string
+  readonly agentId: string
+  readonly agentSessionId?: string
+  readonly kind: 'reply' | 'approval' | 'resource' | 'job'
+  readonly status: 'active' | 'resolved' | 'expired' | 'cancelled'
+  readonly deadlineAt?: number
+  readonly sessionOccupied: boolean
+  readonly reason?: string
+}
+
+export interface RuntimeActivityView {
+  readonly schema: 1
+  readonly generatedAt: number
+  readonly activeTurns: readonly RuntimeTurnView[]
+  readonly activeWaits: readonly RuntimeWaitView[]
+  readonly mailboxActiveSessionIds: readonly string[]
+}
+
 export interface TopicSummaryView {
   readonly id: string
   readonly title: string

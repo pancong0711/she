@@ -35,6 +35,7 @@ import type {
   GatewaySnapshot,
   GatewayTaskSnapshot,
   RetryTaskRequest,
+  RuntimeActivityView,
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleView,
@@ -325,6 +326,10 @@ export async function loadAgentSessions(
 
 export async function submitTaskToTarget(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
   return await mutateResult<SubmitTaskResponse>('POST', '/v1/tasks', input)
+}
+
+export async function loadRuntimeActivity(signal?: AbortSignal): Promise<RuntimeActivityView> {
+  return await getResult<RuntimeActivityView>('/v1/runtime/activity', signal)
 }
 
 export async function loadTaskDetail(taskId: string, signal?: AbortSignal): Promise<TaskDetailView> {

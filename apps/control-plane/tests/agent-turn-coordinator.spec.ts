@@ -111,6 +111,40 @@ describe('AgentTurnCoordinator', () => {
     expect(observed).toEqual(['s1-first-start', 's1-first-end', 's1-second-start'])
   })
 
+  it('force releases a stuck task turn lock and lets a replacement turn run without stale cleanup deleting it', async () => {
+    const coordinator = new AgentTurnCoordinator()
+    const observed: string[] = []
+    let releaseOld!: () => void
+    const oldGate = new Promise<void>(resolvePromise => { releaseOld = resolvePromise })
+    const old = coordinator.run('agent-a', async () => {
+      observed.push('old-start')
+      await oldGate
+      observed.push('old-end')
+    }, 1, { sessionId: 'session-stuck', taskId: 'task-old', source: 'task' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(coordinator.activeTurns()).toMatchObject([{
+      agentId: 'agent-a',
+      sessionId: 'session-stuck',
+      taskId: 'task-old',
+      source: 'task',
+      forcedRelease: false,
+      holdingAgentSlot: true,
+    }])
+    expect(coordinator.forceReleaseSession('session-stuck', { taskId: 'another-task' })).toBe(false)
+    expect(coordinator.forceReleaseTask('task-old')).toBe(true)
+    expect(coordinator.forceReleaseTask('task-old')).toBe(false)
+
+    await coordinator.run('agent-a', async () => {
+      observed.push('new-start')
+    }, 1, { sessionId: 'session-stuck', taskId: 'task-new', source: 'task' })
+    expect(observed).toEqual(['old-start', 'new-start'])
+
+    releaseOld()
+    await old
+    expect(coordinator.activeCount('agent-a')).toBe(0)
+    expect(coordinator.activeTurns()).toEqual([])
+  })
+
   it('allows the same agent to run different AgentSessions concurrently up to its limit', async () => {
     const coordinator = new AgentTurnCoordinator()
     const observed: string[] = []

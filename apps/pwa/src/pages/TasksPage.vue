@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { CommunicationMessageView, GatewayTaskSnapshot, TaskDetailView } from '../api'
+import type { CommunicationMessageView, GatewayTaskSnapshot, RuntimeActivityView, TaskDetailView } from '../api'
 import {
   artifactDownloadUrl,
   cancelTaskRequest,
   clarifyTaskRequest,
   loadCommunications,
   loadGatewayHealth,
+  loadRuntimeActivity,
   loadTaskDetail,
   loadTasks,
   retryTaskRequest,
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 }>()
 
 const tasks = ref<readonly GatewayTaskSnapshot[]>([])
+const runtimeActivity = ref<RuntimeActivityView | null>(null)
 const selected = ref<TaskDetailView | null>(null)
 const loading = ref(false)
 const online = ref(false)
@@ -69,12 +71,14 @@ async function refresh(silent = false): Promise<void> {
   if (!silent) loading.value = true
   if (!silent) error.value = ''
   try {
-    const [health, items] = await Promise.all([
+    const [health, items, runtime] = await Promise.all([
       loadGatewayHealth(),
       loadTasks({ limit: 200 }),
+      loadRuntimeActivity().catch(() => null),
     ])
     online.value = health.status === 'ok'
     tasks.value = items
+    runtimeActivity.value = runtime
     error.value = ''
   } catch (cause) {
     online.value = false
@@ -209,6 +213,39 @@ watch(() => props.initialTaskId, taskId => {
             <small>{{ lane.tasks.join(', ') }}</small>
           </div>
         </div>
+      </div>
+      <div v-if="runtimeActivity" class="card wide runtime-activity">
+        <div class="section-head">
+          <div>
+            <h3>Runtime activity</h3>
+            <p class="muted small-note">
+              {{ runtimeActivity.activeTurns.length }} active turn(s) ·
+              {{ runtimeActivity.activeWaits.length }} active durable wait(s) ·
+              {{ runtimeActivity.mailboxActiveSessionIds.length }} mailbox turn(s)
+            </p>
+          </div>
+          <span class="pill">checked {{ relativeTime(runtimeActivity.generatedAt) }}</span>
+        </div>
+        <p v-if="runtimeActivity.activeTurns.length === 0 && runtimeActivity.activeWaits.length === 0" class="muted">
+          当前没有活跃 turn 或等待；若 worker 空闲，新任务可立即执行。
+        </p>
+        <ul v-else class="muted small-note">
+          <li v-for="turn in runtimeActivity.activeTurns" :key="turn.turnId">
+            <span class="pill running">turn</span>
+            <code>{{ turn.turnId }}</code> · source <b>{{ turn.source }}</b>
+            · agent <code>{{ turn.agentId }}</code>
+            <template v-if="turn.taskId"> · task <code>{{ turn.taskId }}</code></template>
+            <template v-if="turn.sessionId"> · session <code>{{ turn.sessionId }}</code></template>
+            · started {{ relativeTime(turn.startedAt) }} · last event {{ relativeTime(turn.lastEventAt) }}
+          </li>
+          <li v-for="wait in runtimeActivity.activeWaits" :key="wait.waitId">
+            <span class="pill">{{ wait.kind }}</span>
+            <code>{{ wait.waitId }}</code> · task <code>{{ wait.taskId }}</code>
+            · agent <code>{{ wait.agentId }}</code> · {{ wait.status }}
+            <template v-if="wait.deadlineAt"> · deadline {{ new Date(wait.deadlineAt).toLocaleString() }}</template>
+            <template v-if="wait.reason"> · {{ wait.reason }}</template>
+          </li>
+        </ul>
       </div>
       <div class="support-table-wrap">
         <table class="support-table">

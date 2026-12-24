@@ -1585,6 +1585,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.materializationMaxAttempts).toBe(5)
     expect(defaults.materializationRetryDelayMs).toBe(5_000)
     expect(defaults.materializationPendingStaleMs).toBe(60_000)
+    expect(defaults.taskCancelGraceMs).toBe(10_000)
     expect(defaults.approvalActorMaxSkewMs).toBe(300_000)
     expect(defaults.approvalExpiryPollMs).toBe(5_000)
     expect(defaults.approvalGrantsPath).toBe('/srv/she/state/approval-grants.json')
@@ -1623,6 +1624,7 @@ describe('resolveControlPlaneConfig', () => {
       SHE_MATERIALIZATION_MAX_ATTEMPTS: '7',
       SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
       SHE_MATERIALIZATION_PENDING_STALE_MS: '120000',
+      SHE_TASK_CANCEL_GRACE_MS: '2500',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
@@ -1633,6 +1635,7 @@ describe('resolveControlPlaneConfig', () => {
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',
       approvalPrincipalId: 'pwa:owner',
+      taskCancelGraceMs: 2500,
       approvalActorSecretFile: '/run/secrets/approval-actor',
       approvalActorMaxSkewMs: 60_000,
       approvalExpiryPollMs: 0,
@@ -1868,6 +1871,65 @@ describe('resolveControlPlaneConfig', () => {
     expect(stopped.accepted).toBe(true)
     expect(await tasks.get(visible.task.id)).toMatchObject({ status: 'cancelled' })
     expect(await tasks.get(hidden.task.id)).toMatchObject({ status: 'queued' })
+  })
+
+  it('exposes active turns, durable waits and the cancel entry through /status', async () => {
+    let runtimeTaskId = ''
+    const { service, commands } = createService(undefined, {
+      runtimeActivity: async () => ({
+        schema: 1,
+        generatedAt: 1_700_000_000_000,
+        activeTurns: [{
+          turnId: 'turn-1',
+          agentId: 'worker-1',
+          sessionId: 'session-1',
+          taskId: runtimeTaskId,
+          source: 'task',
+          startedAt: 1_700_000_000_000,
+          lastEventAt: 1_700_000_000_500,
+          holdingAgentSlot: true,
+          forcedRelease: false,
+        }],
+        activeWaits: [{
+          waitId: 'wait-1',
+          taskId: runtimeTaskId,
+          agentId: 'worker-1',
+          agentSessionId: 'session-1',
+          kind: 'reply',
+          status: 'active',
+          deadlineAt: 1_700_000_300_000,
+          sessionOccupied: true,
+        }],
+        mailboxActiveSessionIds: ['session-mailbox'],
+      }),
+    })
+    const submitted = await commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'active runtime task',
+      agentId: 'worker-1',
+    })
+    runtimeTaskId = submitted.task.id
+    const bare = await service.command(createCommand('/status', 'req-runtime-status'))
+    const bareText = JSON.stringify(bare.commandResult)
+    expect(bare.accepted).toBe(true)
+    expect(bareText).toContain('Runtime activity')
+    expect(bareText).toContain('turn-1')
+    expect(bareText).toContain('wait-1')
+    expect(bareText).toContain('mailbox turn')
+    expect(bareText).toContain('deadline')
+
+    // Specific task status renders active turn, wait and cancel command using
+    // the same runtime facts; task id here is the real queued task.
+    const detail = await service.command(createCommand(`/status ${submitted.task.id}`, 'req-runtime-detail'))
+    const detailText = JSON.stringify(detail.commandResult)
+    expect(detail.accepted).toBe(true)
+    expect(detailText).toContain('Active turn')
+    expect(detailText).toContain('source task')
+    expect(detailText).toContain('Waiting')
+    expect(detailText).toContain('reply')
+    expect(detailText).toContain('deadline')
+    expect(detailText).toContain('Cancel')
+    expect(detailText).toContain(`/cancel ${submitted.task.id}`)
   })
 
   it('renders /session list for a Workspace-only route without requiring a Topic label', async () => {

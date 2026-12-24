@@ -78,7 +78,12 @@ export interface TaskRunnerDeps extends TaskServiceDeps {
   /** Durable Communication Log; task reports are appended here when present. */
   readonly communications?: CommunicationRepository
   /** Optional per-agent + per-AgentSession serialization shared with inbox delivery. */
-  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>
+  readonly runAgentTurn?: (
+    agentId: string,
+    fn: () => Promise<void>,
+    sessionId?: string,
+    context?: { readonly taskId?: string; readonly source?: 'task' | 'mailbox' | 'other' },
+  ) => Promise<void>
   /** Optional host-computed Team MCP tool allowlist for each runtime session. */
   readonly allowedTeamToolsForAgent?: (agentId: string) => Promise<readonly string[] | undefined> | readonly string[] | undefined
   /** Prompt used when a task is resumed after a durable wait was resolved. */
@@ -171,6 +176,13 @@ function sheErrorToDomainError(error: { readonly code: string; readonly message:
 }
 
 type TaskWatchdogCode = 'turn_timeout' | 'runtime_stalled'
+
+class TaskTurnAbortedError extends Error {
+  constructor() {
+    super('task turn aborted by host cancellation signal')
+    this.name = 'TaskTurnAbortedError'
+  }
+}
 
 class TaskWatchdogError extends Error {
   readonly code: TaskWatchdogCode
@@ -446,7 +458,10 @@ export class TaskRunner {
       }
       const sessionLockId = claimed.task.agentSessionId ?? undefined
       if (this.deps.runAgentTurn === undefined) await executeAgentTurn()
-      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn, sessionLockId)
+      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn, sessionLockId, {
+        taskId: claimed.task.id,
+        source: 'task',
+      })
     } catch (error) {
       const current = await this.deps.tasks.get(claimed.task.id)
       if (current !== undefined && !TASK_TERMINAL_STATUSES.has(current.status)) {
@@ -973,7 +988,7 @@ export class TaskRunner {
           startedAtMs,
           lastEventAtMs,
           requestWatchdogCancel,
-        })
+        }, signal)
         if (next.done === true) break
         lastEventAtMs = Date.now()
         const envelope = next.value
@@ -1032,7 +1047,12 @@ export class TaskRunner {
         }
       }
     } catch (error) {
-      if (error instanceof TaskWatchdogError) {
+      if (error instanceof TaskTurnAbortedError) {
+        // Cancellation is durably persisted before the signal is aborted.
+        // Stop awaiting an unresponsive runtime immediately; late output is
+        // fenced by the terminal task state and the host turn release.
+        turnEnd = { kind: 'turn-end', reason: 'cancelled', detail: 'task cancelled' }
+      } else if (error instanceof TaskWatchdogError) {
         failure = { code: error.code, message: error.message, retryable: true }
       } else {
         failure = toDomainError(error)
@@ -1055,7 +1075,9 @@ export class TaskRunner {
       readonly lastEventAtMs: number
       readonly requestWatchdogCancel: (code: TaskWatchdogCode) => void
     },
+    signal?: AbortSignal,
   ): Promise<IteratorResult<AgentEventEnvelope>> {
+    if (signal?.aborted === true) throw new TaskTurnAbortedError()
     const now = Date.now()
     const turnRemaining = timing.turnTimeoutMs === undefined
       ? undefined
@@ -1080,11 +1102,22 @@ export class TaskRunner {
     const waitMs = remaining.length === 0 ? undefined : Math.min(...remaining)
     return await new Promise<IteratorResult<AgentEventEnvelope>>((resolvePromise, rejectPromise) => {
       let settled = false
+      const cleanup = (): void => {
+        if (timer !== undefined) clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        rejectPromise(new TaskTurnAbortedError())
+      }
       const timer = waitMs === undefined
         ? undefined
         : setTimeout(() => {
             if (settled) return
             settled = true
+            cleanup()
             const code: TaskWatchdogCode = turnRemaining !== undefined
               && (idleRemaining === undefined || turnRemaining <= idleRemaining)
               ? 'turn_timeout'
@@ -1097,17 +1130,22 @@ export class TaskRunner {
                 : `agent produced no events for ${String(timing.noEventTimeoutMs)}ms`,
             ))
           }, Math.max(1, waitMs ?? 1))
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
       iterator.next().then(
         result => {
           if (settled) return
           settled = true
-          if (timer !== undefined) clearTimeout(timer)
+          cleanup()
           resolvePromise(result)
         },
         error => {
           if (settled) return
           settled = true
-          if (timer !== undefined) clearTimeout(timer)
+          cleanup()
           rejectPromise(error)
         },
       )

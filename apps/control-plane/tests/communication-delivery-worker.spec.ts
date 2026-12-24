@@ -309,6 +309,45 @@ describe('CommunicationDeliveryWorker', () => {
     }
   })
 
+  it('interrupts an in-flight mailbox turn through the host abort controller', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    agent.stall = true
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-interrupt', { attempt: 2 }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => { await fn() },
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(worker.activeTurnSessionIds()).toContain('she-session-1')
+      })
+      expect(agent.prompts[0]?.signal?.aborted).toBe(false)
+      expect(worker.interruptTurn('she-session-1', 'manual mailbox interrupt')).toBe(true)
+      expect(agent.prompts[0]?.signal?.aborted).toBe(true)
+      await waitFor(async () => {
+        const current = await communications.get('comm-interrupt')
+        expect(current?.state).toBe('dead-letter')
+        expect(current?.lastError).toContain('manual mailbox interrupt')
+      })
+      expect(worker.activeTurnSessionIds()).toEqual([])
+    } finally {
+      await worker.stop()
+    }
+  })
+
   it('dead-letters a report whose recipient session is missing', async () => {
     const clock = new SystemClock()
     const ids = new SequentialIdGenerator()

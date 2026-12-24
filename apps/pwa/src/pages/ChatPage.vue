@@ -21,6 +21,7 @@ import type {
 } from '../api'
 import {
   artifactDownloadUrl,
+  cancelTaskRequest,
   clearSessionHistory,
   createManagedWorkspace,
   loadAgentDiagnostics,
@@ -90,6 +91,7 @@ const input = ref('')
 const sending = ref(false)
 const error = ref('')
 const taskId = ref<string | null>(null)
+const cancelTaskBusy = ref(false)
 const artifacts = ref<readonly ArtifactListItem[]>([])
 const streamMessageId = ref<string | null>(null)
 const finalizedTaskId = ref<string | null>(null)
@@ -709,6 +711,21 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
+async function cancelActiveTask(): Promise<void> {
+  const active = taskId.value
+  if (active === null || cancelTaskBusy.value) return
+  cancelTaskBusy.value = true
+  error.value = ''
+  try {
+    await cancelTaskRequest(active, { reason: 'PWA chat cancel', cancelChildren: true })
+    append('system', `已请求取消任务 ${active}；等待 runtime 结束并释放会话。`, { taskId: active })
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    cancelTaskBusy.value = false
+  }
+}
+
 async function replyInteraction(message: ChatMessage, answer: Readonly<Record<string, string>>): Promise<void> {
   if (message.interaction === undefined || message.replyBusy === true || selectedSessionId.value === '') return
   message.replyBusy = true
@@ -1091,6 +1108,12 @@ onBeforeUnmount(() => eventAbortController?.abort())
         </a>
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
+      <div v-if="taskId" class="job-actions chat-active-task">
+        <span class="muted small-note">当前任务 <code>{{ taskId }}</code></span>
+        <button class="secondary" :disabled="cancelTaskBusy" @click="cancelActiveTask">
+          {{ cancelTaskBusy ? '取消中…' : '取消当前任务' }}
+        </button>
+      </div>
       <div class="chat-compose">
         <textarea v-model="input" rows="4" placeholder="描述要交给 agent 的工作…" @keydown.ctrl.enter.prevent="submit" @keydown.meta.enter.prevent="submit"></textarea>
         <button class="primary" :disabled="sending || input.trim() === ''" @click="submit">

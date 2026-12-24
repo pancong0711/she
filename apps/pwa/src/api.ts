@@ -74,6 +74,7 @@ export type {
   ClearTopicHistoryResultView,
   CreateScheduleRequest,
   RetryTaskRequest,
+  RuntimeActivityView,
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleTriggerView,

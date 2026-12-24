@@ -54,6 +54,7 @@ import type {
   RotateModelProxyCapabilityResult,
   PutConversationRouteRequest,
   RetryTaskRequest,
+  RuntimeActivityView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
@@ -296,6 +297,8 @@ export interface ControlPlaneServerOptions {
   readonly workerStatus?: () => Promise<GatewayWorkerHealth> | GatewayWorkerHealth
   readonly schedulerStatus?: () => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth
   readonly agentStatus?: () => Promise<AgentRuntimeStatus> | AgentRuntimeStatus
+  /** Active host turns/waits for `/status` and runtime diagnostics. */
+  readonly runtimeActivity?: () => Promise<RuntimeActivityView> | RuntimeActivityView
   readonly artifacts?: ArtifactRepository
   readonly artifactRoot?: string
   /** Host root for sandbox-published outbox artifacts. */
@@ -877,6 +880,7 @@ export class ControlPlaneServer {
   private readonly workerStatus: (() => Promise<GatewayWorkerHealth> | GatewayWorkerHealth) | undefined
   private readonly schedulerStatus: (() => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth) | undefined
   private readonly agentStatus: (() => Promise<AgentRuntimeStatus> | AgentRuntimeStatus) | undefined
+  private readonly runtimeActivity: (() => Promise<RuntimeActivityView> | RuntimeActivityView) | undefined
   private readonly artifacts: ArtifactRepository | undefined
   private readonly artifactRoot: string | undefined
   private readonly artifactFilesRoot: string | undefined
@@ -948,6 +952,7 @@ export class ControlPlaneServer {
     this.workerStatus = options.workerStatus
     this.schedulerStatus = options.schedulerStatus
     this.agentStatus = options.agentStatus
+    this.runtimeActivity = options.runtimeActivity
     this.artifacts = options.artifacts
     this.artifactRoot = options.artifactRoot
     this.artifactFilesRoot = options.artifactFilesRoot
@@ -1005,6 +1010,14 @@ export class ControlPlaneServer {
       const url = new URL(request.url ?? '/', 'http://localhost')
       if (auth.kind === 'connector' && !isConnectorGatewayEndpoint(request.method, url.pathname)) {
         jsonWrite(response, 403, resultErr(sheError('forbidden', 'connector token is limited to gateway endpoints')))
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/runtime/activity') {
+        if (this.runtimeActivity === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'runtime activity is not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.runtimeActivity()))
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/health') {

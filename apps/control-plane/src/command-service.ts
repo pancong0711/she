@@ -17,6 +17,7 @@ import type {
   GatewaySnapshot,
   GatewayTaskSnapshot,
   RenderIntent,
+  RuntimeActivityView,
   SheError,
   AgentModelOptionView,
   AgentModelRef,
@@ -210,6 +211,8 @@ export interface SheCommandServiceDeps {
   readonly tasks: TaskRepository
   readonly events: EventStore
   readonly clock: Clock
+  /** Active host turns/waits for `/status` diagnostics. */
+  readonly runtimeActivity?: () => Promise<RuntimeActivityView> | RuntimeActivityView
   /** Resolve a secretary target from the connector message. */
   readonly resolveMessageRoute?: (message: GatewayMessageEvent) => Promise<GatewayMessageRoute> | GatewayMessageRoute
   /** Resolve the same connector binding for write commands such as `/submit`. */
@@ -1283,6 +1286,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     access: GatewayAccessContext | undefined,
     route: GatewayMessageRoute,
   ): Promise<GatewayCommandResult> {
+    const runtime = this.deps.runtimeActivity === undefined
+      ? undefined
+      : await Promise.resolve(this.deps.runtimeActivity()).catch(() => undefined)
     if (taskId === '') {
       // Bare `/status` is intentionally functional: Feishu owners often use it
       // to inspect the current conversation instead of copying a long task id.
@@ -1313,6 +1319,20 @@ export class SheCommandService implements ControlPlaneHandlers {
                   secondary: `seq ${String(task.seq)} · priority ${task.priority} · risk ${task.risk}${task.agentId === undefined ? '' : ` · agent ${task.agentId}`}`,
                 })),
               }]),
+          ...(runtime === undefined
+            ? []
+            : [{
+                type: 'text' as const,
+                format: 'markdown' as const,
+                text: [
+                  `Runtime activity: ${String(runtime.activeTurns.length)} active turn(s), ${String(runtime.activeWaits.length)} active wait(s)${runtime.mailboxActiveSessionIds.length === 0 ? '' : `, ${String(runtime.mailboxActiveSessionIds.length)} mailbox turn(s)`}.`,
+                  ...runtime.activeTurns.slice(0, 8).map(turn =>
+                    `- turn ${turn.turnId} · task ${turn.taskId ?? '-'} · agent ${turn.agentId} · source ${turn.source} · started ${new Date(turn.startedAt).toISOString()} · last event ${new Date(turn.lastEventAt).toISOString()}`),
+                  ...runtime.activeWaits.slice(0, 8).map(wait =>
+                    `- wait ${wait.waitId} · ${wait.kind} · task ${wait.taskId} · ${wait.status}${wait.deadlineAt === undefined ? '' : ` · deadline ${new Date(wait.deadlineAt).toISOString()}`}${wait.reason === undefined ? '' : ` · ${wait.reason}`}`),
+                  ...(runtime.activeTurns.length === 0 && runtime.activeWaits.length === 0 ? ['- no active turns or durable waits'] : []),
+                ].join('\n'),
+              }]),
         ],
       }
       return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
@@ -1325,6 +1345,10 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (denied !== undefined) return this.error(requestId, renderId, 'forbidden', denied)
     const error = taskErrorOf(task)
     const title = task.title?.trim() || '未命名任务'
+    const activeTurn = runtime?.activeTurns.find(turn => turn.taskId === task.id)
+    const activeWait = runtime?.activeWaits.find(wait => wait.taskId === task.id)
+    const taskTerminal = task.status === 'succeeded' || task.status === 'failed'
+      || task.status === 'interrupted' || task.status === 'cancelled'
     const card: CardRenderIntent = {
       kind: 'card',
       renderId,
@@ -1344,6 +1368,19 @@ export class SheCommandService implements ControlPlaneHandlers {
             ...(task.rootTaskId === undefined ? [] : [{ label: 'Root task', value: task.rootTaskId }]),
             ...(task.agentId === undefined ? [] : [{ label: 'Agent', value: task.agentId }]),
             ...(task.agentSessionId === null ? [] : [{ label: 'Agent session', value: task.agentSessionId }]),
+            ...(activeTurn === undefined
+              ? []
+              : [{
+                  label: 'Active turn',
+                  value: `${activeTurn.turnId} · source ${activeTurn.source} · started ${new Date(activeTurn.startedAt).toISOString()} · last event ${new Date(activeTurn.lastEventAt).toISOString()}`,
+                }]),
+            ...(activeWait === undefined
+              ? []
+              : [{
+                  label: 'Waiting',
+                  value: `${activeWait.kind} · ${activeWait.status}${activeWait.deadlineAt === undefined ? '' : ` · deadline ${new Date(activeWait.deadlineAt).toISOString()}`}${activeWait.reason === undefined ? '' : ` · ${activeWait.reason}`}`,
+                }]),
+            ...(taskTerminal ? [] : [{ label: 'Cancel', value: `/cancel ${task.id}` }]),
             ...(error === undefined ? [] : [{ label: 'Error', value: `${error.code}: ${error.message}` }]),
           ],
         },

@@ -355,6 +355,13 @@ export interface AgentWorkChangedPayload {
   readonly limit: number
 }
 
+export interface AgentTurnForceReleasedPayload {
+  readonly taskId: string
+  readonly agentSessionId: string
+  readonly reason: string
+  readonly graceMs: number
+}
+
 export interface TeamLeadGrantChangedPayload {
   readonly grantId: string
   readonly scopeKind: 'conversation' | 'team' | 'task'
@@ -479,6 +486,7 @@ export type TeamLeadGrantEvent =
 export type AgentWorkEvent =
   | DomainEvent<'agent.work.started', AgentWorkChangedPayload>
   | DomainEvent<'agent.work.finished', AgentWorkChangedPayload>
+  | DomainEvent<'agent.turn.force_released', AgentTurnForceReleasedPayload>
 export type WorkerGrantEvent =
   | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
   | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>

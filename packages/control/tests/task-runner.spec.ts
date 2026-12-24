@@ -194,6 +194,7 @@ function createHarness(
     readonly turnTimeoutMs?: number
     readonly noEventTimeoutMs?: number
     readonly cancelTask?: import('@she/control').TaskRunnerDeps['cancelTask']
+    readonly signalForTask?: import('@she/control').TaskRunnerDeps['signalForTask']
   } = {},
 ) {
   const clock = new FixedClock(1_000)
@@ -253,6 +254,7 @@ function createHarness(
       ...(options.turnTimeoutMs === undefined ? {} : { turnTimeoutMs: options.turnTimeoutMs }),
       ...(options.noEventTimeoutMs === undefined ? {} : { noEventTimeoutMs: options.noEventTimeoutMs }),
       ...(options.cancelTask === undefined ? {} : { cancelTask: options.cancelTask }),
+      ...(options.signalForTask === undefined ? {} : { signalForTask: options.signalForTask }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -810,6 +812,30 @@ describe('TaskRunner', () => {
     })
     expect(cancelCalls).toEqual([`${submitted.task.id}:runtime_stalled`])
     expect(agent.cancelReasons).toContain('runtime_stalled')
+  })
+
+  it('releases an unresponsive prompt promptly when the host cancellation signal aborts', async () => {
+    const abort = new AbortController()
+    const { service, runner, tasks } = createHarness('stall', undefined, undefined, undefined, undefined, {
+      signalForTask: () => abort.signal,
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1', request: 'cancel me', agentId: 'fake',
+    })
+    const running = runner.runNext({ ownerId: 'worker-1' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 10))
+    await service.cancelTask(submitted.task.id, 'host cancel')
+    abort.abort('host cancelled')
+    const outcome = await Promise.race([
+      running,
+      new Promise<'timeout'>(resolvePromise => {
+        const timer = setTimeout(() => resolvePromise('timeout'), 250)
+        timer.unref()
+      }),
+    ])
+    expect(outcome).not.toBe('timeout')
+    expect((outcome as Awaited<typeof running>)?.finalStatus).toBe('cancelled')
+    expect(await tasks.get(submitted.task.id)).toMatchObject({ status: 'cancelled' })
   })
 
   it('fails a long-running turn via the hard turn timeout', async () => {

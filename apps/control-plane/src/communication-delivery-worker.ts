@@ -29,7 +29,12 @@ export interface CommunicationDeliveryWorkerOptions {
   readonly ids: IdGenerator
   readonly clock: Clock
   readonly resolveAgent: (agentId: string) => Promise<CommunicationDeliveryResolvedAgent>
-  readonly runAgentTurn: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>
+  readonly runAgentTurn: (
+    agentId: string,
+    fn: () => Promise<void>,
+    sessionId?: string,
+    context?: { readonly source?: 'task' | 'mailbox' | 'other'; readonly taskId?: string },
+  ) => Promise<void>
   readonly pollIntervalMs: number
   readonly claimTimeoutMs?: number
   /** Maximum ordinary inbox messages merged into one prompt. Default 20. */
@@ -186,6 +191,8 @@ interface PreparedSession {
  */
 export class CommunicationDeliveryWorker {
   private readonly controller = new AbortController()
+  /** In-flight mailbox turns keyed by SHE AgentSession id. */
+  private readonly activeTurnAborts = new Map<string, AbortController>()
   private readonly maxBatchSize: number
   private readonly batchWindowMs: number
   private loopPromise: Promise<void> | undefined
@@ -227,6 +234,19 @@ export class CommunicationDeliveryWorker {
       }),
     ])
     this.state = 'stopped'
+  }
+
+  /** Interrupt one in-flight mailbox turn without restarting its sandbox. */
+  interruptTurn(sessionId: string, reason = 'mailbox turn interrupted'): boolean {
+    const controller = this.activeTurnAborts.get(sessionId.trim())
+    if (controller === undefined || controller.signal.aborted) return false
+    controller.abort(new Error(reason))
+    return true
+  }
+
+  /** Session ids currently executing mailbox turns (runtime observability). */
+  activeTurnSessionIds(): readonly string[] {
+    return [...this.activeTurnAborts.keys()]
   }
 
   status(): CommunicationDeliveryStatusView {
@@ -349,7 +369,10 @@ export class CommunicationDeliveryWorker {
         if (ordinary.length > 0) {
           await this.deliverOrdinaryBatch(recipientAgentId, prepared.session, ordinary)
         }
-      }, sessionId)
+      }, sessionId, {
+        source: 'mailbox',
+        ...(group[0]?.correlation.taskId === undefined ? {} : { taskId: group[0].correlation.taskId }),
+      })
     }
     return processed
   }
@@ -522,9 +545,13 @@ export class CommunicationDeliveryWorker {
       readonly noEventTimeoutMs: number | undefined
       readonly startedAtMs: number
       readonly lastEventAtMs: number
-      readonly requestWatchdogCancel: (code: MailboxWatchdogCode) => void
+      readonly requestWatchdogCancel: (error: MailboxWatchdogError) => void
     },
+    signal?: AbortSignal,
   ): Promise<IteratorResult<AgentEventEnvelope>> {
+    if (signal?.aborted === true) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('mailbox turn aborted')
+    }
     const now = Date.now()
     const turnRemaining = timing.turnTimeoutMs === undefined
       ? undefined
@@ -538,39 +565,57 @@ export class CommunicationDeliveryWorker {
       const code: MailboxWatchdogCode = turnRemaining !== undefined && turnRemaining <= 0
         ? 'turn_timeout'
         : 'runtime_stalled'
-      timing.requestWatchdogCancel(code)
-      throw new MailboxWatchdogError(code, code === 'turn_timeout'
+      const error = new MailboxWatchdogError(code, code === 'turn_timeout'
         ? `turn_timeout: mailbox turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
         : `runtime_stalled: mailbox turn produced no events for ${String(timing.noEventTimeoutMs)}ms`)
+      timing.requestWatchdogCancel(error)
+      throw error
     }
     const waitMs = remaining.length === 0 ? undefined : Math.min(...remaining)
     return await new Promise<IteratorResult<AgentEventEnvelope>>((resolvePromise, rejectPromise) => {
       let settled = false
+      const cleanup = (): void => {
+        if (timer !== undefined) clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        rejectPromise(signal?.reason instanceof Error ? signal.reason : new Error('mailbox turn aborted'))
+      }
       const timer = waitMs === undefined
         ? undefined
         : setTimeout(() => {
             if (settled) return
             settled = true
+            cleanup()
             const code: MailboxWatchdogCode = turnRemaining !== undefined
               && (idleRemaining === undefined || turnRemaining <= idleRemaining)
               ? 'turn_timeout'
               : 'runtime_stalled'
-            timing.requestWatchdogCancel(code)
-            rejectPromise(new MailboxWatchdogError(code, code === 'turn_timeout'
+            const error = new MailboxWatchdogError(code, code === 'turn_timeout'
               ? `turn_timeout: mailbox turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
-              : `runtime_stalled: mailbox turn produced no events for ${String(timing.noEventTimeoutMs)}ms`))
+              : `runtime_stalled: mailbox turn produced no events for ${String(timing.noEventTimeoutMs)}ms`)
+            timing.requestWatchdogCancel(error)
+            rejectPromise(error)
           }, Math.max(1, waitMs ?? 1))
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
       iterator.next().then(
         result => {
           if (settled) return
           settled = true
-          if (timer !== undefined) clearTimeout(timer)
+          cleanup()
           resolvePromise(result)
         },
         error => {
           if (settled) return
           settled = true
-          if (timer !== undefined) clearTimeout(timer)
+          cleanup()
           rejectPromise(error)
         },
       )
@@ -676,6 +721,9 @@ export class CommunicationDeliveryWorker {
           ? reportMessage.payload.summary.trimStart().split('\n')[0]
           : `[task ${reportMessage.correlation.taskId ?? 'unknown'}]`
       let pendingReportHeader = reportHeader
+      const turnAbort = new AbortController()
+      this.activeTurnAborts.set(session.id, turnAbort)
+      const promptSignal = AbortSignal.any([this.controller.signal, turnAbort.signal])
       const promptIterator = runtime.agent.prompt({
         promptId: claimed.length === 1 && pendingPassive.length === 0
           ? `communication:${first.id}`
@@ -685,7 +733,7 @@ export class CommunicationDeliveryWorker {
         idempotencyKey: claimed.length === 1 && pendingPassive.length === 0
           ? first.idempotencyKey
           : `mailbox-batch:${first.id}:${claimed[claimed.length - 1]?.id ?? first.id}:${String(promptMessages.length)}`,
-        signal: this.controller.signal,
+        signal: promptSignal,
         metadata: {
           source: 'mailbox',
           communicationId: first.id,
@@ -708,10 +756,11 @@ export class CommunicationDeliveryWorker {
             noEventTimeoutMs,
             startedAtMs,
             lastEventAtMs,
-            requestWatchdogCancel: code => {
-              void runtime.agent.cancel(runtimeSessionId!, code).catch(() => undefined)
+            requestWatchdogCancel: error => {
+              turnAbort.abort(error)
+              void runtime.agent.cancel(runtimeSessionId!, error.code).catch(() => undefined)
             },
-          })
+          }, promptSignal)
           if (next.done === true) break
           lastEventAtMs = Date.now()
           const envelope = next.value
@@ -754,6 +803,7 @@ export class CommunicationDeliveryWorker {
         throw error
       } finally {
         clearInterval(heartbeat)
+        if (this.activeTurnAborts.get(session.id) === turnAbort) this.activeTurnAborts.delete(session.id)
         void promptIterator.return?.().catch(() => undefined)
       }
       const finishedAt = this.options.clock.now()

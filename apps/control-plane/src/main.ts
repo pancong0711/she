@@ -36,7 +36,7 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type AttachmentRef, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SharedWorkspaceView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type AttachmentRef, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type RuntimeActivityView, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SharedWorkspaceView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewaySystemUpdateStartResult, type GatewaySystemUpdateStatus, type GatewayTeamAgentGroupView } from './command-service.js'
@@ -460,9 +460,73 @@ async function main(): Promise<void> {
     pollIntervalMs: config.workerPollIntervalMs,
   })
   const agentTurnCoordinator = new AgentTurnCoordinator()
+  const forceReleaseTimers = new Map<string, NodeJS.Timeout>()
+  const scheduleForcedTurnRelease = (taskId: string, reason: string): void => {
+    const graceMs = config.taskCancelGraceMs
+    if (!Number.isFinite(graceMs) || graceMs <= 0) return
+    const existing = forceReleaseTimers.get(taskId)
+    if (existing !== undefined) clearTimeout(existing)
+    const timer = setTimeout(() => {
+      forceReleaseTimers.delete(taskId)
+      void (async () => {
+        const released = agentTurnCoordinator.forceReleaseTask(taskId)
+        if (!released) return
+        const task = await store.tasks.get(taskId).catch(() => undefined)
+        const sessionId = task?.agentSessionId ?? undefined
+        if (sessionId === undefined || sessionId === '') return
+        const session = await store.agentSessions.get(sessionId).catch(() => undefined)
+        if (session !== undefined && session.state !== 'closed') {
+          await store.agentSessions.save({
+            ...session,
+            state: 'idle',
+            updatedAt: clock.now(),
+            metadata: {
+              ...(session.metadata ?? {}),
+              recovery: 'turn_force_released_after_cancel',
+            },
+          }).catch(() => undefined)
+        }
+        await store.events.append([{
+          eventId: ids.next('event'),
+          aggregateType: 'agent_work',
+          aggregateId: sessionId,
+          type: 'agent.turn.force_released',
+          occurredAt: clock.now(),
+          payload: {
+            taskId,
+            agentSessionId: sessionId,
+            reason,
+            graceMs,
+          },
+        }]).catch(() => undefined)
+      })()
+    }, graceMs)
+    timer.unref?.()
+    forceReleaseTimers.set(taskId, timer)
+  }
   let worker: TaskWorker | undefined
   let communicationWorker: CommunicationDeliveryWorker | undefined
   let workerDisabledError: string | undefined
+  const runtimeActivity = async (): Promise<RuntimeActivityView> => {
+    const activeWaits = await store.taskWaits.list({ status: 'active', limit: 200 })
+    return {
+      schema: 1,
+      generatedAt: clock.now(),
+      activeTurns: agentTurnCoordinator.activeTurns(),
+      activeWaits: activeWaits.map(wait => ({
+        waitId: wait.id,
+        taskId: wait.taskId,
+        agentId: wait.agentId,
+        ...(wait.agentSessionId === null ? {} : { agentSessionId: wait.agentSessionId }),
+        kind: wait.kind,
+        status: wait.status,
+        sessionOccupied: wait.sessionOccupied,
+        ...(wait.deadlineAt === undefined ? {} : { deadlineAt: wait.deadlineAt }),
+        ...(wait.reason === undefined ? {} : { reason: wait.reason }),
+      })),
+      mailboxActiveSessionIds: communicationWorker?.activeTurnSessionIds() ?? [],
+    }
+  }
   const communicationDeliveryStatus = (): import('@she/protocol').CommunicationDeliveryStatusView =>
     communicationWorker?.status() ?? {
       state: 'disabled',
@@ -910,7 +974,16 @@ async function main(): Promise<void> {
         workspaceWriteLock: config.workerWorkspaceWriteLock,
         cancellations: taskCancellations,
         diagnostics: migrationDiagnostics,
-        runAgentTurn: async (agentId, fn, sessionId) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId), sessionId === undefined ? {} : { sessionId }),
+        runAgentTurn: async (agentId, fn, sessionId, context) => await agentTurnCoordinator.run(
+          agentId,
+          fn,
+          () => agentWorkScheduler.effectiveConcurrency(agentId),
+          {
+            ...(sessionId === undefined ? {} : { sessionId }),
+            ...(context?.taskId === undefined ? {} : { taskId: context.taskId }),
+            ...(context?.source === undefined ? {} : { source: context.source }),
+          },
+        ),
         allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         resolveResumePrompt: async task => await taskWaitService.resumePromptForTask(task.id),
         activeWaitForTask: async taskId => await taskWaitService.activeForTask(taskId),
@@ -1026,7 +1099,16 @@ async function main(): Promise<void> {
             ...(resolved.agentPreset === undefined ? {} : { agentPreset: resolved.agentPreset }),
           }
         },
-        runAgentTurn: async (agentId, fn, sessionId) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId), sessionId === undefined ? {} : { sessionId }),
+        runAgentTurn: async (agentId, fn, sessionId, context) => await agentTurnCoordinator.run(
+          agentId,
+          fn,
+          () => agentWorkScheduler.effectiveConcurrency(agentId),
+          {
+            ...(sessionId === undefined ? {} : { sessionId }),
+            ...(context?.taskId === undefined ? {} : { taskId: context.taskId }),
+            ...(context?.source === undefined ? {} : { source: context.source }),
+          },
+        ),
         isSessionBlocked: async sessionId => await taskWaitService.isSessionOccupied(sessionId),
         turnTimeoutMs: config.taskTurnTimeoutMs,
         noEventTimeoutMs: config.taskNoEventTimeoutMs,
@@ -1852,6 +1934,7 @@ async function main(): Promise<void> {
     clock,
     systemUpdate,
     mailbox,
+    runtimeActivity,
     topicTags: {
       show: async command => {
         const { route } = await topicTagContext(command)
@@ -2313,7 +2396,10 @@ async function main(): Promise<void> {
     communications: store.communications,
     ids,
     clock,
-    cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
+    cancelRunningTask: (taskId: string, reason: string) => {
+      taskCancellations.cancel(taskId, reason)
+      scheduleForcedTurnRelease(taskId, reason)
+    },
     cancelTaskWaits: async (taskId, reason) => { await taskWaitService.cancelForTask(taskId, reason) },
     unitOfWork: store,
   })
@@ -3230,6 +3316,7 @@ async function main(): Promise<void> {
     eventStore: store.events,
     clock,
     workerStatus,
+    runtimeActivity,
     schedulerStatus: () => {
       if (scheduler === undefined) return { enabled: false, leader: false, updatedAt: clock.now() }
       const status = scheduler.status()
@@ -3365,6 +3452,8 @@ async function main(): Promise<void> {
     forceExit.unref()
     try {
       approvalExpiryWorker.stop()
+      for (const timer of forceReleaseTimers.values()) clearTimeout(timer)
+      forceReleaseTimers.clear()
       clearInterval(eventRetentionTimer)
       clearInterval(taskWaitExpiryTimer)
       if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)

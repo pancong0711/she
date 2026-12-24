@@ -21,7 +21,12 @@ export interface TaskWorkerOptions {
   readonly workspaceWriteLock?: boolean
   readonly cancellations?: TaskCancellationRegistry
   /** Shared per-agent + per-AgentSession turn lock with inbox delivery. */
-  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>
+  readonly runAgentTurn?: (
+    agentId: string,
+    fn: () => Promise<void>,
+    sessionId?: string,
+    context?: { readonly source?: 'task' | 'mailbox' | 'other'; readonly taskId?: string },
+  ) => Promise<void>
   /** Optional host-computed Team MCP tool allowlist for each runtime session. */
   readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
