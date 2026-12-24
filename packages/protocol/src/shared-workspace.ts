@@ -85,3 +85,37 @@ export interface SharePersonalSharedFolderRequest {
   /** Allow stop/recreate/start of an idle running sandbox. Defaults to true. */
   readonly rebind?: boolean
 }
+
+/**
+ * Remove shared mounts from a sandbox without recreating its old image.
+ * The sandbox must be stopped (or `stopIfRunning` must be explicitly set);
+ * the old container is removed, persistent data is preserved, and the
+ * sandbox is marked `pendingRecreate` so it can never start stale mounts.
+ */
+export interface SharedWorkspacePolicyDetachRequest {
+  readonly agentId: string
+  /** Stop a running sandbox before policy detach. Defaults to false. */
+  readonly stopIfRunning?: boolean
+  /** Allow stopping a sandbox with active Agent work. Requires explicit confirmation. */
+  readonly force?: boolean
+}
+
+/** One sandbox blocking deletion of a shared workspace. */
+export interface SharedWorkspaceDeletionBlockerView {
+  readonly agentId: string
+  readonly sandboxName: string
+  readonly mode: SharedWorkspaceMountMode
+  readonly sandboxStatus: SandboxStatus
+  readonly pendingRecreate: boolean
+  readonly canPolicyDetach: boolean
+  readonly requiresStop: boolean
+  readonly activeWork: boolean
+  readonly detail?: string
+}
+
+/** Structured deletion precheck for a shared workspace. */
+export interface SharedWorkspaceDeletionView {
+  readonly resourceId: string
+  readonly deletable: boolean
+  readonly blockers: readonly SharedWorkspaceDeletionBlockerView[]
+}

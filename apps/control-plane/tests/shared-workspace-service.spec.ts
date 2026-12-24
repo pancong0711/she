@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type {
   AgentInstanceView,
   SandboxSharedMount,
+  SandboxSharedResourceDeletionView,
   SandboxSharedResourceView,
   SandboxSpec,
   SandboxView,
@@ -128,6 +129,44 @@ async function setup(input: {
     deleteSharedResource: async (id, options) => {
       calls.push(`resource-delete:${id}:${String(options?.purge === true)}`)
       resources.delete(id)
+    },
+    inspectSharedResourceDeletion: async (id): Promise<SandboxSharedResourceDeletionView> => ({
+      resourceId: id,
+      deletable: ![...sandboxes.values()].some(sandbox =>
+        sandbox.sharedMounts?.some(mount => mount.resourceId === id)),
+      blockers: [...sandboxes.values()].flatMap(sandbox => {
+        const mount = sandbox.sharedMounts?.find(item => item.resourceId === id)
+        if (mount === undefined) return []
+        const requiresStop = sandbox.status === 'running'
+        return [{
+          sandboxName: sandbox.name,
+          agentId: sandbox.agentId,
+          readOnly: mount.readOnly,
+          sandboxStatus: sandbox.status,
+          canPolicyDetach: !requiresStop,
+          requiresStop,
+          pendingRecreate: sandbox.pendingRecreate === true,
+          suggestedAction: requiresStop
+            ? 'stop_then_detach' as const
+            : 'policy_detach' as const,
+          detail: requiresStop ? 'sandbox is running' : 'sandbox is stopped',
+        }]
+      }),
+    }),
+    detachSharedMountsPolicyOnly: async (name, input) => {
+      calls.push(`policy-detach:${name}:${(input.resourceIds ?? []).join(',')}:${input.reason ?? ''}`)
+      const sandbox = sandboxes.get(name)
+      if (sandbox === undefined) throw new Error('not found')
+      const target = new Set(input.resourceIds ?? [])
+      const next = withMounts(sandbox, mountsOf(sandbox).filter(mount => !target.has(mount.resourceId)))
+      const pending: SandboxView = {
+        ...next,
+        status: 'pending',
+        pendingRecreate: true,
+        ...(input.reason === undefined ? {} : { pendingRecreateReason: input.reason }),
+      }
+      sandboxes.set(name, pending)
+      return pending
     },
     writeSharedResourceFile: async (id, input) => {
       calls.push(`file-write:${id}:${input.relativePath}`)
@@ -353,5 +392,57 @@ describe('SharedWorkspaceService', () => {
     await expect(ctx.service.bind('one-writer', 'agent-b', { mode: 'rw', rebind: true }))
       .rejects.toMatchObject({ code: 'conflict' })
     expect(ctx.calls).toEqual([])
+  })
+
+  it('plans deletion blockers and policy-detaches a stopped or explicitly stopped sandbox', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-a', 'sbx-a')],
+      sandboxes: [sandboxView('sbx-a', 'agent-a', { status: 'running' })],
+      sharedMounts: { 'sbx-a': [{ resourceId: 'release-me', readOnly: true }] },
+    })
+    await ctx.addResource('release-me')
+    ctx.setActive(true, 'active task task-release')
+
+    await expect(ctx.service.deletionPlan('release-me')).resolves.toMatchObject({
+      resourceId: 'release-me',
+      deletable: false,
+      blockers: [{
+        agentId: 'agent-a',
+        sandboxName: 'sbx-a',
+        sandboxStatus: 'running',
+        requiresStop: true,
+        canPolicyDetach: false,
+        activeWork: true,
+      }],
+    })
+    await expect(ctx.service.detachPolicy('release-me', { agentId: 'agent-a' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(ctx.service.detachPolicy('release-me', {
+      agentId: 'agent-a',
+      stopIfRunning: true,
+      force: false,
+    })).rejects.toMatchObject({ code: 'conflict' })
+    expect(ctx.calls).toEqual([])
+
+    ctx.setActive(false)
+    const view = await ctx.service.detachPolicy('release-me', {
+      agentId: 'agent-a',
+      stopIfRunning: true,
+    })
+    expect(view.bindings).toEqual([])
+    expect(ctx.calls).toEqual([
+      'stop:sbx-a',
+      'policy-detach:sbx-a:release-me:policy_detach_after_stop',
+    ])
+    expect(ctx.sandboxes.get('sbx-a')).toMatchObject({
+      status: 'pending',
+      pendingRecreate: true,
+    })
+    await expect(ctx.service.deletionPlan('release-me')).resolves.toMatchObject({
+      deletable: true,
+      blockers: [],
+    })
+    await ctx.service.delete('release-me', { purge: false })
+    expect(ctx.calls.at(-1)).toBe('resource-delete:release-me:false')
   })
 })

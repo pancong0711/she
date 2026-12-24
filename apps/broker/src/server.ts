@@ -241,6 +241,10 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(null))
           return
         }
+        if (parts.length === 4 && parts[3] === 'deletion-plan' && request.method === 'GET') {
+          jsonWrite(response, 200, resultOk(await this.service.inspectSharedResourceDeletion(resourceId)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'files' && request.method === 'POST') {
           const body = await readJson(request, this.maxInboxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.writeSharedResourceFile(
@@ -265,6 +269,14 @@ export class BrokerServer {
           const preserveData = url.searchParams.get('preserveData') !== 'false'
           await this.service.destroy(name, { preserveData })
           jsonWrite(response, 200, resultOk(null))
+          return
+        }
+        if (parts.length === 5 && parts[3] === 'shared-mounts' && parts[4] === 'detach' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.detachSharedMountsPolicyOnly(
+            name,
+            body as unknown as import('@she/protocol').SandboxSharedMountDetachRequest,
+          )))
           return
         }
         if (parts.length === 4 && parts[3] === 'stats' && request.method === 'GET') {
@@ -408,7 +420,7 @@ export class BrokerServer {
             error.message,
             {
               retryable: error.code === 'unavailable' || error.code === 'docker_failed',
-              details: { brokerCode: error.code },
+              details: { ...(error.details ?? {}), brokerCode: error.code },
             },
           ),
         })

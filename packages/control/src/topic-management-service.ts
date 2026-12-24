@@ -23,7 +23,7 @@ import type {
   UpdateTopicRequest,
 } from '@she/protocol'
 
-export type TopicManagementErrorCode = 'invalid_request' | 'not_found' | 'conflict' | 'forbidden' | 'invalid_transition'
+export type TopicManagementErrorCode = 'invalid_request' | 'not_found' | 'conflict' | 'forbidden' | 'invalid_transition' | 'unavailable'
 
 export class TopicManagementError extends Error {
   readonly code: TopicManagementErrorCode

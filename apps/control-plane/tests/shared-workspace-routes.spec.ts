@@ -3,8 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SheClientError } from '@she/client'
 import { InMemoryEventStore, TopicManagementError } from '@she/control'
-import type { CreateSharedWorkspaceRequest, SharedWorkspaceView, UpdateSharedWorkspaceBindingRequest } from '@she/protocol'
+import type {
+  CreateSharedWorkspaceRequest,
+  SharedWorkspaceDeletionView,
+  SharedWorkspaceView,
+  UpdateSharedWorkspaceBindingRequest,
+} from '@she/protocol'
 import { ControlPlaneServer, type SharedWorkspaceRouteHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -111,6 +117,27 @@ describe('shared workspace control-plane routes', () => {
         return view
       },
       delete: async (id, options) => { calls.push(`delete:${id}:${String(options.purge === true)}`) },
+      deletionPlan: async (id): Promise<SharedWorkspaceDeletionView> => {
+        calls.push(`deletion-plan:${id}`)
+        return {
+          resourceId: id,
+          deletable: false,
+          blockers: [{
+            agentId: 'agent-b',
+            sandboxName: 'sbx-b',
+            mode: 'ro',
+            sandboxStatus: 'stopped',
+            pendingRecreate: false,
+            canPolicyDetach: true,
+            requiresStop: false,
+            activeWork: false,
+          }],
+        }
+      },
+      detachPolicy: async (id, input) => {
+        calls.push(`detach-policy:${id}:${input.agentId}:${String(input.stopIfRunning === true)}:${String(input.force === true)}`)
+        return { ...view, bindings: [] }
+      },
       uploadFile: async (id, input) => {
         calls.push(`upload:${id}:${input.relativePath}:${String(input.bytes.byteLength)}`)
         return { resourceId: id, relativePath: input.relativePath, bytes: input.bytes.byteLength, sha256: '0'.repeat(64) }
@@ -150,6 +177,24 @@ describe('shared workspace control-plane routes', () => {
 
     const unbound = await jsonRequest(socketPath, 'DELETE', '/v1/shared-workspaces/team-shared/bindings/agent-b?rebind=true')
     expect(unbound.status).toBe(200)
+
+    const deletionPlan = await jsonRequest(socketPath, 'GET', '/v1/shared-workspaces/team-shared/deletion-plan')
+    expect(deletionPlan.status).toBe(200)
+    expect(deletionPlan.json).toMatchObject({
+      ok: true,
+      value: {
+        resourceId: 'team-shared',
+        deletable: false,
+        blockers: [{ agentId: 'agent-b', sandboxName: 'sbx-b', canPolicyDetach: true }],
+      },
+    })
+
+    const detached = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces/team-shared/detach-policy', {
+      agentId: 'agent-b',
+      stopIfRunning: true,
+    })
+    expect(detached.status).toBe(200)
+    expect(detached.json).toMatchObject({ ok: true, value: { bindings: [] } })
 
     const uploaded = await rawRequest(
       socketPath,
@@ -197,11 +242,52 @@ describe('shared workspace control-plane routes', () => {
       'create:team-shared:agent-a',
       'bind:team-shared:agent-b:ro:true',
       'unbind:team-shared:agent-b:true',
+      'deletion-plan:team-shared',
+      'detach-policy:team-shared:agent-b:true:false',
       'upload:team-shared:uploads/notes.txt:5',
       'share:team-shared:agent-c:true',
       'sync-team:team-alpha:true',
       'sync-team:team-alpha:false',
     ])
+  })
+
+  it('preserves structured shared-resource deletion blockers in HTTP conflict responses', async () => {
+    const socketPath = await setup({
+      list: async () => [],
+      get: async () => undefined,
+      create: async () => view,
+      delete: async () => {
+        throw new SheClientError('conflict', 'shared resource team-shared is still mounted by sbx-b', {
+          details: {
+            resourceId: 'team-shared',
+            blockers: [{
+              sandboxName: 'sbx-b',
+              agentId: 'agent-b',
+              sandboxStatus: 'stopped',
+              canPolicyDetach: true,
+              requiresStop: false,
+            }],
+          },
+        })
+      },
+      uploadFile: async () => { throw new TopicManagementError('not_found', 'not used') },
+      bind: async () => view,
+      unbind: async () => view,
+      sharePersonal: async () => view,
+    })
+
+    const conflict = await jsonRequest(socketPath, 'DELETE', '/v1/shared-workspaces/team-shared')
+    expect(conflict.status).toBe(409)
+    expect(conflict.json).toMatchObject({
+      ok: false,
+      error: {
+        code: 'conflict',
+        details: {
+          resourceId: 'team-shared',
+          blockers: [{ sandboxName: 'sbx-b', canPolicyDetach: true }],
+        },
+      },
+    })
   })
 
   it('maps domain conflicts to HTTP 409 and validates binding payloads', async () => {

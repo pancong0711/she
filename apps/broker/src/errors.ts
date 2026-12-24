@@ -13,11 +13,13 @@ export type BrokerErrorCode =
 
 export class BrokerError extends Error {
   readonly code: BrokerErrorCode
+  readonly details?: Readonly<Record<string, unknown>>
 
-  constructor(code: BrokerErrorCode, message: string) {
+  constructor(code: BrokerErrorCode, message: string, details?: Readonly<Record<string, unknown>>) {
     super(message)
     this.name = 'BrokerError'
     this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 

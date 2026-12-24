@@ -3,7 +3,9 @@
 import type {
   CreateSharedWorkspaceRequest,
   SharePersonalSharedFolderRequest,
+  SharedWorkspaceDeletionView,
   SharedWorkspaceFileView,
+  SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
   SyncTeamSharedFoldersRequest,
   TeamSharedFolderSyncView,
@@ -14,8 +16,11 @@ import { apiBase, getResult, invalidateQueries, localActionHeaders, mutateResult
 export type {
   CreateSharedWorkspaceRequest,
   SharedWorkspaceBindingView,
+  SharedWorkspaceDeletionBlockerView,
+  SharedWorkspaceDeletionView,
   SharedWorkspaceFileView,
   SharedWorkspaceMountMode,
+  SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
   SharePersonalSharedFolderRequest,
   SyncTeamSharedFoldersRequest,
@@ -35,6 +40,25 @@ export async function deleteSharedWorkspace(resourceId: string, purge = false): 
   await mutateResult<null>(
     'DELETE',
     `/v1/shared-workspaces/${encodeURIComponent(resourceId)}?purge=${String(purge)}`,
+  )
+}
+
+export async function getSharedWorkspaceDeletionPlan(
+  resourceId: string,
+): Promise<SharedWorkspaceDeletionView> {
+  return await getResult<SharedWorkspaceDeletionView>(
+    `/v1/shared-workspaces/${encodeURIComponent(resourceId)}/deletion-plan`,
+  )
+}
+
+export async function detachSharedWorkspacePolicy(
+  resourceId: string,
+  input: SharedWorkspacePolicyDetachRequest,
+): Promise<SharedWorkspaceView> {
+  return await mutateResult<SharedWorkspaceView>(
+    'POST',
+    `/v1/shared-workspaces/${encodeURIComponent(resourceId)}/detach-policy`,
+    input,
   )
 }
 

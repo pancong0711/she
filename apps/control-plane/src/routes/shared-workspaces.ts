@@ -4,7 +4,9 @@ import { sheError } from '@she/protocol'
 import type {
   CreateSharedWorkspaceRequest,
   SharePersonalSharedFolderRequest,
+  SharedWorkspaceDeletionView,
   SharedWorkspaceFileView,
+  SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
   SyncTeamSharedFoldersRequest,
   TeamSharedFolderSyncView,
@@ -19,6 +21,10 @@ export interface SharedWorkspaceRouteHandlers {
   get(resourceId: string): Promise<SharedWorkspaceView | undefined>
   create(input: CreateSharedWorkspaceRequest): Promise<SharedWorkspaceView>
   delete(resourceId: string, options: { readonly purge?: boolean }): Promise<void>
+  /** Structured deletion preflight with mount/status/active-work blockers. */
+  deletionPlan?(resourceId: string): Promise<SharedWorkspaceDeletionView>
+  /** Policy-only detach for one binding, optionally after stopping an idle running sandbox. */
+  detachPolicy?(resourceId: string, input: SharedWorkspacePolicyDetachRequest): Promise<SharedWorkspaceView>
   uploadFile(resourceId: string, input: { readonly relativePath: string; readonly bytes: Uint8Array }): Promise<SharedWorkspaceFileView>
   bind(resourceId: string, agentId: string, input: UpdateSharedWorkspaceBindingRequest): Promise<SharedWorkspaceView>
   unbind(resourceId: string, agentId: string, options: { readonly rebind?: boolean }): Promise<SharedWorkspaceView>
@@ -139,6 +145,49 @@ export async function handleSharedWorkspaceRoutes(
         teamGroupId,
         ...(body.rebind === undefined ? {} : { rebind: body.rebind }),
       })))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const deletionPlanMatch = /^\/v1\/shared-workspaces\/([^/]+)\/deletion-plan$/.exec(url.pathname)
+  if (deletionPlanMatch !== null && request.method === 'GET') {
+    if (handlers.deletionPlan === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'shared workspace deletion plan is not configured')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.deletionPlan(decodeURIComponent(deletionPlanMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const detachPolicyMatch = /^\/v1\/shared-workspaces\/([^/]+)\/detach-policy$/.exec(url.pathname)
+  if (detachPolicyMatch !== null && request.method === 'POST') {
+    if (handlers.detachPolicy === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'shared workspace policy detach is not configured')))
+      return true
+    }
+    try {
+      const body = record(await readJson())
+      const agentId = body === undefined ? undefined : optionalText(body.agentId)
+      if (body === undefined || agentId === null || agentId === undefined
+        || (body.stopIfRunning !== undefined && typeof body.stopIfRunning !== 'boolean')
+        || (body.force !== undefined && typeof body.force !== 'boolean')) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'detach-policy requires agentId and optional boolean stopIfRunning/force')))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(await handlers.detachPolicy(
+        decodeURIComponent(detachPolicyMatch[1] ?? ''),
+        {
+          agentId,
+          ...(body.stopIfRunning === undefined ? {} : { stopIfRunning: body.stopIfRunning }),
+          ...(body.force === undefined ? {} : { force: body.force }),
+        },
+      )))
     } catch (error) {
       writeError(error)
     }

@@ -4,12 +4,16 @@ import {
   bindSharedWorkspace,
   createSharedWorkspace,
   deleteSharedWorkspace,
+  detachSharedWorkspacePolicy,
+  getSharedWorkspaceDeletionPlan,
   loadSharedWorkspaces,
   sharePersonalSharedWorkspace,
   ensureTeamSharedSpace,
   unbindSharedWorkspace,
   uploadSharedWorkspaceFile,
   type SharedWorkspaceBindingView,
+  type SharedWorkspaceDeletionBlockerView,
+  type SharedWorkspaceDeletionView,
   type SharedWorkspaceMountMode,
   type SharedWorkspaceView,
 } from '../api/shared-workspaces.js'
@@ -40,6 +44,7 @@ const bindMode = ref<Record<string, SharedWorkspaceMountMode>>({})
 const rebind = ref<Record<string, boolean>>({})
 const uploadPath = ref<Record<string, string>>({})
 const uploadFile = ref<Record<string, File | undefined>>({})
+const deletionPlans = ref<Record<string, SharedWorkspaceDeletionView | undefined>>({})
 
 const mountedCount = computed(() => workspaces.value.reduce((sum, item) => sum + item.bindings.length, 0))
 const rwCount = computed(() => workspaces.value.reduce(
@@ -332,8 +337,82 @@ async function upload(workspace: SharedWorkspaceView): Promise<void> {
   }
 }
 
+async function refreshDeletionPlan(workspaceId: string): Promise<SharedWorkspaceDeletionView | undefined> {
+  try {
+    const plan = await getSharedWorkspaceDeletionPlan(workspaceId)
+    deletionPlans.value = { ...deletionPlans.value, [workspaceId]: plan }
+    return plan
+  } catch {
+    deletionPlans.value = { ...deletionPlans.value, [workspaceId]: undefined }
+    return undefined
+  }
+}
+
+function blockerForBinding(
+  workspace: SharedWorkspaceView,
+  binding: SharedWorkspaceBindingView,
+): SharedWorkspaceDeletionBlockerView {
+  return {
+    agentId: binding.agentId,
+    sandboxName: binding.sandboxName,
+    mode: binding.mode,
+    sandboxStatus: binding.sandboxStatus,
+    pendingRecreate: false,
+    canPolicyDetach: binding.sandboxStatus !== 'running',
+    requiresStop: binding.sandboxStatus === 'running',
+    activeWork: false,
+    detail: binding.sandboxStatus === 'running'
+      ? '运行中的 sandbox 需先停止后才能策略解除。'
+      : '仅移除策略挂载并删除旧容器，保留 sandbox 记录与数据，后续必须重建后才能启动。',
+  }
+}
+
+async function runPolicyDetach(
+  workspace: SharedWorkspaceView,
+  blocker: SharedWorkspaceDeletionBlockerView,
+): Promise<void> {
+  if (busy.value !== '') return
+  const stopWarning = blocker.requiresStop
+    ? `将先停止 sandbox ${blocker.sandboxName}，再仅解除 ${workspace.id} 的策略挂载并移除旧容器。\n\n`
+    : `将仅解除 ${workspace.id} 的策略挂载并移除 ${blocker.sandboxName} 的旧容器。\n\n`
+  const activeWarning = blocker.activeWork
+    ? `该 Agent 当前仍有活跃任务；继续将强制停止并中断其运行中工作。\n\n`
+    : ''
+  const warning = `${stopWarning}${activeWarning}sandbox 记录与持久数据会保留，并标记为待重建（pendingRecreate）；后续启动前必须重建。继续？`
+  if (!window.confirm(warning)) return
+  busy.value = workspace.id
+  error.value = ''
+  message.value = ''
+  try {
+    await detachSharedWorkspacePolicy(workspace.id, {
+      agentId: blocker.agentId,
+      ...(blocker.requiresStop ? { stopIfRunning: true } : {}),
+      ...(blocker.activeWork ? { force: true } : {}),
+    })
+    message.value = `已解除 ${blocker.agentId} 对 ${workspace.id} 的策略挂载；${blocker.sandboxName} 已标记待重建。`
+    await refresh()
+    await refreshDeletionPlan(workspace.id)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function detachBindingPolicy(workspace: SharedWorkspaceView, binding: SharedWorkspaceBindingView): Promise<void> {
+  const plan = await refreshDeletionPlan(workspace.id)
+  const blocker = plan?.blockers.find(item => item.agentId === binding.agentId)
+    ?? blockerForBinding(workspace, binding)
+  await runPolicyDetach(workspace, blocker)
+}
+
 async function remove(workspace: SharedWorkspaceView, purge: boolean): Promise<void> {
   if (busy.value !== '') return
+  const plan = await refreshDeletionPlan(workspace.id)
+  if (plan !== undefined && !plan.deletable) {
+    error.value = `共享工作区 ${workspace.id} 仍被 ${String(plan.blockers.length)} 个 sandbox 挂载；请先“解除”或“停止并策略解除”，再删除共享区。`
+    return
+  }
   const warning = purge
     ? `删除共享工作区 ${workspace.id} 并清空其目录？\n\n此操作不可恢复。`
     : `移除共享工作区 ${workspace.id} 的记录？\n\n保留宿主目录；后续可用同一 id 重新登记。`
@@ -347,6 +426,7 @@ async function remove(workspace: SharedWorkspaceView, purge: boolean): Promise<v
     await refresh()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+    await refreshDeletionPlan(workspace.id)
   } finally {
     busy.value = ''
   }
@@ -468,6 +548,12 @@ onMounted(refresh)
             </span>
             <span :class="['pill', binding.mode === 'rw' ? 'running' : '']">{{ binding.mode }}</span>
             <button class="secondary small" :disabled="busy === workspace.id" @click="unbind(workspace, binding)">解除</button>
+            <button
+              class="secondary small"
+              :disabled="busy === workspace.id"
+              title="不重建旧镜像，仅移除策略挂载与旧容器；sandbox 标记 pendingRecreate"
+              @click="detachBindingPolicy(workspace, binding)"
+            >策略解除</button>
           </div>
         </div>
 
@@ -539,6 +625,25 @@ onMounted(refresh)
           </button>
         </div>
 
+        <div v-if="deletionPlans[workspace.id] && !deletionPlans[workspace.id]?.deletable" class="deletion-blockers">
+          <strong>删除阻塞：{{ deletionPlans[workspace.id]?.blockers.length }} 个 sandbox 仍挂载此共享区</strong>
+          <p class="muted small-note">
+            “解除”会尝试正常重建；若旧镜像/策略导致重建失败，可使用“策略解除”：先停止 sandbox，仅移除策略挂载与旧容器，
+            保留记录和数据并标记 pendingRecreate。
+          </p>
+          <div v-for="blocker in deletionPlans[workspace.id]?.blockers ?? []" :key="`${blocker.sandboxName}:${blocker.agentId}`" class="binding-row">
+            <span>
+              <strong>{{ agentName(blocker.agentId) }}</strong>
+              <small>{{ blocker.sandboxName }} · {{ blocker.mode }} · {{ blocker.sandboxStatus }}<template v-if="blocker.pendingRecreate"> · pendingRecreate</template><template v-if="blocker.activeWork"> · 有活跃任务</template></small>
+              <small v-if="blocker.detail">{{ blocker.detail }}</small>
+            </span>
+            <button
+              class="secondary small danger"
+              :disabled="busy === workspace.id"
+              @click="runPolicyDetach(workspace, blocker)"
+            >{{ blocker.requiresStop ? '停止并策略解除' : '仅解除策略挂载' }}</button>
+          </div>
+        </div>
         <div class="shared-actions">
           <button class="secondary danger" :disabled="busy === workspace.id" @click="remove(workspace, false)">移除记录（保留目录）</button>
           <button class="secondary danger" :disabled="busy === workspace.id" @click="remove(workspace, true)">删除并清空目录</button>
@@ -576,6 +681,7 @@ onMounted(refresh)
 .sync-result-list li { overflow-wrap: anywhere; }
 .small { padding: 5px 9px; font-size: 12px; }
 .danger { border-color: #7f1d1d; color: #fca5a5; }
+.deletion-blockers { display: grid; gap: 8px; padding: 10px; border: 1px solid #7f1d1d88; border-radius: 10px; background: #450a0a33; }
 .success-text { color: #86efac; }
 .error-text { color: #fca5a5; }
 </style>

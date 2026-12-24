@@ -3124,6 +3124,8 @@ async function main(): Promise<void> {
       get: resourceId => sharedWorkspaceService.get(resourceId),
       create: input => sharedWorkspaceService.create(input),
       delete: (resourceId, options) => sharedWorkspaceService.delete(resourceId, options),
+      deletionPlan: resourceId => sharedWorkspaceService.deletionPlan(resourceId),
+      detachPolicy: (resourceId, input) => sharedWorkspaceService.detachPolicy(resourceId, input),
       uploadFile: (resourceId, input) => sharedWorkspaceService.uploadFile(resourceId, input),
       bind: (resourceId, agentId, input) => sharedWorkspaceService.bind(resourceId, agentId, input),
       unbind: (resourceId, agentId, options) => sharedWorkspaceService.unbind(resourceId, agentId, options),

@@ -40,6 +40,12 @@ export interface BrokerSandboxRecord {
   readonly modelProxyAgentConfig?: SandboxModelProxyAgentConfigView
   /** Resolved non-secret image identity and SHE recipe labels. */
   readonly agentImage?: SandboxAgentImageMetadataView
+  /**
+   * Set after a policy-only shared-mount detach removed the old container.
+   * The record and data remain, but no stale container may be started again.
+   */
+  readonly pendingRecreate?: boolean
+  readonly pendingRecreateReason?: string
 }
 
 export interface BrokerSharedResourceRecord {

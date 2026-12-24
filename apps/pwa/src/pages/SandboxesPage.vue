@@ -1683,6 +1683,11 @@ onBeforeUnmount(() => {
                 Model proxy 已解绑 API key；sandbox 在 Model Access 中重新分配 key 前不会获得模型访问。
               </p>
               <p v-if="sandbox.lastError" class="error-text small-note">Last container error: {{ sandbox.lastError }}</p>
+              <p v-if="sandbox.pendingRecreate" class="warn-text small-note">
+                待重建（pendingRecreate）：旧容器已在策略卸载后移除，sandbox 记录与持久数据保留。
+                请使用“用当前镜像重建容器”或应用设置完成重建后再启动；直接启动会被 broker 拒绝，避免旧容器引用已删除的共享目录。
+                <template v-if="sandbox.pendingRecreateReason">原因：{{ sandbox.pendingRecreateReason }}</template>
+              </p>
               <div v-if="sandboxDiagnosticsOpen[sandbox.name]" class="sandbox-audit-panel">
                 <div class="section-head">
                   <strong>Sandbox 诊断</strong>
@@ -1770,7 +1775,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="job-actions sandbox-lifecycle-actions">
-                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'start')">启动</button>
+                <button v-if="(sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown') && !sandbox.pendingRecreate" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'start')">启动</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'stop')">停止</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'restart')">重启</button>
                 <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxConvert(sandbox)">

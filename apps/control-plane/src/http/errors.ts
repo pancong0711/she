@@ -25,6 +25,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function errorDetails(error: unknown): Readonly<Record<string, unknown>> | undefined {
+  const details = (error as { readonly details?: unknown } | null | undefined)?.details
+  return typeof details === 'object' && details !== null && !Array.isArray(details)
+    ? details as Readonly<Record<string, unknown>>
+    : undefined
+}
+
 const CODE_STATUS: Readonly<Record<string, { readonly status: number; readonly sheCode: SheError['code']; readonly retryable?: boolean }>> = {
   invalid_request: { status: 400, sheCode: 'invalid_request' },
   not_found: { status: 404, sheCode: 'not_found' },
@@ -46,12 +53,17 @@ const CODE_STATUS: Readonly<Record<string, { readonly status: number; readonly s
 export function asSheError(error: unknown): SheError {
   if (error instanceof ControlPlaneHttpError) return error.error
   const mapped = domainErrorCode(error) === undefined ? undefined : CODE_STATUS[domainErrorCode(error)!]
+  const details = errorDetails(error)
   if (mapped !== undefined) {
     return sheError(mapped.sheCode, errorMessage(error), {
       retryable: mapped.retryable ?? false,
+      ...(details === undefined ? {} : { details }),
     })
   }
-  return sheError('internal', errorMessage(error), { retryable: false })
+  return sheError('internal', errorMessage(error), {
+    retryable: false,
+    ...(details === undefined ? {} : { details }),
+  })
 }
 
 /** Map domain service errors with a `code` property to HTTP status + gateway error. */
@@ -62,11 +74,19 @@ export function domainErrorToHttp(error: unknown): { status: number; error: SheE
   const code = domainErrorCode(error)
   const mapped = code === undefined ? undefined : CODE_STATUS[code]
   if (mapped !== undefined) {
+    const details = errorDetails(error)
     return {
       status: mapped.status,
       error: sheError(mapped.sheCode, errorMessage(error), {
         retryable: mapped.retryable ?? false,
-        ...(code === undefined || code === mapped.sheCode ? {} : { details: { domainCode: code } }),
+        ...(details === undefined && (code === undefined || code === mapped.sheCode)
+          ? {}
+          : {
+              details: {
+                ...(code === undefined || code === mapped.sheCode ? {} : { domainCode: code }),
+                ...(details ?? {}),
+              },
+            }),
       }),
     }
   }

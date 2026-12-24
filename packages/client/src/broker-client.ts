@@ -27,6 +27,8 @@ import type {
   SandboxOutboxFileTransferRequest,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
+  SandboxSharedMountDetachRequest,
+  SandboxSharedResourceDeletionView,
   SandboxSharedResourceFileWriteReceipt,
   SandboxSharedResourceFileWriteRequest,
   SandboxSharedResourcePublishReceipt,
@@ -229,6 +231,31 @@ export class SandboxBrokerClient {
         `/v1/shared-resources/${encodeURIComponent(id)}?purge=${String(options.purge === true)}`,
       ),
       'deleteSharedResource',
+    )
+  }
+
+  async inspectSharedResourceDeletion(id: string): Promise<SandboxSharedResourceDeletionView> {
+    return unwrapResult(
+      await this.requestJson<unknown>(
+        'GET',
+        `/v1/shared-resources/${encodeURIComponent(id)}/deletion-plan`,
+      ),
+      'inspectSharedResourceDeletion',
+    )
+  }
+
+  /** Remove shared mounts from a stopped sandbox policy and mark it pendingRecreate. */
+  async detachSharedMountsPolicyOnly(
+    name: string,
+    input: SandboxSharedMountDetachRequest = {},
+  ): Promise<SandboxView> {
+    return unwrapResult(
+      await this.requestJson<unknown>(
+        'POST',
+        `/v1/sandboxes/${encodeURIComponent(name)}/shared-mounts/detach`,
+        input,
+      ),
+      'detachSharedMountsPolicyOnly',
     )
   }
 

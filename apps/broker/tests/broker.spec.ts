@@ -1688,11 +1688,27 @@ describe('sandbox broker service', () => {
     await expect(client.logs('sbx-0001', 20)).resolves.toMatchObject({
       name: 'sbx-0001', lines: ['bootstrap failed', 'npm ERR! test failure'],
     })
-    expect((await client.stop('sbx-0001')).status).toBe('stopped')
-    expect((await client.start('sbx-0001')).status).toBe('running')
-    expect((await client.restart('sbx-0001')).status).toBe('running')
+    await expect(client.stop('sbx-0001')).resolves.toMatchObject({ status: 'stopped' })
+    await expect(client.start('sbx-0001')).resolves.toMatchObject({ status: 'running' })
+    await expect(client.restart('sbx-0001')).resolves.toMatchObject({ status: 'running' })
+
+    await client.createSharedResource({ id: 'shared-socket-policy' })
+    await client.create(sandboxSpec('sbx-0002', {
+      sharedMounts: [{ resourceId: 'shared-socket-policy', readOnly: true }],
+    }))
+    await expect(client.inspectSharedResourceDeletion('shared-socket-policy')).resolves.toMatchObject({
+      deletable: false,
+      blockers: [{ sandboxName: 'sbx-0002', requiresStop: true }],
+    })
+    await expect(client.stop('sbx-0002')).resolves.toMatchObject({ status: 'stopped' })
+    await expect(client.detachSharedMountsPolicyOnly('sbx-0002', {
+      resourceIds: ['shared-socket-policy'],
+      reason: 'socket_policy_detach',
+    })).resolves.toMatchObject({ pendingRecreate: true, status: 'pending' })
+    await expect(client.deleteSharedResource('shared-socket-policy')).resolves.toBeUndefined()
+    await expect(client.start('sbx-0002')).rejects.toMatchObject({ code: 'conflict' })
     await client.destroy('sbx-0001', { preserveData: true })
-    expect(await client.inspect('sbx-0001')).toBeUndefined()
+    await expect(client.inspect('sbx-0001')).resolves.toBeUndefined()
   })
   it('serves model-proxy rotate and health over the broker socket', async () => {
     const { dir, service, modelProxyProvisioner } = await harness()
@@ -2014,20 +2030,87 @@ describe('broker-managed shared resources', () => {
     })).rejects.toMatchObject({ code: 'forbidden' })
   })
 
-  it('refuses deletion while mounted and purges the directory after detach', async () => {
+  it('refuses deletion with structured blockers and purges the directory after detach', async () => {
     const { dir, service } = await harness()
     await service.createSharedResource({ id: 'shared-cleanup' })
     await service.create(sandboxSpec('sbx-cleanup-user', {
       sharedMounts: [{ resourceId: 'shared-cleanup', readOnly: true }],
     }))
     await expect(service.deleteSharedResource('shared-cleanup', { purge: true }))
-      .rejects.toMatchObject({ code: 'conflict' })
+      .rejects.toMatchObject({
+        code: 'conflict',
+        details: {
+          resourceId: 'shared-cleanup',
+          blockers: [{
+            sandboxName: 'sbx-cleanup-user',
+            agentId: 'opencode',
+            sandboxStatus: 'running',
+            requiresStop: true,
+            canPolicyDetach: false,
+            suggestedAction: 'stop_then_detach',
+          }],
+        },
+      })
 
     await service.stop('sbx-cleanup-user')
+    expect(await service.inspectSharedResourceDeletion('shared-cleanup')).toMatchObject({
+      resourceId: 'shared-cleanup',
+      deletable: false,
+      blockers: [{
+        sandboxName: 'sbx-cleanup-user',
+        sandboxStatus: 'stopped',
+        requiresStop: false,
+        canPolicyDetach: true,
+        suggestedAction: 'policy_detach',
+      }],
+    })
     await service.recreate('sbx-cleanup-user', { sharedMounts: [] })
     await service.deleteSharedResource('shared-cleanup', { purge: true })
     await expect(service.inspectSharedResource('shared-cleanup')).resolves.toBeUndefined()
     await expect(readFile(join(dir, 'shared', 'shared-cleanup', 'probe.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('policy-only detaches mounts from a stopped sandbox, blocks start, and clears pendingRecreate on recreate', async () => {
+    const { docker, service } = await harness()
+    await service.createSharedResource({ id: 'shared-policy' })
+    await service.create(sandboxSpec('sbx-policy-detach', {
+      sharedMounts: [{ resourceId: 'shared-policy', readOnly: true }],
+    }))
+
+    await expect(service.detachSharedMountsPolicyOnly('sbx-policy-detach', {
+      resourceIds: ['shared-policy'],
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await service.stop('sbx-policy-detach')
+    const detached = await service.detachSharedMountsPolicyOnly('sbx-policy-detach', {
+      resourceIds: ['shared-policy'],
+      reason: 'shared_resource_release',
+    })
+    expect(detached).toMatchObject({
+      name: 'sbx-policy-detach',
+      status: 'pending',
+      pendingRecreate: true,
+      pendingRecreateReason: 'shared_resource_release',
+    })
+    expect(detached.sharedMounts).toBeUndefined()
+    expect(docker.containers.has('she-sbx-policy-detach')).toBe(false)
+    await expect(service.inspectSharedResource('shared-policy')).resolves.toMatchObject({ mounts: [] })
+    await expect(service.start('sbx-policy-detach')).rejects.toMatchObject({
+      code: 'conflict',
+      details: { pendingRecreate: true, code: 'pending_recreate' },
+    })
+    await expect(service.restart('sbx-policy-detach')).rejects.toMatchObject({
+      code: 'conflict',
+      details: { pendingRecreate: true },
+    })
+
+    // A pending-recreate sandbox can be recreated, which clears the marker and
+    // restores a runnable container without resurrecting the detached mount.
+    const recreated = await service.recreate('sbx-policy-detach', { sharedMounts: [] })
+    expect(recreated.pendingRecreate).toBeUndefined()
+    expect(recreated.sharedMounts).toBeUndefined()
+    expect(recreated.status).toBe('stopped')
+    await expect(service.start('sbx-policy-detach')).resolves.toMatchObject({ status: 'running' })
   })
 })
 

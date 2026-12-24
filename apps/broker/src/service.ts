@@ -37,7 +37,10 @@ import type {
   SandboxInboxFileRequest,
   SandboxLogView,
   SandboxSharedMount,
+  SandboxSharedMountDetachRequest,
   SandboxSharedMountView,
+  SandboxSharedResourceDeleteBlocker,
+  SandboxSharedResourceDeletionView,
   SandboxSharedResourceFileWriteReceipt,
   SandboxSharedResourceFileWriteRequest,
   SandboxSharedResourcePublishReceipt,
@@ -796,6 +799,157 @@ export class SandboxBrokerService implements SandboxProvider {
     return record === undefined ? undefined : this.sharedResourceView(record)
   }
 
+  private async sharedResourceDeleteBlockers(
+    resourceId: string,
+  ): Promise<readonly SandboxSharedResourceDeleteBlocker[]> {
+    const mounted = this.registry.sandboxes.filter(sandbox =>
+      sandbox.spec.sharedMounts?.some(item => item.resourceId === resourceId))
+    return await Promise.all(mounted.map(async sandbox => {
+      const mount = sandbox.spec.sharedMounts!.find(item => item.resourceId === resourceId)!
+      const readOnly = mount.readOnly !== false
+      const inspect = sandbox.pendingRecreate
+        ? { state: 'missing' as const }
+        : await this.options.docker.inspect(sandbox.containerName)
+      const sandboxStatus = sandbox.pendingRecreate ? 'pending' as const : mapStatus(inspect)
+      const requiresStop = sandboxStatus === 'running'
+      const canPolicyDetach = sandboxStatus !== 'running'
+      const suggestedAction: SandboxSharedResourceDeleteBlocker['suggestedAction'] = sandboxStatus === 'running'
+        ? 'stop_then_detach'
+        : sandboxStatus === 'stopped' || sandboxStatus === 'pending'
+          ? 'policy_detach'
+          : 'unbind'
+      const detail = sandboxStatus === 'running'
+        ? 'sandbox is running; stop it (respecting active work), then policy-detach this mount'
+        : sandboxStatus === 'pending'
+          ? 'sandbox is waiting for recreate; its policy mount can be detached immediately'
+          : sandboxStatus === 'stopped'
+            ? 'sandbox is stopped; policy-detach removes the old container and marks pendingRecreate'
+            : `sandbox state is ${sandboxStatus}; detach the mount before deleting the resource`
+      return {
+        sandboxName: sandbox.name,
+        agentId: sandbox.agentId,
+        readOnly,
+        sandboxStatus,
+        canPolicyDetach,
+        requiresStop,
+        pendingRecreate: sandbox.pendingRecreate === true,
+        suggestedAction,
+        detail,
+      }
+    }))
+  }
+
+  async inspectSharedResourceDeletion(id: string): Promise<SandboxSharedResourceDeletionView> {
+    const normalized = assertSharedResourceId(id)
+    this.requireSharedResource(normalized)
+    const blockers = await this.sharedResourceDeleteBlockers(normalized)
+    return {
+      resourceId: normalized,
+      deletable: blockers.length === 0,
+      blockers,
+    }
+  }
+
+  /**
+   * Policy-only shared-mount detach for a stopped sandbox.
+   *
+   * Removes the selected policy mounts, deletes the old container so it can
+   * no longer keep physical bind mounts alive, preserves the sandbox record
+   * and all persistent data, and marks `pendingRecreate` so `start()` refuses
+   * to launch a stale container.
+   */
+  async detachSharedMountsPolicyOnly(
+    name: string,
+    input: SandboxSharedMountDetachRequest = {},
+  ): Promise<SandboxView> {
+    const normalizedName = assertSandboxName(name)
+    const record = this.requireRecord(normalizedName)
+    if (input === null || typeof input !== 'object') {
+      throw new BrokerError('invalid_request', 'shared mount detach input is required')
+    }
+    if (input.all !== undefined && typeof input.all !== 'boolean') {
+      throw new BrokerError('invalid_request', 'all must be a boolean')
+    }
+    if (input.resourceIds !== undefined && !Array.isArray(input.resourceIds)) {
+      throw new BrokerError('invalid_request', 'resourceIds must be an array')
+    }
+    if (input.reason !== undefined && typeof input.reason !== 'string') {
+      throw new BrokerError('invalid_request', 'reason must be a string')
+    }
+    const all = input.all === true
+    if (!all && (input.resourceIds === undefined || input.resourceIds.length === 0)) {
+      throw new BrokerError('invalid_request', 'resourceIds or all=true is required')
+    }
+    const currentMounts = record.spec.sharedMounts ?? []
+    const requestedIds = all
+      ? currentMounts.map(mount => mount.resourceId)
+      : [...new Set(input.resourceIds!.map(value => assertSharedResourceId(String(value))))]
+    if (requestedIds.length === 0) return await this.viewOf(record)
+    const target = new Set(requestedIds)
+    const removed = currentMounts.filter(mount => target.has(mount.resourceId)).map(mount => mount.resourceId)
+    if (removed.length === 0) return await this.viewOf(record)
+    const remaining = currentMounts.filter(mount => !target.has(mount.resourceId))
+    const inspect = await this.options.docker.inspect(record.containerName)
+    if (inspect.state === 'running') {
+      throw new BrokerError(
+        'conflict',
+        `stop sandbox before policy-only shared-mount detach: ${normalizedName}`,
+        {
+          sandboxName: normalizedName,
+          pendingRecreate: record.pendingRecreate === true,
+          resourceIds: removed,
+        },
+      )
+    }
+    if (inspect.state === 'unknown') {
+      throw new BrokerError('unavailable', `cannot inspect sandbox before policy detach: ${normalizedName}`)
+    }
+    // Remove the old stopped container first. `docker rm -f` is not called for
+    // a missing container so repeated/partial recovery remains idempotent.
+    if (inspect.state !== 'missing') {
+      await this.options.docker.removeContainer(record.containerName)
+    }
+    const now = this.now()
+    const reason = input.reason?.trim().slice(0, 200) || 'shared_mount_policy_detach'
+    const nextSpec: SandboxSpec = {
+      ...record.spec,
+      sharedMounts: remaining.map(mount => ({ resourceId: mount.resourceId, readOnly: mount.readOnly !== false })),
+    }
+    const nextRecord: BrokerSandboxRecord = {
+      ...record,
+      spec: nextSpec,
+      pendingRecreate: true,
+      pendingRecreateReason: reason,
+      updatedAt: now,
+    }
+    this.registry = {
+      ...this.registry,
+      sandboxes: this.registry.sandboxes.map(item => item.name === normalizedName ? nextRecord : item),
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
+    await writeFile(
+      record.paths.descriptor,
+      `${JSON.stringify({
+        schema: 1,
+        spec: nextSpec,
+        paths: record.paths,
+        pendingRecreate: true,
+        pendingRecreateReason: reason,
+      }, null, 2)}\n`,
+      { mode: 0o600 },
+    ).catch(() => undefined)
+    await this.audit.append('sandbox.shared_mounts_policy_detached', {
+      name: normalizedName,
+      resourceIds: removed,
+      remainingResourceIds: remaining.map(mount => mount.resourceId),
+      pendingRecreate: true,
+      containerRemoved: inspect.state !== 'missing',
+      reason,
+    }, now)
+    return await this.viewOf(nextRecord)
+  }
+
   async createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView> {
     if (input === null || typeof input !== 'object') throw new BrokerError('invalid_request', 'shared resource input is required')
     const id = input.id === undefined || String(input.id).trim() === ''
@@ -967,12 +1121,12 @@ export class SandboxBrokerService implements SandboxProvider {
     const normalized = assertSharedResourceId(id)
     const record = this.sharedResourceRecords().find(item => item.id === normalized)
     if (record === undefined) throw new BrokerError('not_found', `shared resource not found: ${normalized}`)
-    const mountedBy = this.registry.sandboxes.filter(sandbox =>
-      sandbox.spec.sharedMounts?.some(item => item.resourceId === normalized))
-    if (mountedBy.length > 0) {
+    const blockers = await this.sharedResourceDeleteBlockers(normalized)
+    if (blockers.length > 0) {
       throw new BrokerError(
         'conflict',
-        `shared resource ${normalized} is still mounted by: ${mountedBy.map(item => item.name).join(', ')}`,
+        `shared resource ${normalized} is still mounted by: ${blockers.map(item => item.sandboxName).join(', ')}`,
+        { resourceId: normalized, blockers },
       )
     }
     if (options.purge === true) await this.purgeSharedResourceDirectory(normalized)
@@ -2007,8 +2161,13 @@ export class SandboxBrokerService implements SandboxProvider {
 
       await writeFile(record.paths.descriptor, `${JSON.stringify({ schema: 1, spec: nextSpec, paths: record.paths }, null, 2)}\n`, { mode: 0o600 })
       const now = this.now()
+      const {
+        pendingRecreate: _clearedPendingRecreate,
+        pendingRecreateReason: _clearedPendingRecreateReason,
+        ...baseRecord
+      } = record
       const nextRecord: BrokerSandboxRecord = {
-        ...record,
+        ...baseRecord,
         image: nextSpec.image,
         spec: nextSpec,
         ...(resolvedAgentImage === undefined ? {} : { agentImage: resolvedAgentImage }),
@@ -2313,6 +2472,18 @@ export class SandboxBrokerService implements SandboxProvider {
 
   async start(name: string): Promise<SandboxView> {
     let record = this.requireRecord(name)
+    if (record.pendingRecreate === true) {
+      throw new BrokerError(
+        'conflict',
+        `sandbox ${name} is pending recreate after a policy-only shared-mount detach; recreate/apply settings before starting`,
+        {
+          sandboxName: name,
+          pendingRecreate: true,
+          code: 'pending_recreate',
+          ...(record.pendingRecreateReason === undefined ? {} : { reason: record.pendingRecreateReason }),
+        },
+      )
+    }
     if (isCredentialProxyMode(record.spec.networkMode)) {
       record = await this.ensureModelProxyCapability(record, 'sandbox-start')
       await this.ensureModelProxyTokenFile(record)
@@ -2343,6 +2514,18 @@ export class SandboxBrokerService implements SandboxProvider {
 
   async restart(name: string): Promise<SandboxView> {
     let record = this.requireRecord(name)
+    if (record.pendingRecreate === true) {
+      throw new BrokerError(
+        'conflict',
+        `sandbox ${name} is pending recreate after a policy-only shared-mount detach; recreate/apply settings before restarting`,
+        {
+          sandboxName: name,
+          pendingRecreate: true,
+          code: 'pending_recreate',
+          ...(record.pendingRecreateReason === undefined ? {} : { reason: record.pendingRecreateReason }),
+        },
+      )
+    }
     if (isCredentialProxyMode(record.spec.networkMode)) {
       record = await this.ensureModelProxyCapability(record, 'sandbox-restart')
       await this.ensureModelProxyTokenFile(record)
@@ -3271,7 +3454,13 @@ export class SandboxBrokerService implements SandboxProvider {
       role: record.role,
       ...(record.spec.agentRole === undefined ? {} : { agentRole: record.spec.agentRole }),
       agentId: record.agentId,
-      status: mapStatus(inspect),
+      status: record.pendingRecreate === true ? 'pending' : mapStatus(inspect),
+      ...(record.pendingRecreate === true
+        ? {
+            pendingRecreate: true,
+            ...(record.pendingRecreateReason === undefined ? {} : { pendingRecreateReason: record.pendingRecreateReason }),
+          }
+        : {}),
       networkMode: record.spec.networkMode,
       image: record.image,
       ...(record.agentImage?.imageDigest === undefined && record.agentImage?.imageId === undefined

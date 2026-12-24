@@ -164,6 +164,38 @@ export interface SandboxSharedMountView {
   readonly readOnly: boolean
 }
 
+/** Policy-only detach request for one stopped sandbox. Never starts a container. */
+export interface SandboxSharedMountDetachRequest {
+  /** Shared resource ids to remove. Omit when `all` is true. */
+  readonly resourceIds?: readonly string[]
+  /** Remove every shared mount from the sandbox policy. */
+  readonly all?: boolean
+  /** Optional non-secret operator reason retained in the audit log. */
+  readonly reason?: string
+}
+
+/** One mounted sandbox preventing direct shared-resource deletion. */
+export interface SandboxSharedResourceDeleteBlocker {
+  readonly sandboxName: string
+  readonly agentId: string
+  readonly readOnly: boolean
+  readonly sandboxStatus: SandboxStatus
+  /** True when the sandbox is already non-running and can be policy-detached immediately. */
+  readonly canPolicyDetach: boolean
+  /** True when the sandbox must be stopped before a policy-only detach can run. */
+  readonly requiresStop: boolean
+  readonly pendingRecreate: boolean
+  readonly suggestedAction: 'policy_detach' | 'stop_then_detach' | 'unbind'
+  readonly detail: string
+}
+
+/** Structured result of checking whether a shared resource can be removed. */
+export interface SandboxSharedResourceDeletionView {
+  readonly resourceId: string
+  readonly deletable: boolean
+  readonly blockers: readonly SandboxSharedResourceDeleteBlocker[]
+}
+
 /** API protocol a model-proxy Provider Route is known to speak. */
 export const MODEL_PROXY_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages'] as const
 export type ModelProxyApiProtocol = typeof MODEL_PROXY_API_PROTOCOLS[number]
@@ -420,6 +452,14 @@ export interface SandboxView {
   readonly imageDigest?: string
   /** Resolved non-secret identity/metadata of the container image. */
   readonly agentImage?: SandboxAgentImageMetadataView
+  /**
+   * The previous container was removed by a policy-only shared-mount detach.
+   * The sandbox record and persistent data remain, but `start()` must fail
+   * until the sandbox is recreated through the normal recreate/apply path.
+   */
+  readonly pendingRecreate?: boolean
+  /** Non-secret reason recorded when `pendingRecreate` was set. */
+  readonly pendingRecreateReason?: string
   readonly createdAt?: number
   readonly startedAt?: number
   readonly health?: 'ok' | 'degraded' | 'unknown'
@@ -786,6 +826,10 @@ export interface SandboxApi {
   writeSharedResourceFile(id: string, input: SandboxSharedResourceFileWriteRequest): Promise<SandboxSharedResourceFileWriteReceipt>
   publishOutboxFileToSharedResource(sourceName: string, input: SandboxSharedResourcePublishRequest): Promise<SandboxSharedResourcePublishReceipt>
   deleteSharedResource(id: string, options?: { readonly purge?: boolean }): Promise<void>
+  /** Structured preflight for shared-resource deletion blockers. */
+  inspectSharedResourceDeletion(id: string): Promise<SandboxSharedResourceDeletionView>
+  /** Remove shared mounts from a stopped sandbox policy, delete its old container, and mark pendingRecreate. */
+  detachSharedMountsPolicyOnly(name: string, input: SandboxSharedMountDetachRequest): Promise<SandboxView>
   start(name: string): Promise<SandboxView>
   stop(name: string): Promise<SandboxView>
   restart(name: string): Promise<SandboxView>

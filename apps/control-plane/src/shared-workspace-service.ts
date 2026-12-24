@@ -7,11 +7,16 @@ import type {
   AgentInstanceView,
   CreateSharedWorkspaceRequest,
   SandboxSharedMount,
+  SandboxSharedMountDetachRequest,
+  SandboxSharedResourceDeletionView,
   SandboxSharedResourceView,
   SandboxView,
   SharedWorkspaceBindingView,
+  SharedWorkspaceDeletionBlockerView,
+  SharedWorkspaceDeletionView,
   SharedWorkspaceFileView,
   SharedWorkspaceMountMode,
+  SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
   UpdateSharedWorkspaceBindingRequest,
 } from '@she/protocol'
@@ -28,7 +33,14 @@ export type SharedWorkspaceBroker = Pick<
   | 'stop'
   | 'recreate'
   | 'start'
->
+> & {
+  /** Optional for older test doubles; the production broker client provides both. */
+  readonly inspectSharedResourceDeletion?: (id: string) => Promise<SandboxSharedResourceDeletionView>
+  readonly detachSharedMountsPolicyOnly?: (
+    name: string,
+    input: SandboxSharedMountDetachRequest,
+  ) => Promise<SandboxView>
+}
 
 export interface SharedWorkspaceServiceDeps {
   readonly broker: SharedWorkspaceBroker
@@ -141,6 +153,160 @@ export class SharedWorkspaceService {
 
   async delete(resourceId: string, options: { readonly purge?: boolean } = {}): Promise<void> {
     await this.deps.broker.deleteSharedResource(resourceId, options)
+  }
+
+  /**
+   * Structured deletion preflight. The broker owns mount truth; the control
+   * plane adds active-work facts so UI/API callers can choose between normal
+   * unbind, stop-then-policy-detach, or deleting the sandbox itself.
+   */
+  async deletionPlan(resourceId: string): Promise<SharedWorkspaceDeletionView> {
+    const resource = await this.deps.broker.inspectSharedResource(resourceId)
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    const sandboxes = await this.deps.broker.list()
+    const sandboxByName = new Map(sandboxes.map(sandbox => [sandbox.name, sandbox]))
+    const rawBlockers: readonly {
+      readonly sandboxName?: string
+      readonly agentId?: string
+      readonly sandboxStatus?: SandboxView['status']
+      readonly requiresStop?: boolean
+      readonly canPolicyDetach?: boolean
+      readonly pendingRecreate?: boolean
+      readonly detail?: string
+      readonly readOnly?: boolean
+    }[] = this.deps.broker.inspectSharedResourceDeletion === undefined
+      ? resource.mounts.map(mount => {
+          const sandbox = sandboxByName.get(mount.sandboxName)
+          return {
+            sandboxName: mount.sandboxName,
+            agentId: mount.agentId,
+            readOnly: mount.readOnly,
+            ...(sandbox === undefined ? {} : { sandboxStatus: sandbox.status }),
+            pendingRecreate: sandbox?.pendingRecreate === true,
+          }
+        })
+      : (await this.deps.broker.inspectSharedResourceDeletion(resourceId)).blockers
+
+    const blockers: SharedWorkspaceDeletionBlockerView[] = await Promise.all(rawBlockers.map(async blocker => {
+      const sandboxName = blocker.sandboxName ?? 'unknown'
+      const agentId = blocker.agentId ?? 'unknown'
+      const sandbox = sandboxByName.get(sandboxName)
+      const sandboxStatus = blocker.sandboxStatus ?? sandbox?.status ?? 'unknown'
+      const pendingRecreate = blocker.pendingRecreate === true || sandbox?.pendingRecreate === true
+      const requiresStop = blocker.requiresStop ?? sandboxStatus === 'running'
+      const canPolicyDetach = blocker.canPolicyDetach ?? !requiresStop
+      let activeWork = false
+      let activeDetail: string | undefined
+      if (sandboxStatus === 'running') {
+        try {
+          const active = await this.deps.hasActiveAgentWork(agentId)
+          activeWork = active.active
+          activeDetail = active.detail
+        } catch {
+          activeWork = true
+          activeDetail = 'active-work probe failed closed'
+        }
+      }
+      const mount = resource.mounts.find(item => item.agentId === agentId && item.sandboxName === sandboxName)
+      const mode: SharedWorkspaceMountMode = blocker.readOnly === undefined
+        ? (mount?.readOnly === false ? 'rw' : 'ro')
+        : (blocker.readOnly ? 'ro' : 'rw')
+      const detail = blocker.detail
+        ?? (sandboxStatus === 'running'
+          ? `sandbox is running${activeDetail === undefined ? '' : ` (${activeDetail})`}; stop it, then policy-detach the mount`
+          : sandboxStatus === 'stopped'
+            ? 'sandbox is stopped; policy-detach removes the old container and marks pendingRecreate'
+            : pendingRecreate
+              ? 'sandbox is pending recreate; its policy mount can be detached immediately'
+              : `sandbox state is ${sandboxStatus}; detach the mount before deleting the resource`)
+      return {
+        agentId,
+        sandboxName,
+        mode,
+        sandboxStatus,
+        pendingRecreate,
+        canPolicyDetach,
+        requiresStop,
+        activeWork,
+        ...(detail === '' ? {} : { detail }),
+      }
+    }))
+    return {
+      resourceId: resource.id,
+      deletable: blockers.length === 0,
+      blockers,
+    }
+  }
+
+  /**
+   * Remove one shared-mount policy without recreating a stale image. A
+   * running sandbox must be stopped explicitly via `stopIfRunning`, and
+   * active Agent work requires `force` (which is recorded in broker audit).
+   */
+  async detachPolicy(
+    resourceId: string,
+    input: SharedWorkspacePolicyDetachRequest,
+  ): Promise<SharedWorkspaceView> {
+    if (input === null || typeof input !== 'object') {
+      throw new TopicManagementError('invalid_request', 'policy detach input is required')
+    }
+    const agentId = typeof input.agentId === 'string' ? input.agentId.trim() : ''
+    if (agentId === '') throw new TopicManagementError('invalid_request', 'agentId is required')
+    if (input.stopIfRunning !== undefined && typeof input.stopIfRunning !== 'boolean') {
+      throw new TopicManagementError('invalid_request', 'stopIfRunning must be a boolean')
+    }
+    if (input.force !== undefined && typeof input.force !== 'boolean') {
+      throw new TopicManagementError('invalid_request', 'force must be a boolean')
+    }
+    const detach = this.deps.broker.detachSharedMountsPolicyOnly
+    if (detach === undefined) {
+      throw new TopicManagementError('unavailable', 'broker does not support policy-only shared-mount detach')
+    }
+    const resource = await this.deps.broker.inspectSharedResource(resourceId)
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    const agent = await this.deps.getAgent(agentId)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
+    const sandboxName = agent.sandboxName?.trim() ?? ''
+    if (sandboxName === '') {
+      throw new TopicManagementError('conflict', `agent ${agentId} has no sandbox-backed workspace to detach`)
+    }
+    await this.runSandboxExclusive(sandboxName, async () => {
+      const sandbox = await this.deps.broker.inspect(sandboxName)
+      if (sandbox === undefined) throw new TopicManagementError('not_found', `sandbox not found: ${sandboxName}`)
+      const wasRunning = sandbox.status === 'running'
+      if (wasRunning) {
+        if (input.stopIfRunning !== true) {
+          throw new TopicManagementError(
+            'conflict',
+            `sandbox ${sandboxName} is running; stop it first or set stopIfRunning=true`,
+          )
+        }
+        if (input.force !== true) {
+          const active = await this.deps.hasActiveAgentWork(agentId)
+          if (active.active) {
+            throw new TopicManagementError(
+              'conflict',
+              `agent ${agentId} is not idle (${active.detail ?? 'active work'}); retry policy detach after its work finishes or set force=true`,
+            )
+          }
+        }
+        await this.deps.broker.stop(sandboxName)
+      }
+      try {
+        await detach(sandboxName, {
+          resourceIds: [resource.id],
+          reason: input.force === true
+            ? 'policy_detach_force'
+            : wasRunning
+              ? 'policy_detach_after_stop'
+              : 'policy_detach_stopped',
+        })
+      } catch (error) {
+        if (wasRunning) await this.deps.broker.start(sandboxName).catch(() => undefined)
+        throw error
+      }
+    })
+    return await this.viewAfterMutation(resource.id)
   }
 
   async uploadFile(
