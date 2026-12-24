@@ -502,6 +502,29 @@ export interface SandboxSettingsAuditPayload {
   readonly sessionsInvalidated?: boolean
   readonly rollbackPerformed?: boolean
   readonly refreshedSharedMounts?: boolean
+  readonly proxyChanged?: boolean
+  readonly proxyCapabilityReissued?: boolean
+  readonly proxySidecarRecreated?: boolean
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly reason?: string
+  readonly error?: string
+}
+
+export interface SandboxNetworkMigrationAuditPayload {
+  readonly sandboxName: string
+  readonly modeBefore: string
+  readonly modeAfter: string
+  readonly changes?: readonly string[]
+  readonly recreated?: readonly string[]
+  readonly routeCountBefore?: number
+  readonly routeCountAfter?: number
+  readonly capabilityReissued?: boolean
+  readonly sidecarRecreated?: boolean
+  readonly agentConfigStatus?: string
+  readonly sessionsInvalidated?: boolean
+  readonly rollbackPerformed?: boolean
+  readonly warnings?: readonly string[]
   readonly busy?: boolean
   readonly forced?: boolean
   readonly reason?: string
@@ -516,6 +539,9 @@ export type SandboxLifecycleEvent =
   | DomainEvent<'sandbox.settings_skipped', SandboxSettingsAuditPayload>
   | DomainEvent<'sandbox.settings_apply_failed', SandboxSettingsAuditPayload>
   | DomainEvent<'sandbox.rollback', SandboxSettingsAuditPayload>
+  | DomainEvent<'sandbox.network_migrated', SandboxNetworkMigrationAuditPayload>
+  | DomainEvent<'sandbox.network_migration_skipped', SandboxNetworkMigrationAuditPayload>
+  | DomainEvent<'sandbox.network_migration_failed', SandboxNetworkMigrationAuditPayload>
   | DomainEvent<'shared_topology.cross_team_shared', CrossTeamShareAuditPayload>
   | DomainEvent<'shared_topology.cross_team_revoked', CrossTeamShareAuditPayload>
   | DomainEvent<'shared_topology.applied', SharedTopologyApplyAuditPayload>

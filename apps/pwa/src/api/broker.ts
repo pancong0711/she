@@ -20,6 +20,9 @@ import type {
   SandboxModelProxyAuditEventView,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
+  SandboxNetworkMode,
   SandboxSpec,
   SandboxStats,
   SandboxView,
@@ -40,6 +43,9 @@ export type {
   SandboxModelProxyAuditEventView,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
+  SandboxNetworkMode,
   SandboxSpec,
 } from '@she/protocol'
 
@@ -331,6 +337,18 @@ export async function applySandboxSettings(
   return await mutateResult<SandboxApplySettingsResult>(
     'POST',
     `/v1/sandboxes/${encodeURIComponent(name)}/apply-settings`,
+    input,
+  )
+}
+
+/** Control-plane network-family migration route (transactional sidecar/network/capability cutover). */
+export async function migrateSandboxNetwork(
+  name: string,
+  input: SandboxNetworkMigrationRequest,
+): Promise<SandboxNetworkMigrationResult> {
+  return await mutateResult<SandboxNetworkMigrationResult>(
+    'POST',
+    `/v1/sandboxes/${encodeURIComponent(name)}/network-migrate`,
     input,
   )
 }

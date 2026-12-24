@@ -13,6 +13,7 @@ import type {
   SandboxModelProxyAuditEventView,
   SandboxLogView,
   SandboxModelProxyHealthView,
+  SandboxNetworkMode,
   SandboxStats,
   SandboxView,
   HostCredentialMetadata,
@@ -36,6 +37,7 @@ import {
   loadSandboxLogs,
   loadSandboxes,
   loadSandboxStats,
+  migrateSandboxNetwork,
   loadWorkspaces,
   invalidateQueries,
   pullSandboxImage,
@@ -113,6 +115,7 @@ const sandboxRecreating = ref(false)
 const sandboxRecreateError = ref('')
 const sandboxRecreateDraft = ref({
   image: '',
+  networkMode: 'egress' as SandboxNetworkMode,
   expectedBinary: '',
   expectedImageId: '',
   cpus: '',
@@ -407,6 +410,7 @@ function openSandboxRecreate(sandbox: SandboxView): void {
   sandboxRecreateError.value = ''
   sandboxRecreateDraft.value = {
     image: sandbox.image ?? '',
+    networkMode: sandbox.networkMode,
     expectedBinary: recipe?.binary ?? '',
     expectedImageId: '',
     cpus: '',
@@ -472,10 +476,16 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
     sandboxRecreateError.value = 'busyPolicy=force 需要勾选强制中断确认。'
     return
   }
+  const targetMode = draft.networkMode
+  const crossingNetworkMode = targetMode !== sandbox.networkMode
+  const sourceUsesProxy = sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy'
+  const targetUsesProxy = targetMode === 'model-proxy' || targetMode === 'egress-proxy'
   let nextModelProxy: NonNullable<SandboxSpec['modelProxy']> | undefined
   if (draft.modelProxyEnabled) {
-    if (sandbox.networkMode !== 'model-proxy' && sandbox.networkMode !== 'egress-proxy') {
-      sandboxRecreateError.value = '当前 sandbox 不在 model-proxy / egress-proxy 网络模式族，不能在此更新 Model Proxy；请先走网络迁移。'
+    if (!targetUsesProxy) {
+      sandboxRecreateError.value = sourceUsesProxy
+        ? '目标网络模式不是 model-proxy / egress-proxy，不能同时提交 Model Proxy 配置；迁移出代理族时会自动清理托管配置。'
+        : '当前和目标的网络模式都不在 model-proxy / egress-proxy 网络模式族，不能更新 Model Proxy；请先选择代理网络模式。'
       return
     }
     try {
@@ -485,11 +495,19 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
       return
     }
   }
-  const warning = `应用设置并重建 ${sandbox.name} 的容器？home/cache/inbox/outbox/workspace 保留；`
-    + `运行中的容器会先停止，失败时按 M1 事务回滚。`
-    + (nextModelProxy === undefined
-      ? 'model-proxy 配置保持不变。'
-      : 'Model Proxy 路由会先签发新 capability 并更新 Agent 非 secret 配置，仅在新容器启动成功后撤销旧 capability；失败会恢复旧配置与旧 capability。')
+  if (crossingNetworkMode && targetUsesProxy && !sourceUsesProxy && nextModelProxy === undefined) {
+    sandboxRecreateError.value = `迁移到 ${targetMode} 需要启用并配置至少一个 Model Proxy Provider Route。`
+    return
+  }
+  const warning = crossingNetworkMode
+    ? `将 ${sandbox.name} 从 ${sandbox.networkMode} 事务迁移到 ${targetMode}？home/cache/inbox/outbox/workspace 与共享挂载数据保留；`
+      + '旧容器、内部网络与 sidecar 会先停止并在目标拓扑验证成功后才撤销旧 capability；'
+      + '任一阶段失败会恢复旧容器、网络、sidecar、token/routes 文件与 Agent 托管非 secret 配置。'
+    : `应用设置并重建 ${sandbox.name} 的容器？home/cache/inbox/outbox/workspace 保留；`
+      + '运行中的容器会先停止，失败时按 M1 事务回滚。'
+      + (nextModelProxy === undefined
+        ? 'model-proxy 配置保持不变。'
+        : 'Model Proxy 路由会先签发新 capability 并更新 Agent 非 secret 配置，仅在新容器启动成功后撤销旧 capability；失败会恢复旧配置与旧 capability。')
   if (!window.confirm(warning)) return
   sandboxRecreating.value = true
   sandboxLifecycleBusy.value = `recreate:${sandbox.name}`
@@ -508,31 +526,52 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
       ...(memoryMb === undefined ? {} : { memoryMb }),
       ...(pids === undefined ? {} : { pids }),
     }
-    const applied = await applySandboxSettings(sandbox.name, {
-      settings: {
+    const agentImage = expectedImageId === ''
+      ? undefined
+      : {
+          expectedImageId,
+          ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
+            ? {}
+            : { expectedImageDigest: sandbox.agentImage.imageDigest }),
+          ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
+          ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
+        } satisfies SandboxAgentImagePin
+
+    let skippedReason: string | undefined
+    if (crossingNetworkMode) {
+      const migrated = await migrateSandboxNetwork(sandbox.name, {
+        networkMode: targetMode,
         image,
+        ...(nextModelProxy === undefined ? {} : { modelProxy: nextModelProxy }),
         ...(expectedBinary === '' ? {} : { expectedBinary }),
         ...(Object.keys(resources).length === 0 ? {} : { resources }),
         ...(draft.teamToolsPolicy === '' ? {} : { agentRuntime: { teamToolsPolicy: draft.teamToolsPolicy } }),
-        ...(nextModelProxy === undefined ? {} : { modelProxy: nextModelProxy }),
-        ...(expectedImageId === '' ? {} : {
-          agentImage: {
-            expectedImageId,
-            ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
-              ? {}
-              : { expectedImageDigest: sandbox.agentImage.imageDigest }),
-            ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
-            ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
-          } satisfies SandboxAgentImagePin,
-        }),
-      },
-      refreshSharedMounts: draft.refreshSharedMounts,
-      startAfterApply: draft.startAfterApply,
-      busyPolicy: draft.busyPolicy,
-      ...(draft.busyPolicy === 'force' ? { confirmForce: draft.confirmForce } : {}),
-    })
-    if (applied.status === 'skipped') {
-      sandboxRecreateError.value = `未应用：${applied.reason ?? 'Agent 正在忙碌'}`
+        ...(agentImage === undefined ? {} : { agentImage }),
+        refreshSharedMounts: draft.refreshSharedMounts,
+        startAfterMigration: draft.startAfterApply,
+        busyPolicy: draft.busyPolicy,
+        ...(draft.busyPolicy === 'force' ? { confirmForce: draft.confirmForce } : {}),
+      })
+      if (migrated.status === 'skipped') skippedReason = migrated.reason ?? 'Agent 正在忙碌'
+    } else {
+      const applied = await applySandboxSettings(sandbox.name, {
+        settings: {
+          image,
+          ...(expectedBinary === '' ? {} : { expectedBinary }),
+          ...(Object.keys(resources).length === 0 ? {} : { resources }),
+          ...(draft.teamToolsPolicy === '' ? {} : { agentRuntime: { teamToolsPolicy: draft.teamToolsPolicy } }),
+          ...(nextModelProxy === undefined ? {} : { modelProxy: nextModelProxy }),
+          ...(agentImage === undefined ? {} : { agentImage }),
+        },
+        refreshSharedMounts: draft.refreshSharedMounts,
+        startAfterApply: draft.startAfterApply,
+        busyPolicy: draft.busyPolicy,
+        ...(draft.busyPolicy === 'force' ? { confirmForce: draft.confirmForce } : {}),
+      })
+      if (applied.status === 'skipped') skippedReason = applied.reason ?? 'Agent 正在忙碌'
+    }
+    if (skippedReason !== undefined) {
+      sandboxRecreateError.value = `未应用：${skippedReason}`
       await refresh()
       return
     }
@@ -1969,6 +2008,14 @@ onBeforeUnmount(() => {
                       <option value="coordinator">coordinator</option>
                     </select>
                   </label>
+                  <label>网络模式（跨族走事务迁移）
+                    <select v-model="sandboxRecreateDraft.networkMode">
+                      <option value="model-proxy">model-proxy · 内部网络 + 代理 sidecar</option>
+                      <option value="egress-proxy">egress-proxy · 出口网络 + 代理 sidecar</option>
+                      <option value="egress">egress · 普通出口</option>
+                      <option value="none">none · 无网络</option>
+                    </select>
+                  </label>
                   <label>忙碌 Agent
                     <select v-model="sandboxRecreateDraft.busyPolicy">
                       <option value="skip">skip · 跳过忙碌 Agent</option>
@@ -1977,13 +2024,20 @@ onBeforeUnmount(() => {
                     </select>
                   </label>
                 </div>
+                <p v-if="sandboxRecreateDraft.networkMode !== sandbox.networkMode" class="muted small-note">
+                  将把 {{ sandbox.name }} 从 <code>{{ sandbox.networkMode }}</code> 迁移到
+                  <code>{{ sandboxRecreateDraft.networkMode }}</code>：
+                  旧容器、网络、sidecar 与 capability 仅在目标拓扑验证通过后撤销；失败完整回滚并恢复旧托管配置。
+                </p>
                 <div
-                  v-if="sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy'"
+                  v-if="sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy'
+                    || sandboxRecreateDraft.networkMode === 'model-proxy' || sandboxRecreateDraft.networkMode === 'egress-proxy'"
                   class="wide-label"
                 >
-                  <strong>Model Proxy 配置（同网络模式族）</strong>
+                  <strong>Model Proxy 配置（同网络模式族 / 跨族迁移目标）</strong>
                   <p class="muted small-note">
-                    仅更新 provider / credential / upstream / route / quota，不切换 networkMode。
+                    同网络模式族仅更新 provider / credential / upstream / route / quota，不切换 networkMode；
+                    跨族迁移到 model-proxy / egress-proxy 时必须启用并配置路由，迁移到 egress / none 时会清理 SHE 托管 provider 配置。
                     保存时先签发新 capability，再更新 sidecar 文件与 Agent 非 secret 配置；仅在新容器启动成功后撤销旧 capability，失败自动回滚。
                   </p>
                   <p v-if="sandbox.modelProxy?.routes?.length" class="muted small-note">
@@ -1992,7 +2046,7 @@ onBeforeUnmount(() => {
                   </p>
                   <label class="check-row">
                     <input v-model="sandboxRecreateDraft.modelProxyEnabled" type="checkbox" />
-                    更新 Model Proxy Provider Routes（不勾选保持当前配置）
+                    更新 Model Proxy Provider Routes（同族可不勾选保持当前配置；进入代理族时必须勾选）
                   </label>
                   <template v-if="sandboxRecreateDraft.modelProxyEnabled">
                     <p v-if="sandboxHostCredentials.length === 0" class="muted small-note">
@@ -2025,7 +2079,7 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
                 <label class="check-row"><input v-model="sandboxRecreateDraft.refreshSharedMounts" type="checkbox" /> 按 Team/Workspace 当前关系重算共享挂载</label>
-                <label class="check-row"><input v-model="sandboxRecreateDraft.startAfterApply" type="checkbox" /> 应用成功后启动 sandbox</label>
+                <label class="check-row"><input v-model="sandboxRecreateDraft.startAfterApply" type="checkbox" /> 应用 / 迁移成功后启动 sandbox</label>
                 <label v-if="sandboxRecreateDraft.busyPolicy === 'force'" class="check-row">
                   <input v-model="sandboxRecreateDraft.confirmForce" type="checkbox" />
                   我已知晓 force 会中断正在执行的 Agent turn

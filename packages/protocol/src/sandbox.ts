@@ -30,6 +30,7 @@ export type KnownSandboxCapability =
   | 'sandbox.command'
   | 'sandbox.exec'
   | 'sandbox.apply-settings'
+  | 'sandbox.network-migrate'
   | 'image.pull'
 
 export type SandboxCapability = KnownSandboxCapability | (string & {})
@@ -745,6 +746,67 @@ export interface SandboxApplySettingsResult {
   /** Present for credential-proxy sandboxes; same-family proxy updates never switch network mode. */
   readonly proxy?: SandboxApplySettingsProxyResult
   /** True when image/harness changes make old runtime sessions stale. */
+  readonly sessionsInvalidated: boolean
+  readonly warnings: readonly string[]
+  readonly rollbackPerformed: boolean
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly reason?: string
+}
+
+/** Target of a reversible sandbox network-family migration. */
+export type SandboxNetworkMigrationTarget = SandboxNetworkMode
+
+/**
+ * Transactional network-family migration request.
+ *
+ * Unlike apply-settings, this request explicitly switches `networkMode` between
+ * `none`, `egress`, `egress-proxy` and `model-proxy`. The broker rebuilds the
+ * network, sidecar, capability files and managed Agent provider config while
+ * preserving persistent data, and rolls the whole cutover back on failure.
+ */
+export interface SandboxNetworkMigrationRequest {
+  readonly networkMode: SandboxNetworkMigrationTarget
+  /**
+   * Target model-proxy configuration. Required when entering credential-proxy
+   * networking; optional when moving between `model-proxy` and `egress-proxy`
+   * (the current proxy spec is preserved when omitted). Must be omitted for
+   * `none` and `egress`.
+   */
+  readonly modelProxy?: SandboxModelProxySpec
+  readonly image?: string
+  readonly expectedBinary?: string
+  readonly agentImage?: SandboxAgentImagePin
+  readonly sharedMounts?: readonly SandboxSharedMount[]
+  readonly resources?: SandboxResources
+  readonly agentRuntime?: SandboxAgentRuntimePolicyPatch
+  /** Start the migrated sandbox after the cutover commits. Defaults to true. */
+  readonly startAfterMigration?: boolean
+  /** Defaults to `skip`. `force` requires `confirmForce: true`. */
+  readonly busyPolicy?: SandboxBatchBusyPolicy
+  readonly confirmForce?: boolean
+  /** Maximum time busyPolicy=wait waits. Defaults to 5 minutes. */
+  readonly waitTimeoutMs?: number
+  /** Recompute per-Agent shared mounts before migrating (mutually exclusive with sharedMounts). */
+  readonly refreshSharedMounts?: boolean
+}
+
+/** Metadata-only summary of a transactional network-family migration. */
+export interface SandboxNetworkMigrationResult {
+  readonly status: 'migrated' | 'skipped'
+  readonly sandbox: SandboxView
+  readonly modeBefore: SandboxNetworkMode
+  readonly modeAfter: SandboxNetworkMode
+  readonly appliedChanges: readonly string[]
+  readonly preservedData: readonly string[]
+  readonly recreated: readonly string[]
+  readonly image?: SandboxAgentImageMetadataView
+  readonly sharedMounts: {
+    readonly before: readonly SandboxSharedMount[]
+    readonly after: readonly SandboxSharedMount[]
+    readonly refreshed: boolean
+  }
+  readonly proxy?: SandboxApplySettingsProxyResult
   readonly sessionsInvalidated: boolean
   readonly warnings: readonly string[]
   readonly rollbackPerformed: boolean

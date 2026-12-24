@@ -3406,6 +3406,7 @@ async function main(): Promise<void> {
     sandboxes: {
       batchLifecycle: input => sandboxBatchLifecycleService.run(input),
       applySettings: (sandboxName, input) => sandboxSettingsService.apply(sandboxName, input),
+      migrateNetwork: (sandboxName, input) => sandboxSettingsService.migrate(sandboxName, input),
     },
     workspaces: workspaceRuntime.routeHandlers,
     communications: {

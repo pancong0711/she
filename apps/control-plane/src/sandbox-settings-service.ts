@@ -1,11 +1,18 @@
 /** Control-plane coordinator for transactional sandbox apply-settings. */
 
-import type { EventStore, IdGenerator, Clock, SheDomainEvent } from '@she/core'
+import type { EventStore, IdGenerator, Clock, SandboxNetworkMigrationAuditPayload, SheDomainEvent } from '@she/core'
 import type {
+  SandboxAgentImagePin,
   SandboxApplySettingsPatch,
   SandboxApplySettingsRequest,
   SandboxApplySettingsResult,
   SandboxBatchBusyPolicy,
+  SandboxModelProxySpec,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
+  SandboxNetworkMode,
+  SandboxResources,
+  SandboxAgentRuntimePolicyPatch,
   SandboxSharedMount,
   SandboxView,
 } from '@she/protocol'
@@ -20,6 +27,7 @@ const ALLOWED_SETTINGS = new Set(['image', 'expectedBinary', 'agentImage', 'shar
 export interface SandboxSettingsBroker {
   inspect(name: string): Promise<SandboxView | undefined>
   applySettings(name: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult>
+  migrateNetworkMode?(name: string, input: SandboxNetworkMigrationRequest): Promise<SandboxNetworkMigrationResult>
 }
 
 export interface SandboxSettingsServiceDeps {
@@ -52,6 +60,22 @@ interface NormalizedApplyRequest {
   readonly waitTimeoutMs: number
   readonly refreshSharedMounts: boolean
   readonly startAfterApply: boolean
+}
+
+interface NormalizedNetworkMigrationRequest {
+  readonly networkMode: SandboxNetworkMode
+  readonly modelProxy?: Record<string, unknown>
+  readonly image?: string
+  readonly expectedBinary?: string
+  readonly agentImage?: SandboxAgentImagePin
+  readonly sharedMounts?: readonly SandboxSharedMount[]
+  readonly resources?: SandboxResources
+  readonly agentRuntime?: SandboxAgentRuntimePolicyPatch
+  readonly startAfterMigration: boolean
+  readonly busyPolicy: SandboxBatchBusyPolicy
+  readonly confirmForce: boolean
+  readonly waitTimeoutMs: number
+  readonly refreshSharedMounts: boolean
 }
 
 interface BusyResolution {
@@ -142,6 +166,106 @@ function normalizeRequest(input: SandboxApplySettingsRequest): NormalizedApplyRe
     waitTimeoutMs,
     refreshSharedMounts,
     startAfterApply: input.startAfterApply !== false,
+  }
+}
+
+const ALLOWED_MIGRATION_FIELDS = new Set([
+  'networkMode',
+  'modelProxy',
+  'image',
+  'expectedBinary',
+  'agentImage',
+  'sharedMounts',
+  'resources',
+  'agentRuntime',
+  'startAfterMigration',
+  'busyPolicy',
+  'confirmForce',
+  'waitTimeoutMs',
+  'refreshSharedMounts',
+])
+
+function normalizeNetworkMigrationRequest(input: unknown): NormalizedNetworkMigrationRequest {
+  if (!isRecord(input)) {
+    throw new TopicManagementError('invalid_request', 'network migration request body is required')
+  }
+  for (const key of Object.keys(input)) {
+    if (!ALLOWED_MIGRATION_FIELDS.has(key)) {
+      throw new TopicManagementError('invalid_request', `network migration field ${key} is not supported`)
+    }
+  }
+  const networkMode = input.networkMode
+  if (networkMode !== 'none' && networkMode !== 'egress'
+    && networkMode !== 'egress-proxy' && networkMode !== 'model-proxy') {
+    throw new TopicManagementError('invalid_request', 'networkMode must be none, egress, egress-proxy or model-proxy')
+  }
+  if (input.modelProxy !== undefined && !isRecord(input.modelProxy)) {
+    throw new TopicManagementError('invalid_request', 'modelProxy must be an object')
+  }
+  if (input.image !== undefined && typeof input.image !== 'string') {
+    throw new TopicManagementError('invalid_request', 'image must be a string')
+  }
+  if (input.expectedBinary !== undefined && typeof input.expectedBinary !== 'string') {
+    throw new TopicManagementError('invalid_request', 'expectedBinary must be a string')
+  }
+  if (input.agentImage !== undefined && !isRecord(input.agentImage)) {
+    throw new TopicManagementError('invalid_request', 'agentImage must be an object')
+  }
+  if (input.sharedMounts !== undefined && !Array.isArray(input.sharedMounts)) {
+    throw new TopicManagementError('invalid_request', 'sharedMounts must be an array')
+  }
+  if (input.resources !== undefined && !isRecord(input.resources)) {
+    throw new TopicManagementError('invalid_request', 'resources must be an object')
+  }
+  if (input.agentRuntime !== undefined && !isRecord(input.agentRuntime)) {
+    throw new TopicManagementError('invalid_request', 'agentRuntime must be an object')
+  }
+  if (input.startAfterMigration !== undefined && typeof input.startAfterMigration !== 'boolean') {
+    throw new TopicManagementError('invalid_request', 'startAfterMigration must be a boolean')
+  }
+  const busyPolicy = input.busyPolicy ?? 'skip'
+  if (busyPolicy !== 'skip' && busyPolicy !== 'wait' && busyPolicy !== 'force') {
+    throw new TopicManagementError('invalid_request', 'busyPolicy must be skip, wait or force')
+  }
+  if (input.confirmForce !== undefined && typeof input.confirmForce !== 'boolean') {
+    throw new TopicManagementError('invalid_request', 'confirmForce must be a boolean')
+  }
+  if (busyPolicy === 'force' && input.confirmForce !== true) {
+    throw new TopicManagementError('invalid_request', 'busyPolicy=force requires confirmForce=true')
+  }
+  if (input.refreshSharedMounts !== undefined && typeof input.refreshSharedMounts !== 'boolean') {
+    throw new TopicManagementError('invalid_request', 'refreshSharedMounts must be a boolean')
+  }
+  const refreshSharedMounts = input.refreshSharedMounts === true
+  if (refreshSharedMounts && input.sharedMounts !== undefined) {
+    throw new TopicManagementError(
+      'invalid_request',
+      'refreshSharedMounts and sharedMounts are mutually exclusive',
+    )
+  }
+  let waitTimeoutMs = DEFAULT_WAIT_TIMEOUT_MS
+  if (input.waitTimeoutMs !== undefined) {
+    if (typeof input.waitTimeoutMs !== 'number' || !Number.isFinite(input.waitTimeoutMs)
+      || !Number.isInteger(input.waitTimeoutMs) || input.waitTimeoutMs <= 0
+      || input.waitTimeoutMs > MAX_WAIT_TIMEOUT_MS) {
+      throw new TopicManagementError('invalid_request', 'waitTimeoutMs must be a positive integer up to 3600000')
+    }
+    waitTimeoutMs = input.waitTimeoutMs
+  }
+  return {
+    networkMode,
+    ...(input.modelProxy === undefined ? {} : { modelProxy: input.modelProxy }),
+    ...(input.image === undefined ? {} : { image: input.image }),
+    ...(input.expectedBinary === undefined ? {} : { expectedBinary: input.expectedBinary }),
+    ...(input.agentImage === undefined ? {} : { agentImage: input.agentImage as unknown as SandboxAgentImagePin }),
+    ...(input.sharedMounts === undefined ? {} : { sharedMounts: input.sharedMounts as readonly SandboxSharedMount[] }),
+    ...(input.resources === undefined ? {} : { resources: input.resources as unknown as SandboxResources }),
+    ...(input.agentRuntime === undefined ? {} : { agentRuntime: input.agentRuntime as unknown as SandboxAgentRuntimePolicyPatch }),
+    startAfterMigration: input.startAfterMigration !== false,
+    busyPolicy,
+    confirmForce: input.confirmForce === true,
+    waitTimeoutMs,
+    refreshSharedMounts,
   }
 }
 
@@ -263,7 +387,145 @@ export class SandboxSettingsService {
     })
   }
 
-  private async resolveBusy(agentId: string | undefined, request: NormalizedApplyRequest): Promise<BusyResolution> {
+  async migrate(sandboxName: string, input: SandboxNetworkMigrationRequest): Promise<SandboxNetworkMigrationResult> {
+    const name = sandboxName.trim()
+    if (name === '') throw new TopicManagementError('invalid_request', 'sandbox name is required')
+    const request = normalizeNetworkMigrationRequest(input)
+    return await this.deps.sandboxLock.run(name, async () => {
+      const sandbox = await this.deps.broker.inspect(name)
+      if (sandbox === undefined) throw new TopicManagementError('not_found', `sandbox not found: ${name}`)
+      if (sandbox.status === 'destroyed') {
+        throw new TopicManagementError('conflict', `cannot migrate destroyed sandbox: ${name}`)
+      }
+      if (sandbox.networkMode === request.networkMode) {
+        throw new TopicManagementError(
+          'invalid_request',
+          `sandbox is already in networkMode=${sandbox.networkMode}; use apply-settings for same-family changes`,
+        )
+      }
+      if (request.modelProxy !== undefined
+        && request.networkMode !== 'model-proxy'
+        && request.networkMode !== 'egress-proxy') {
+        throw new TopicManagementError(
+          'invalid_request',
+          'modelProxy is only valid when migrating to model-proxy or egress-proxy',
+        )
+      }
+      if (this.deps.broker.migrateNetworkMode === undefined) {
+        throw new TopicManagementError('unavailable', 'broker network migration is not configured')
+      }
+      const agentId = canonicalAgentId(sandbox)
+      const before = currentSharedMounts(sandbox)
+      const busy = await this.resolveBusy(agentId, request)
+      if (!busy.allow) {
+        const skipped: SandboxNetworkMigrationResult = {
+          status: 'skipped',
+          sandbox,
+          modeBefore: sandbox.networkMode,
+          modeAfter: request.networkMode,
+          appliedChanges: [],
+          preservedData: [
+            '/home/agent',
+            '/cache',
+            '/inbox',
+            '/outbox',
+            '/workspace',
+            ...before.map(mount => `/shared/${mount.resourceId}`),
+          ],
+          recreated: [],
+          sharedMounts: { before, after: before, refreshed: false },
+          sessionsInvalidated: false,
+          warnings: [],
+          rollbackPerformed: false,
+          busy: true,
+          ...(busy.forced === true ? { forced: true } : {}),
+          ...(busy.reason === undefined ? {} : { reason: busy.reason }),
+        }
+        await this.auditMigration('sandbox.network_migration_skipped', {
+          sandboxName: name,
+          modeBefore: sandbox.networkMode,
+          modeAfter: request.networkMode,
+          busy: true,
+          ...(busy.forced === true ? { forced: true } : {}),
+          reason: busy.reason ?? 'agent_busy',
+        })
+        return skipped
+      }
+
+      let brokerInput: SandboxNetworkMigrationRequest = {
+        networkMode: request.networkMode,
+        ...(request.modelProxy === undefined ? {} : { modelProxy: request.modelProxy as unknown as SandboxModelProxySpec }),
+        ...(request.image === undefined ? {} : { image: request.image }),
+        ...(request.expectedBinary === undefined ? {} : { expectedBinary: request.expectedBinary }),
+        ...(request.agentImage === undefined ? {} : { agentImage: request.agentImage }),
+        ...(request.sharedMounts === undefined ? {} : { sharedMounts: request.sharedMounts }),
+        ...(request.resources === undefined ? {} : { resources: request.resources }),
+        ...(request.agentRuntime === undefined ? {} : { agentRuntime: request.agentRuntime }),
+        startAfterMigration: request.startAfterMigration,
+      }
+      let refreshed = false
+      if (request.refreshSharedMounts) {
+        if (agentId === undefined || this.deps.resolveSharedMounts === undefined) {
+          throw new TopicManagementError('conflict', 'shared mount refresh is unavailable for this sandbox')
+        }
+        const sharedMounts = await this.deps.resolveSharedMounts({ agentId, sandboxName: name })
+        brokerInput = { ...brokerInput, sharedMounts }
+        refreshed = true
+      }
+
+      try {
+        const result = await this.deps.broker.migrateNetworkMode!(name, brokerInput)
+        if (result.sessionsInvalidated && this.deps.invalidateSessions !== undefined) {
+          await Promise.resolve(this.deps.invalidateSessions({
+            sandboxName: name,
+            ...(agentId === undefined ? {} : { agentId }),
+            reason: 'sandbox_network_migrated',
+          })).catch(() => undefined)
+        }
+        const finalized: SandboxNetworkMigrationResult = {
+          ...result,
+          sharedMounts: { ...result.sharedMounts, refreshed },
+          ...(busy.forced === true ? { forced: true } : {}),
+        }
+        await this.auditMigration('sandbox.network_migrated', {
+          sandboxName: name,
+          modeBefore: finalized.modeBefore,
+          modeAfter: finalized.modeAfter,
+          changes: finalized.appliedChanges,
+          recreated: finalized.recreated,
+          sessionsInvalidated: finalized.sessionsInvalidated,
+          rollbackPerformed: finalized.rollbackPerformed,
+          ...(finalized.proxy === undefined ? {} : {
+            routeCountBefore: finalized.proxy.routeCountBefore,
+            routeCountAfter: finalized.proxy.routeCountAfter,
+            capabilityReissued: finalized.proxy.capabilityReissued,
+            sidecarRecreated: finalized.proxy.sidecarRecreated,
+            ...(finalized.proxy.agentConfigStatus === undefined
+              ? {}
+              : { agentConfigStatus: finalized.proxy.agentConfigStatus }),
+          }),
+          ...(finalized.busy === undefined ? {} : { busy: finalized.busy }),
+          ...(finalized.forced === undefined ? {} : { forced: finalized.forced }),
+        })
+        return finalized
+      } catch (error) {
+        await this.auditMigration('sandbox.network_migration_failed', {
+          sandboxName: name,
+          modeBefore: sandbox.networkMode,
+          modeAfter: request.networkMode,
+          changes: Object.keys(brokerInput),
+          error: error instanceof Error ? error.message : String(error),
+          rollbackPerformed: false,
+        })
+        throw error
+      }
+    })
+  }
+
+  private async resolveBusy(
+    agentId: string | undefined,
+    request: Pick<NormalizedApplyRequest, 'busyPolicy' | 'waitTimeoutMs'>,
+  ): Promise<BusyResolution> {
     if (agentId === undefined || this.deps.hasActiveAgentWork === undefined) return { allow: true, busy: false }
     const probe = async (): Promise<{ readonly active: boolean; readonly detail?: string }> =>
       await this.deps.hasActiveAgentWork!(agentId)
@@ -305,6 +567,21 @@ export class SandboxSettingsService {
     readonly reason?: string
     readonly error?: string
   }): Promise<void> {
+    const event: SheDomainEvent = {
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'sandbox',
+      aggregateId: payload.sandboxName,
+      type,
+      occurredAt: this.deps.clock.now(),
+      payload,
+    }
+    await this.deps.events.append([event]).catch(() => undefined)
+  }
+
+  private async auditMigration(
+    type: 'sandbox.network_migrated' | 'sandbox.network_migration_skipped' | 'sandbox.network_migration_failed',
+    payload: SandboxNetworkMigrationAuditPayload,
+  ): Promise<void> {
     const event: SheDomainEvent = {
       eventId: this.deps.ids.next('event'),
       aggregateType: 'sandbox',

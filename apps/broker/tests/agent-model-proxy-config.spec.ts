@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configureAgentForModelProxy } from '@she/broker'
+import { cleanupAgentForModelProxy, configureAgentForModelProxy } from '@she/broker'
 import { mergeMcodeDelegationDisabledText } from '../src/model-proxy-writers/mcode.js'
 import { parse as parseYaml } from 'yaml'
 
@@ -980,6 +980,129 @@ env_key = "OPENAI_API_KEY"
     expect(result.detail).toContain('OpenAI Responses')
     await expect(readFile(join(root, '.codex', 'config.toml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('cleans SHE-managed provider blocks on network-family exit while preserving user settings', async () => {
+    const routeInput = {
+      endpoint: 'http://she-sandbox-model-proxy:8080/__she/routes/default/v1',
+      routes: [{
+        id: 'default',
+        provider: 'openai',
+        endpoint: 'http://she-sandbox-model-proxy:8080/__she/routes/default/v1',
+        allowedModels: ['gpt-test'],
+        apiProtocols: ['anthropic-messages', 'openai-responses', 'openai-chat'] as const,
+      }],
+    }
+    const proxy = {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      allowedModels: ['gpt-test'],
+    }
+
+    // OpenCode JSONC preserves comments and unrelated providers.
+    const openCodeRoot = await home()
+    const openCodePath = join(openCodeRoot, '.config', 'opencode', 'opencode.jsonc')
+    await mkdir(dirname(openCodePath), { recursive: true })
+    await writeFile(openCodePath, '{\n  // user comment\n  "model": "user/model",\n  "providers": { "other": { "name": "Other" } }\n}\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: openCodeRoot, agentKind: 'opencode', ...routeInput })
+    expect(await readFile(openCodePath, 'utf8')).toContain('she-proxy')
+    const openCodeCleanup = await cleanupAgentForModelProxy({ homeRoot: openCodeRoot, agentKind: 'opencode', modelProxy: proxy })
+    expect(openCodeCleanup.status).toBe('preserved')
+    const openCodeText = await readFile(openCodePath, 'utf8')
+    expect(openCodeText).toContain('// user comment')
+    expect(openCodeText).toContain('"other"')
+    expect(openCodeText).not.toContain('she-proxy')
+
+    // Qwen JSON removes only SHE's env-keyed provider entries.
+    const qwenRoot = await home()
+    const qwenPath = join(qwenRoot, '.qwen', 'settings.json')
+    await mkdir(dirname(qwenPath), { recursive: true })
+    await writeFile(qwenPath, JSON.stringify({
+      modelProviders: { openai: [{ id: 'user-model', envKey: 'USER_KEY' }] },
+      model: { name: 'user-model' },
+      security: { auth: { selectedType: 'token' } },
+    }), 'utf8')
+    await configureAgentForModelProxy({ homeRoot: qwenRoot, agentKind: 'qwen', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: qwenRoot, agentKind: 'qwen', modelProxy: proxy })
+    const qwen = JSON.parse(await readFile(qwenPath, 'utf8')) as Record<string, any>
+    expect(qwen.modelProviders.openai).toEqual([{ id: 'user-model', envKey: 'USER_KEY' }])
+    expect(JSON.stringify(qwen)).not.toContain('SHE_MODEL_PROXY_API_KEY')
+
+    // Pi JSON removes managed providers and keeps unrelated providers.
+    const piRoot = await home()
+    const piPath = join(piRoot, '.pi', 'agent', 'models.json')
+    await mkdir(dirname(piPath), { recursive: true })
+    await writeFile(piPath, JSON.stringify({ providers: { other: { baseUrl: 'https://other' } } }), 'utf8')
+    await configureAgentForModelProxy({ homeRoot: piRoot, agentKind: 'pi', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: piRoot, agentKind: 'pi', modelProxy: proxy })
+    const pi = JSON.parse(await readFile(piPath, 'utf8')) as Record<string, any>
+    expect(Object.keys(pi.providers)).toEqual(['other'])
+
+    // Claude Code JSON removes managed endpoint/model/env while keeping user env.
+    const claudeRoot = await home()
+    const claudePath = join(claudeRoot, '.claude', 'settings.json')
+    await mkdir(dirname(claudePath), { recursive: true })
+    await writeFile(claudePath, JSON.stringify({ model: 'user-model', env: { FOO: 'bar' } }), 'utf8')
+    await configureAgentForModelProxy({ homeRoot: claudeRoot, agentKind: 'claude-code', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: claudeRoot, agentKind: 'claude-code', modelProxy: proxy })
+    const claude = JSON.parse(await readFile(claudePath, 'utf8')) as Record<string, any>
+    expect(claude.env).toEqual({ FOO: 'bar' })
+    expect(claude.model).toBeUndefined()
+    expect(claude.availableModels).toBeUndefined()
+
+    // dsh YAML removes managed provider keys while preserving unrelated YAML entries.
+    const dshRoot = await home()
+    const dshPath = join(dshRoot, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    await mkdir(dirname(dshPath), { recursive: true })
+    await writeFile(dshPath, '- id: llm-pi-ai\n  config:\n    providers:\n      other:\n        baseURL: https://other\n- id: custom-entry\n  config:\n    enabled: true\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: dshRoot, agentKind: 'dsh', ...routeInput })
+    expect(await readFile(dshPath, 'utf8')).toContain('she-proxy')
+    await cleanupAgentForModelProxy({ homeRoot: dshRoot, agentKind: 'dsh', modelProxy: proxy })
+    const dsh = parseYaml(await readFile(dshPath, 'utf8')) as Array<Record<string, any>>
+    const llm = dsh.find(entry => entry.id === 'llm-pi-ai')
+    expect(llm?.config.providers.other).toBeDefined()
+    expect(llm?.config.providers['she-proxy']).toBeUndefined()
+    expect(dsh.some(entry => entry.id === 'custom-entry')).toBe(true)
+
+    // Kimi TOML removes managed tables while preserving the user's default model.
+    const kimiRoot = await home()
+    const kimiPath = join(kimiRoot, '.kimi-code', 'config.toml')
+    await mkdir(dirname(kimiPath), { recursive: true })
+    await writeFile(kimiPath, 'default_model = "other/model"\n\n[providers.other]\nbase_url = "https://other"\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: kimiRoot, agentKind: 'kimi', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: kimiRoot, agentKind: 'kimi', modelProxy: proxy })
+    const kimi = await readFile(kimiPath, 'utf8')
+    expect(kimi).toContain('default_model = "other/model"')
+    expect(kimi).toContain('[providers.other]')
+    expect(kimi).not.toContain('[providers.she-proxy]')
+    expect(kimi).not.toContain('[models."she-proxy/')
+
+    // MCode YAML removes managed custom providers and preserves user default.
+    const mcodeRoot = await home()
+    const mcodePath = join(mcodeRoot, '.minimax', 'config.yaml')
+    await mkdir(dirname(mcodePath), { recursive: true })
+    await writeFile(mcodePath, 'custom_provider:\n  other:\n    name: Other\ndefaultModel: other/x\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: mcodeRoot, agentKind: 'mcode', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: mcodeRoot, agentKind: 'mcode', modelProxy: proxy })
+    const mcode = parseYaml(await readFile(mcodePath, 'utf8')) as Record<string, any>
+    expect(Object.keys(mcode.custom_provider)).toEqual(['other'])
+    expect(mcode.defaultModel).toBe('other/x')
+
+    // Codex TOML removes managed provider table/catalog and preserves user provider.
+    const codexRoot = await home()
+    const codexPath = join(codexRoot, '.codex', 'config.toml')
+    await mkdir(dirname(codexPath), { recursive: true })
+    await writeFile(codexPath, 'model_provider = "openai"\nmodel = "gpt-user"\n\n[model_providers.openai]\nbase_url = "https://api.openai.com/v1"\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: codexRoot, agentKind: 'codex', ...routeInput })
+    expect(await readFile(join(codexRoot, '.codex', 'she-model-catalog.json'), 'utf8')).toContain('gpt-test')
+    await cleanupAgentForModelProxy({ homeRoot: codexRoot, agentKind: 'codex', modelProxy: proxy })
+    const codex = await readFile(codexPath, 'utf8')
+    expect(codex).toContain('model_provider = "openai"')
+    expect(codex).toContain('[model_providers.openai]')
+    expect(codex).not.toContain('[model_providers.she-proxy]')
+    await expect(readFile(join(codexRoot, '.codex', 'she-model-catalog.json'), 'utf8'))
+      .rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('reserves MCode delegation-disabled YAML merge without enabling it by default', () => {

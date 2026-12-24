@@ -124,6 +124,29 @@ export function mergeMcodeConfigText(source: string, routes: readonly ResolvedAg
   }
 }
 
+/** Remove SHE-owned custom providers and managed defaultModel from MCode YAML. */
+export function cleanupMcodeConfigText(source: string): string {
+  if (source.trim() === '') return ''
+  const doc: any = parseDocument(source)
+  if (doc.errors.length > 0) throw new Error(doc.errors[0]?.message ?? 'invalid YAML')
+  const root: any = doc.contents
+  if (root === null || root === undefined) return ''
+  if (!isMap(root)) throw new Error('MCode config.yaml root must be a YAML mapping')
+  const custom = root.get('custom_provider', true)
+  if (isMap(custom)) {
+    for (const pair of [...custom.items]) {
+      if (isManagedMcodeProviderKey(String(pair.key))) custom.delete(pair.key)
+    }
+  }
+  const currentDefault = root.get('defaultModel')
+  if (typeof currentDefault === 'string' && currentDefault.startsWith('custom_provider:she-model-proxy')) {
+    root.delete('defaultModel')
+  }
+  const text = doc.toString()
+  if (parseDocument(text).errors.length > 0) throw new Error('generated MCode cleanup failed YAML verification')
+  return text.trim() === '{}' ? '' : text
+}
+
 export async function configureMcode(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const path = join(context.input.homeRoot, '.minimax', 'config.yaml')
   let current: { readonly exists: boolean; readonly text?: string }

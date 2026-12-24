@@ -300,6 +300,79 @@ function openCodeProvider(endpoint: string, models: readonly string[], providerN
   }
 }
 
+function managedProviderKey(key: string): boolean {
+  return key === 'she-proxy' || key.startsWith('she-proxy-')
+}
+
+function skipSpaceAndTabs(source: string, start: number): number {
+  let cursor = start
+  while (source[cursor] === ' ' || source[cursor] === '\t') cursor += 1
+  return cursor
+}
+
+function removeJsoncProperty(source: string, object: JsoncObjectNode, property: JsoncProperty): string {
+  const edits: Array<{ readonly start: number; readonly end: number; readonly text: string }> = []
+  const lineStart = source.lastIndexOf('\n', Math.max(0, property.keyStart - 1)) + 1
+  const linePrefix = source.slice(lineStart, property.keyStart)
+  const removeWholeLine = /^[ \t]*$/.test(linePrefix)
+  let start = removeWholeLine ? lineStart : property.keyStart
+  let end = property.value.end
+  let cursor = end
+  while (source[cursor] === ' ' || source[cursor] === '\t') cursor += 1
+  if (source[cursor] === ',') {
+    cursor += 1
+    end = cursor
+  } else {
+    const index = object.properties.indexOf(property)
+    const previous = index > 0 ? object.properties[index - 1] : undefined
+    if (previous !== undefined && previous.hasCommaAfter) {
+      let comma = previous.value.end
+      while (comma < property.keyStart && source[comma] !== ',') comma += 1
+      if (source[comma] === ',') edits.push({ start: comma, end: comma + 1, text: '' })
+    }
+  }
+  if (removeWholeLine) {
+    let trailing = end
+    while (source[trailing] === ' ' || source[trailing] === '\t') trailing += 1
+    if (source[trailing] === '\r') trailing += 1
+    if (source[trailing] === '\n') trailing += 1
+    end = trailing
+  } else if (start > property.keyStart) {
+    start = property.keyStart
+  }
+  edits.push({ start, end, text: '' })
+  return applyEdits(source, edits)
+}
+
+/**
+ * Remove SHE-owned OpenCode provider entries and a managed default model from
+ * an existing JSONC document while preserving comments and unrelated settings.
+ */
+export function cleanupOpenCodeConfigText(source: string): string {
+  let text = source
+  let root = parseJsoncObject(text)
+  while (true) {
+    root = parseJsoncObject(text)
+    const providersProperty = singleProperty(root, 'providers')
+    if (providersProperty === undefined || providersProperty.value.type !== 'object') break
+    const providers = providersProperty.value as JsoncObjectNode
+    const managed = providers.properties.find(property => managedProviderKey(property.key))
+    if (managed === undefined) break
+    text = removeJsoncProperty(text, providers, managed)
+  }
+  root = parseJsoncObject(text)
+  const modelProperty = singleProperty(root, 'model')
+  if (modelProperty !== undefined
+    && typeof modelProperty.value.value === 'string'
+    && (modelProperty.value.value === 'she-proxy'
+      || modelProperty.value.value.startsWith('she-proxy/')
+      || modelProperty.value.value.startsWith('she-proxy-'))) {
+    text = removeJsoncProperty(text, root, modelProperty)
+  }
+  parseJsoncObject(text)
+  return text
+}
+
 export async function configureOpenCode(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const input = context.input
   const path = join(input.homeRoot, '.config', 'opencode', 'opencode.jsonc')

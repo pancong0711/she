@@ -2367,6 +2367,235 @@ describe('sandbox broker service', () => {
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-2'])
   })
 
+
+  it('migrates egress -> model-proxy -> egress-proxy -> egress preserving data and cleaning managed config', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    await listenModelProxySocket(join(dir, 'run', 'model-proxy.sock'))
+    await service.create(sandboxSpec('sbx-network-cycle', {
+      networkMode: 'egress',
+      command: ['sleep', 'infinity'],
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+    }))
+    const homeRoot = join(dir, 'sandboxes', 'sbx-network-cycle', 'home')
+    const homeFile = join(homeRoot, 'preserved.txt')
+    await writeFile(homeFile, 'keep-me\n', { mode: 0o600 })
+
+    const toProxy = await service.migrateNetworkMode('sbx-network-cycle', {
+      networkMode: 'model-proxy',
+      expectedBinary: 'opencode',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        allowedModels: ['gpt-test'],
+      },
+    })
+    expect(toProxy).toMatchObject({
+      status: 'migrated',
+      modeBefore: 'egress',
+      modeAfter: 'model-proxy',
+      recreated: ['main-container', 'model-proxy-sidecar'],
+      sessionsInvalidated: true,
+      rollbackPerformed: false,
+      proxy: {
+        modeBefore: 'egress',
+        modeAfter: 'model-proxy',
+        changed: true,
+        routeCountBefore: 0,
+        routeCountAfter: 1,
+        capabilityReissued: true,
+        sidecarRecreated: true,
+      },
+    })
+    expect(toProxy.appliedChanges).toEqual(expect.arrayContaining(['networkMode', 'modelProxy']))
+    expect(docker.calls).toContain('network-create:she-sbx-network-cycle:internal')
+    expect(docker.containers.get('she-sbx-network-cycle')).toMatchObject({
+      networkMode: 'model-proxy',
+      networkName: 'she-sbx-network-cycle',
+      environment: {
+        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-network-cycle-model-proxy:8080/v1',
+        SHE_MODEL_PROXY_PROVIDER: 'openai',
+      },
+    })
+    expect(docker.sidecars.get('she-sbx-network-cycle-model-proxy')).toMatchObject({
+      networkName: 'she-sbx-network-cycle',
+      capabilityRoutesFile: join(dir, 'sandboxes', 'sbx-network-cycle', 'model-proxy', 'routes.json'),
+    })
+    expect(await readFile(homeFile, 'utf8')).toBe('keep-me\n')
+    expect(await readFile(join(dir, 'sandboxes', 'sbx-network-cycle', 'model-proxy', 'token'), 'utf8')).toBe('she-cap-opaque-secret\n')
+    const openCodePath = join(homeRoot, '.config', 'opencode', 'opencode.jsonc')
+    expect(await readFile(openCodePath, 'utf8')).toContain('she-sbx-network-cycle-model-proxy:8080/__she/routes/default/v1')
+    expect(toProxy.sandbox).toMatchObject({
+      status: 'running',
+      networkMode: 'model-proxy',
+      modelProxy: { capabilityId: 'cap-fake-1', provider: 'openai', state: 'running' },
+    })
+
+    const toEgressProxy = await service.migrateNetworkMode('sbx-network-cycle', { networkMode: 'egress-proxy' })
+    expect(toEgressProxy).toMatchObject({
+      status: 'migrated',
+      modeBefore: 'model-proxy',
+      modeAfter: 'egress-proxy',
+      recreated: ['main-container', 'model-proxy-sidecar'],
+      proxy: {
+        modeBefore: 'model-proxy',
+        modeAfter: 'egress-proxy',
+        changed: true,
+        routeCountBefore: 1,
+        routeCountAfter: 1,
+        capabilityReissued: true,
+        sidecarRecreated: true,
+      },
+    })
+    expect(docker.calls).toContain('network-create:she-sbx-network-cycle:egress')
+    expect(modelProxyProvisioner.issued).toHaveLength(2)
+    expect(modelProxyProvisioner.revoked).toContain('cap-fake-1')
+    expect((await service.inspect('sbx-network-cycle')).modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-2',
+      state: 'running',
+    })
+
+    const toEgress = await service.migrateNetworkMode('sbx-network-cycle', { networkMode: 'egress' })
+    expect(toEgress).toMatchObject({
+      status: 'migrated',
+      modeBefore: 'egress-proxy',
+      modeAfter: 'egress',
+      recreated: ['main-container'],
+      proxy: {
+        modeBefore: 'egress-proxy',
+        modeAfter: 'egress',
+        changed: true,
+        routeCountBefore: 1,
+        routeCountAfter: 0,
+        capabilityReissued: false,
+        sidecarRecreated: false,
+      },
+      sandbox: { status: 'running', networkMode: 'egress' },
+    })
+    expect(toEgress.appliedChanges).toContain('modelProxy')
+    expect(docker.sidecars.has('she-sbx-network-cycle-model-proxy')).toBe(false)
+    expect(docker.networks.has('she-sbx-network-cycle')).toBe(false)
+    expect(docker.containers.get('she-sbx-network-cycle')).toMatchObject({ networkMode: 'egress' })
+    expect(docker.containers.get('she-sbx-network-cycle')?.networkName).toBeUndefined()
+    await expect(readFile(join(dir, 'sandboxes', 'sbx-network-cycle', 'model-proxy', 'token'), 'utf8'))
+      .rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(homeRoot, '.config', 'she', 'model-proxy.json'), 'utf8'))
+      .rejects.toMatchObject({ code: 'ENOENT' })
+    const cleanedOpenCode = await readFile(openCodePath, 'utf8')
+    expect(cleanedOpenCode).not.toContain('she-proxy')
+    expect(cleanedOpenCode).not.toContain('she-sbx-network-cycle-model-proxy')
+    expect(modelProxyProvisioner.revoked).toEqual(expect.arrayContaining(['cap-fake-1', 'cap-fake-2']))
+    expect(await readFile(homeFile, 'utf8')).toBe('keep-me\n')
+    const auditText = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
+    expect(auditText).toContain('sandbox.network_migrated')
+    expect(auditText).not.toContain('she-cap-')
+  })
+
+  it('rolls back a failed network migration and restores the old capability, sidecar and managed config', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    await listenModelProxySocket(join(dir, 'run', 'model-proxy.sock'))
+    await service.create(sandboxSpec('sbx-network-rollback', {
+      networkMode: 'model-proxy',
+      command: ['sleep', 'infinity'],
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const root = join(dir, 'sandboxes', 'sbx-network-rollback')
+    const tokenPath = join(root, 'model-proxy', 'token')
+    const openCodePath = join(root, 'home', '.config', 'opencode', 'opencode.jsonc')
+    const oldToken = await readFile(tokenPath, 'utf8')
+    const oldOpenCode = await readFile(openCodePath, 'utf8')
+    const before = await service.inspect('sbx-network-rollback')
+    expect(before.modelProxy?.capabilityId).toBe('cap-fake-1')
+
+    docker.failNextProxy = true
+    await expect(service.migrateNetworkMode('sbx-network-rollback', { networkMode: 'egress-proxy' }))
+      .rejects.toThrow('injected sidecar failure')
+
+    const restored = await service.inspect('sbx-network-rollback')
+    expect(restored).toMatchObject({
+      status: 'running',
+      networkMode: 'model-proxy',
+      modelProxy: { capabilityId: 'cap-fake-1', state: 'running' },
+    })
+    expect(docker.networks.has('she-sbx-network-rollback')).toBe(true)
+    expect(docker.sidecars.get('she-sbx-network-rollback-model-proxy')).toMatchObject({
+      networkName: 'she-sbx-network-rollback',
+      capabilityRoutesFile: join(root, 'model-proxy', 'routes.json'),
+    })
+    expect(await readFile(tokenPath, 'utf8')).toBe(oldToken)
+    expect(await readFile(openCodePath, 'utf8')).toBe(oldOpenCode)
+    expect(modelProxyProvisioner.issued).toHaveLength(2)
+    expect(modelProxyProvisioner.revoked).toContain('cap-fake-2')
+    expect(modelProxyProvisioner.revoked).not.toContain('cap-fake-1')
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8'))
+      .toEqual(expect.stringContaining('sandbox.network_migration_failed'))
+    expect(JSON.parse(await readFile(join(root, 'sandbox.json'), 'utf8'))).toMatchObject({
+      spec: { networkMode: 'model-proxy' },
+    })
+  })
+
+  it('validates network-family migration targets and incompatible sandbox state', async () => {
+    const { dir, service } = await harness()
+    await service.create(sandboxSpec('sbx-network-validate', { networkMode: 'egress' }))
+    await expect(service.migrateNetworkMode('sbx-network-validate', { networkMode: 'egress' }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.migrateNetworkMode('sbx-network-validate', {
+      networkMode: 'none',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+      },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect((await service.inspect('sbx-network-validate'))?.status).toBe('running')
+
+    await service.create(sandboxSpec('sbx-network-runtime-none', {
+      networkMode: 'egress',
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+    }))
+    await expect(service.migrateNetworkMode('sbx-network-runtime-none', { networkMode: 'none' }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    expect((await service.inspect('sbx-network-runtime-none'))?.status).toBe('running')
+
+    await service.create(sandboxSpec('sbx-network-no-runtime', { networkMode: 'egress' }))
+    const none = await service.migrateNetworkMode('sbx-network-no-runtime', { networkMode: 'none' })
+    expect(none).toMatchObject({
+      status: 'migrated',
+      modeBefore: 'egress',
+      modeAfter: 'none',
+      sandbox: { networkMode: 'none', status: 'running' },
+    })
+    expect(none.proxy).toBeUndefined()
+
+    await listenModelProxySocket(join(dir, 'run', 'model-proxy.sock'))
+    await expect(service.migrateNetworkMode('sbx-network-no-runtime', { networkMode: 'model-proxy' }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('serves network migration over the broker socket client API', async () => {
+    const { dir, service, docker } = await harness()
+    await service.create(sandboxSpec('sbx-network-http', { networkMode: 'egress' }))
+    const socketPath = join(dir, 'broker.sock')
+    const server = new BrokerServer({ socketPath, service, token: 'broker-token', brokerVersion: '0.1.0' })
+    await server.start()
+    cleanup.push(async () => server.close())
+    const client = new SandboxBrokerClient({ socketPath, token: 'broker-token' })
+    const result = await client.migrateNetworkMode('sbx-network-http', { networkMode: 'none' })
+    expect(result).toMatchObject({
+      status: 'migrated',
+      modeBefore: 'egress',
+      modeAfter: 'none',
+      appliedChanges: ['networkMode'],
+    })
+    expect(docker.containers.get('she-sbx-network-http')).toMatchObject({ networkMode: 'none' })
+  })
+
 })
 
 describe('broker-managed shared resources', () => {

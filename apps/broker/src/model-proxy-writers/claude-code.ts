@@ -90,3 +90,28 @@ export async function configureClaudeCode(context: ModelProxyWriterContext): Pro
       : `generated Claude Code settings.json env and ${String(models.length)} selectable model(s) for ${route.providerKey}`,
   }
 }
+
+
+/** Remove SHE-managed Anthropic endpoint env and model selectors from Claude Code settings. */
+export function cleanupClaudeConfig(value: JsonRecord, managedModels: ReadonlySet<string>): JsonRecord {
+  const existingEnv = record(value.env)
+  const nextEnv: JsonRecord = { ...existingEnv }
+  const managedEndpoint = typeof nextEnv.ANTHROPIC_BASE_URL === 'string'
+    && (nextEnv.ANTHROPIC_BASE_URL.includes('/__she/routes/') || nextEnv.ANTHROPIC_BASE_URL.startsWith('http://she-'))
+  if (nextEnv.ANTHROPIC_AUTH_TOKEN === 'she-sidecar-managed') delete nextEnv.ANTHROPIC_AUTH_TOKEN
+  if (managedEndpoint) {
+    delete nextEnv.ANTHROPIC_BASE_URL
+    delete nextEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+  }
+  for (const key of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'] as const) {
+    if (typeof nextEnv[key] === 'string' && managedModels.has(nextEnv[key] as string)) delete nextEnv[key]
+  }
+  const next: JsonRecord = { ...value, env: nextEnv }
+  if (typeof value.model === 'string' && managedModels.has(value.model)) delete next.model
+  if (Array.isArray(value.availableModels)
+    && value.availableModels.length > 0
+    && value.availableModels.every(model => typeof model === 'string' && managedModels.has(model))) {
+    delete next.availableModels
+  }
+  return next
+}

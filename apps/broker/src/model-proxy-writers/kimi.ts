@@ -122,6 +122,29 @@ export function mergeKimiConfigText(source: string, routes: readonly ResolvedAge
   }
 }
 
+/** Remove SHE-owned provider/model tables and managed default from Kimi config. */
+export function cleanupKimiConfigText(source: string): string {
+  let text = stripManagedKimiTables(source)
+  const lines = text.split(/\r?\n/)
+  let firstTable = lines.findIndex(line => line.trim().startsWith('['))
+  if (firstTable < 0) firstTable = lines.length
+  const kept: string[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    if (index < firstTable) {
+      const match = /^\s*default_model\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))/.exec(line)
+      if (match !== null) {
+        const value = match[1] ?? match[2] ?? match[3] ?? ''
+        if (managedProviderKey(value.split('/')[0] ?? '')) continue
+      }
+    }
+    kept.push(line)
+  }
+  return kept.join('\n').replace(/\s+$/, '') === ''
+    ? ''
+    : `${kept.join('\n').replace(/\s+$/, '')}\n`
+}
+
 export async function configureKimi(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const path = join(context.input.homeRoot, '.kimi-code', 'config.toml')
   let current: { readonly exists: boolean; readonly text?: string }

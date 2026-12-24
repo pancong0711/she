@@ -28,6 +28,8 @@ import type {
   SandboxOutboxFileTransferReceipt,
   SandboxOutboxFileTransferRequest,
   SandboxModelProxyConversionRequest,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
   SandboxModelProxyHealthView,
   SandboxSharedMountDetachRequest,
   SandboxSharedResourceDeletionView,
@@ -284,6 +286,13 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/apply-settings`, input),
       'applySettings',
+    )
+  }
+
+  async migrateNetworkMode(name: string, input: SandboxNetworkMigrationRequest): Promise<SandboxNetworkMigrationResult> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/network-migrate`, input),
+      'migrateNetworkMode',
     )
   }
 

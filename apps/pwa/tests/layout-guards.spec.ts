@@ -157,8 +157,14 @@ describe('PWA layout guards', () => {
     expect(page).toContain('modelProxy: nextModelProxy')
     expect(page).toContain('同网络模式族')
     expect(page).toContain('sandboxRecreateDraft.busyPolicy')
+    expect(page).toContain('sandboxRecreateDraft.networkMode')
+    expect(page).toContain('migrateSandboxNetwork')
+    expect(page).toContain('跨族迁移目标')
     expect(page).toContain('应用设置并重建')
     expect(page).not.toContain('await recreateSandbox(')
+    const brokerApi = readFileSync(join(SRC, 'api/broker.ts'), 'utf8')
+    expect(brokerApi).toContain('migrateSandboxNetwork')
+    expect(brokerApi).toContain('/network-migrate')
   })
 
   it('surfaces per-task active turns, durable waits and a single cancel entry', () => {

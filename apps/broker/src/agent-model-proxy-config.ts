@@ -18,7 +18,16 @@ import { configurePi } from './model-proxy-writers/pi.js'
 import { configureDsh } from './model-proxy-writers/dsh.js'
 import { configureClaudeCode } from './model-proxy-writers/claude-code.js'
 import { configureCodex } from './model-proxy-writers/codex.js'
-import { readConfigText, writeConfigText } from './model-proxy-writers/config-io.js'
+import { readJsonConfig, readConfigText, writeConfigText, writeJsonConfig } from './model-proxy-writers/config-io.js'
+import { cleanupOpenCodeConfigText } from './model-proxy-writers/opencode.js'
+import { cleanupQwenConfig } from './model-proxy-writers/qwen.js'
+import { cleanupKimiConfigText } from './model-proxy-writers/kimi.js'
+import { cleanupMcodeConfigText } from './model-proxy-writers/mcode.js'
+import { cleanupPiConfig } from './model-proxy-writers/pi.js'
+import { cleanupDshPatchText } from './model-proxy-writers/dsh.js'
+import { cleanupClaudeConfig } from './model-proxy-writers/claude-code.js'
+import { cleanupCodexConfigText } from './model-proxy-writers/codex.js'
+import { modelProxyRoutesOf } from './sandbox-model-proxy.js'
 
 export type { AgentModelProxyConfigInput, AgentModelProxyRouteInput }
 
@@ -170,5 +179,121 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
       status: 'failed', agentKind: normalized,
       detail: error instanceof Error ? error.message : String(error),
     }
+  }
+}
+
+
+export interface AgentModelProxyCleanupInput {
+  readonly homeRoot: string
+  readonly agentKind: string
+  /** Source proxy routes used to identify managed model names. */
+  readonly modelProxy?: import('@she/protocol').SandboxModelProxySpec
+}
+
+async function cleanupTextConfig(
+  path: string,
+  transform: (source: string) => string,
+): Promise<'cleaned' | 'preserved' | 'missing'> {
+  const current = await readConfigText(path).catch(() => undefined)
+  if (current === undefined) return 'preserved'
+  if (!current.exists) return 'missing'
+  let next: string
+  try {
+    next = transform(current.text ?? '')
+  } catch {
+    return 'preserved'
+  }
+  if (next.trim() === '') {
+    await rm(path, { force: true })
+    return 'cleaned'
+  }
+  await writeConfigText(path, next.endsWith('\n') ? next : `${next}\n`)
+  return 'cleaned'
+}
+
+async function cleanupJsonConfig(
+  path: string,
+  transform: (value: Record<string, unknown>) => Record<string, unknown>,
+): Promise<'cleaned' | 'preserved' | 'missing'> {
+  const current = await readJsonConfig(path).catch(() => undefined)
+  if (current === undefined) return 'preserved'
+  if (!current.exists) return 'missing'
+  const next = transform(current.value ?? {})
+  await writeJsonConfig(path, next)
+  return 'cleaned'
+}
+
+/**
+ * Remove SHE-managed provider routing from a sandbox home when it leaves the
+ * credential-proxy network family. Only SHE-owned provider keys/blocks and
+ * the managed binding file are touched; unrelated user settings are preserved.
+ */
+export async function cleanupAgentForModelProxy(
+  input: AgentModelProxyCleanupInput,
+): Promise<SandboxModelProxyAgentConfigView> {
+  const agentKind = normalizeAgentKind(input.agentKind.trim().toLowerCase())
+  const managedModels = new Set(
+    modelProxyRoutesOf(input.modelProxy).flatMap(route => route.allowedModels ?? []),
+  )
+  const home = input.homeRoot
+  await rm(join(home, '.config', 'she', 'model-proxy.json'), { force: true })
+  const cleaned: string[] = []
+  const preserved: string[] = []
+  let primaryPath: string | undefined
+  const apply = async (
+    path: string,
+    action: () => Promise<'cleaned' | 'preserved' | 'missing'>,
+  ): Promise<void> => {
+    primaryPath ??= path
+    const result = await action()
+    if (result === 'cleaned') cleaned.push(path)
+    else if (result === 'preserved') preserved.push(path)
+  }
+  try {
+    if (agentKind === 'opencode') {
+      const path = join(home, '.config', 'opencode', 'opencode.jsonc')
+      await apply(path, () => cleanupTextConfig(path, cleanupOpenCodeConfigText))
+    } else if (agentKind === 'qwen') {
+      const path = join(home, '.qwen', 'settings.json')
+      await apply(path, () => cleanupJsonConfig(path, value => cleanupQwenConfig(value, managedModels)))
+    } else if (agentKind === 'kimi') {
+      const path = join(home, '.kimi-code', 'config.toml')
+      await apply(path, () => cleanupTextConfig(path, cleanupKimiConfigText))
+    } else if (agentKind === 'mcode') {
+      const path = join(home, '.minimax', 'config.yaml')
+      await apply(path, () => cleanupTextConfig(path, cleanupMcodeConfigText))
+    } else if (agentKind === 'pi') {
+      const path = join(home, '.pi', 'agent', 'models.json')
+      await apply(path, () => cleanupJsonConfig(path, cleanupPiConfig))
+    } else if (agentKind === 'dsh') {
+      for (const profile of ['headless', 'acp'] as const) {
+        const path = join(home, '.dsh', 'profiles', profile, 'cordis.patch.yml')
+        await apply(path, () => cleanupTextConfig(path, cleanupDshPatchText))
+      }
+    } else if (agentKind === 'claude-code') {
+      const path = join(home, '.claude', 'settings.json')
+      await apply(path, () => cleanupJsonConfig(path, value => cleanupClaudeConfig(value, managedModels)))
+    } else if (agentKind === 'codex') {
+      const path = join(home, '.codex', 'config.toml')
+      await apply(path, () => cleanupTextConfig(path, source => cleanupCodexConfigText(source, managedModels)))
+      await rm(join(home, '.codex', 'she-model-catalog.json'), { force: true })
+    }
+  } catch (error) {
+    return {
+      status: 'failed',
+      agentKind,
+      ...(primaryPath === undefined ? {} : { path: primaryPath }),
+      detail: `managed model-proxy config cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+  return {
+    status: 'preserved',
+    agentKind,
+    ...(primaryPath === undefined ? {} : { path: primaryPath }),
+    detail: cleaned.length === 0
+      ? (preserved.length === 0
+          ? 'no known managed Agent config was present; provider routing was removed'
+          : `managed config at ${preserved.join(', ')} could not be parsed and was preserved`)
+      : `removed SHE-managed provider routing from ${cleaned.join(', ')}`,
   }
 }

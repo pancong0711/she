@@ -181,6 +181,27 @@ export function mergeCodexConfigText(
   }
 }
 
+/** Remove SHE-managed Codex provider tables and managed top-level selectors. */
+export function cleanupCodexConfigText(source: string, managedModels: ReadonlySet<string>): string {
+  let lines = stripManagedCodexTables(source).split(/\r?\n/)
+  const provider = findTopLevelValue(lines, 'model_provider')
+  const providerManaged = provider?.value !== undefined && managedProviderKey(provider.value.trim())
+  const remove = new Set<number>()
+  if (provider !== undefined && providerManaged) remove.add(provider.index)
+  for (const key of ['model_catalog_json', 'model', 'review_model'] as const) {
+    const current = findTopLevelValue(lines, key)
+    if (current === undefined) continue
+    const value = current.value?.trim() ?? ''
+    const shouldRemove = key === 'model_catalog_json'
+      ? value === CODEX_MODEL_CATALOG_CONTAINER_PATH || value.includes('she-model-catalog.json') || providerManaged
+      : providerManaged || managedModels.has(value)
+    if (shouldRemove) remove.add(current.index)
+  }
+  lines = lines.filter((_line, index) => !remove.has(index))
+  const text = lines.join('\n').replace(/\s+$/, '')
+  return text === '' ? '' : `${text}\n`
+}
+
 export async function configureCodex(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const path = join(context.input.homeRoot, '.codex', 'config.toml')
   const catalogPath = join(context.input.homeRoot, '.codex', 'she-model-catalog.json')

@@ -52,3 +52,22 @@ export async function configureQwen(context: ModelProxyWriterContext): Promise<S
     ...(current.exists ? { detail: 'OpenAI-compatible routes were merged; other settings preserved' } : {}),
   }
 }
+
+
+/** Remove SHE-injected OpenAI-compatible providers from Qwen settings.json. */
+export function cleanupQwenConfig(value: JsonRecord, managedModels: ReadonlySet<string>): JsonRecord {
+  const modelProviders = record(value.modelProviders)
+  const openai = Array.isArray(modelProviders.openai)
+    ? modelProviders.openai.filter(route => !(isRecord(route) && route.envKey === 'SHE_MODEL_PROXY_API_KEY'))
+    : []
+  const next: JsonRecord = {
+    ...value,
+    modelProviders: { ...modelProviders, openai },
+  }
+  const model = record(value.model)
+  if (typeof model.name === 'string' && managedModels.has(model.name)) {
+    const { name: _managedName, ...rest } = model
+    next.model = rest
+  }
+  return next
+}

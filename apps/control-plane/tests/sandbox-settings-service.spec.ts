@@ -3,6 +3,8 @@ import { InMemoryEventStore, SequentialIdGenerator, SystemClock } from '@she/con
 import type {
   SandboxApplySettingsRequest,
   SandboxApplySettingsResult,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
   SandboxSharedMount,
   SandboxView,
 } from '@she/protocol'
@@ -46,8 +48,29 @@ function appliedResult(
 class FakeBroker implements SandboxSettingsBroker {
   sandbox = sandboxView()
   readonly calls: Array<{ readonly name: string; readonly input: SandboxApplySettingsRequest }> = []
+  readonly migrationCalls: Array<{ readonly name: string; readonly input: SandboxNetworkMigrationRequest }> = []
   failWith: Error | undefined
+  migrationFailWith: Error | undefined
   resultFactory: ((input: SandboxApplySettingsRequest) => SandboxApplySettingsResult) | undefined
+  migrationResultFactory: ((input: SandboxNetworkMigrationRequest) => SandboxNetworkMigrationResult) | undefined
+
+  async migrateNetworkMode(name: string, input: SandboxNetworkMigrationRequest): Promise<SandboxNetworkMigrationResult> {
+    this.migrationCalls.push({ name, input })
+    if (this.migrationFailWith !== undefined) throw this.migrationFailWith
+    return this.migrationResultFactory?.(input) ?? {
+      status: 'migrated',
+      sandbox: this.sandbox,
+      modeBefore: this.sandbox.networkMode,
+      modeAfter: input.networkMode,
+      appliedChanges: ['networkMode'],
+      preservedData: ['/home/agent', '/cache', '/inbox', '/outbox', '/workspace'],
+      recreated: ['main-container'],
+      sharedMounts: { before: [], after: input.sharedMounts ?? [], refreshed: false },
+      sessionsInvalidated: true,
+      warnings: [],
+      rollbackPerformed: false,
+    }
+  }
 
   async inspect(_name: string): Promise<SandboxView | undefined> {
     return this.sandbox
@@ -254,4 +277,130 @@ describe('SandboxSettingsService', () => {
       payload: { sandboxName: 'sbx-a', error: 'broker exploded' },
     })
   })
+  it('skips network migration for busy agents and audits without calling the broker', async () => {
+    const { broker, events, service } = await harness({
+      hasActiveAgentWork: async () => ({ active: true, detail: 'active task task-net' }),
+    })
+    const result = await service.migrate('sbx-a', { networkMode: 'model-proxy' })
+    expect(result).toMatchObject({
+      status: 'skipped',
+      busy: true,
+      reason: 'active task task-net',
+      modeBefore: 'egress',
+      modeAfter: 'model-proxy',
+      recreated: [],
+    })
+    expect(broker.migrationCalls).toEqual([])
+    const stored = await events.readAfter(null)
+    expect(stored.events.at(-1)?.event).toMatchObject({
+      type: 'sandbox.network_migration_skipped',
+      aggregateType: 'sandbox',
+      aggregateId: 'sbx-a',
+      payload: { sandboxName: 'sbx-a', modeBefore: 'egress', modeAfter: 'model-proxy', busy: true },
+    })
+  })
+
+  it('migrates network families, refreshes mounts, invalidates sessions and audits non-secret proxy metadata', async () => {
+    const { broker, events, invalidated, service } = await harness({
+      hasActiveAgentWork: async () => ({ active: false }),
+      resolveSharedMounts: async () => [{ resourceId: 'shr-net', readOnly: true }],
+    })
+    broker.sandbox = sandboxView({ networkMode: 'model-proxy' })
+    broker.migrationResultFactory = input => ({
+      status: 'migrated',
+      sandbox: sandboxView({ networkMode: input.networkMode }),
+      modeBefore: 'model-proxy',
+      modeAfter: input.networkMode,
+      appliedChanges: ['networkMode'],
+      preservedData: ['/home/agent', '/cache', '/inbox', '/outbox', '/workspace'],
+      recreated: ['main-container'],
+      sharedMounts: { before: [], after: input.sharedMounts ?? [], refreshed: false },
+      proxy: {
+        modeBefore: 'model-proxy',
+        modeAfter: input.networkMode,
+        changed: true,
+        routeCountBefore: 1,
+        routeCountAfter: 0,
+        capabilityReissued: false,
+        sidecarRecreated: false,
+        agentConfigStatus: 'preserved',
+      },
+      sessionsInvalidated: true,
+      warnings: [],
+      rollbackPerformed: false,
+    })
+    const result = await service.migrate('sbx-a', {
+      networkMode: 'egress',
+      refreshSharedMounts: true,
+    })
+    expect(broker.migrationCalls).toHaveLength(1)
+    expect(broker.migrationCalls[0]?.input).toEqual({
+      networkMode: 'egress',
+      sharedMounts: [{ resourceId: 'shr-net', readOnly: true }],
+      startAfterMigration: true,
+    })
+    expect(result).toMatchObject({
+      status: 'migrated',
+      modeAfter: 'egress',
+      sharedMounts: { refreshed: true, after: [{ resourceId: 'shr-net', readOnly: true }] },
+    })
+    expect(invalidated).toEqual([{ sandboxName: 'sbx-a', agentId: 'agent-a', reason: 'sandbox_network_migrated' }])
+    const stored = await events.readAfter(null)
+    expect(stored.events.at(-1)?.event).toMatchObject({
+      type: 'sandbox.network_migrated',
+      aggregateType: 'sandbox',
+      aggregateId: 'sbx-a',
+      payload: {
+        sandboxName: 'sbx-a',
+        modeBefore: 'model-proxy',
+        modeAfter: 'egress',
+        changes: ['networkMode'],
+        capabilityReissued: false,
+        sidecarRecreated: false,
+        sessionsInvalidated: true,
+      },
+    })
+  })
+
+  it('validates migration targets, modelProxy placement, force confirmation and conflicts', async () => {
+    const { broker, service } = await harness()
+    await expect(service.migrate('sbx-a', { networkMode: 'egress' }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.migrate('sbx-a', {
+      networkMode: 'egress',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+      },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.migrate('sbx-a', {
+      networkMode: 'model-proxy',
+      busyPolicy: 'force',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.migrate('sbx-a', {
+      networkMode: 'model-proxy',
+      unknownField: true,
+    } as never)).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.migrate('sbx-a', {
+      networkMode: 'model-proxy',
+      refreshSharedMounts: true,
+      sharedMounts: [{ resourceId: 'shr-a', readOnly: true }],
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(broker.migrationCalls).toEqual([])
+  })
+
+  it('audits broker migration failures without masking the original error', async () => {
+    const { broker, events, service } = await harness()
+    broker.migrationFailWith = new Error('network migration exploded')
+    await expect(service.migrate('sbx-a', { networkMode: 'model-proxy' }))
+      .rejects.toThrow('network migration exploded')
+    const stored = await events.readAfter(null)
+    expect(stored.events.at(-1)?.event).toMatchObject({
+      type: 'sandbox.network_migration_failed',
+      aggregateId: 'sbx-a',
+      payload: { sandboxName: 'sbx-a', modeBefore: 'egress', modeAfter: 'model-proxy', error: 'network migration exploded' },
+    })
+  })
+
 })

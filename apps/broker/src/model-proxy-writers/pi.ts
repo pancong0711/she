@@ -47,3 +47,14 @@ export async function configurePi(context: ModelProxyWriterContext): Promise<San
       : { detail: 'generated she-proxy provider' }),
   }
 }
+
+
+/** Remove SHE-owned provider entries from Pi models.json while preserving others. */
+export function cleanupPiConfig(value: JsonRecord): JsonRecord {
+  const providers = record(value.providers)
+  const nextProviders: JsonRecord = { ...providers }
+  for (const key of Object.keys(nextProviders)) {
+    if (key === 'she-proxy' || key.startsWith('she-proxy-')) delete nextProviders[key]
+  }
+  return { ...value, providers: nextProviders }
+}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryEventStore, TopicManagementError } from '@she/control'
-import type { SandboxApplySettingsRequest, SandboxApplySettingsResult, SandboxBatchLifecycleRequest, SandboxBatchLifecycleResult } from '@she/protocol'
+import type { SandboxApplySettingsRequest, SandboxApplySettingsResult, SandboxBatchLifecycleRequest, SandboxBatchLifecycleResult, SandboxNetworkMigrationRequest, SandboxNetworkMigrationResult } from '@she/protocol'
 import { ControlPlaneServer, type SandboxRouteHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -161,6 +161,46 @@ describe('sandbox batch lifecycle control-plane routes', () => {
     const malformed = await jsonRequest(socketPath, 'POST', '/v1/sandboxes/sbx-a/apply-settings', [])
     expect(malformed.status).toBe(400)
     const wrongMethod = await jsonRequest(socketPath, 'GET', '/v1/sandboxes/sbx-a/apply-settings')
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('forwards POST /v1/sandboxes/:name/network-migrate and rejects wrong methods', async () => {
+    const calls: Array<{ readonly name: string; readonly input: SandboxNetworkMigrationRequest }> = []
+    const migrationResult: SandboxNetworkMigrationResult = {
+      status: 'migrated',
+      sandbox: {
+        name: 'sbx-a', role: 'worker', agentId: 'agent-a', status: 'running', networkMode: 'model-proxy',
+      },
+      modeBefore: 'egress',
+      modeAfter: 'model-proxy',
+      appliedChanges: ['networkMode', 'modelProxy'],
+      preservedData: ['/home/agent'],
+      recreated: ['main-container', 'model-proxy-sidecar'],
+      sharedMounts: { before: [], after: [], refreshed: false },
+      sessionsInvalidated: true,
+      warnings: [],
+      rollbackPerformed: false,
+    }
+    const socketPath = await setup({
+      batchLifecycle: async () => result,
+      migrateNetwork: async (name, input) => {
+        calls.push({ name, input })
+        return migrationResult
+      },
+    })
+    const response = await jsonRequest(socketPath, 'POST', '/v1/sandboxes/sbx-a/network-migrate', {
+      networkMode: 'model-proxy',
+      busyPolicy: 'wait',
+    })
+    expect(response.status).toBe(200)
+    expect(response.json).toMatchObject({ ok: true, value: migrationResult })
+    expect(calls).toEqual([{
+      name: 'sbx-a',
+      input: { networkMode: 'model-proxy', busyPolicy: 'wait' },
+    }])
+    const malformed = await jsonRequest(socketPath, 'POST', '/v1/sandboxes/sbx-a/network-migrate', [])
+    expect(malformed.status).toBe(400)
+    const wrongMethod = await jsonRequest(socketPath, 'GET', '/v1/sandboxes/sbx-a/network-migrate')
     expect(wrongMethod.status).toBe(405)
   })
 

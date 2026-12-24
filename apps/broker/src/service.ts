@@ -33,6 +33,8 @@ import type {
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
   SandboxModelProxySpec,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
   SandboxProviderHealth,
   SandboxRepairResultView,
   SandboxRecreateRequest,
@@ -63,7 +65,7 @@ import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, Dock
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, normalizeModelProxySpec, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
-import { configureAgentForModelProxy, snapshotAgentModelProxyConfig } from './agent-model-proxy-config.js'
+import { cleanupAgentForModelProxy, configureAgentForModelProxy, snapshotAgentModelProxyConfig } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
   /** Host-side control-plane proxy Unix socket. It is mounted read-only into the sidecar. */
@@ -138,6 +140,9 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.container_recreate_failed',
   'sandbox.settings_applied',
   'sandbox.settings_apply_failed',
+  'sandbox.network_migrated',
+  'sandbox.network_migration_failed',
+  'sandbox.network_migration_rollback_failed',
   'sandbox.rollback',
   'sandbox.rollback_failed',
 ])
@@ -2834,6 +2839,630 @@ export class SandboxBrokerService implements SandboxProvider {
             `model proxy settings could not be applied: ${error instanceof Error ? error.message : String(error)}`,
           )
     }
+  }
+
+  /**
+   * Transactionally migrate a sandbox between network families
+   * (`none`, `egress`, `egress-proxy`, `model-proxy`).
+   *
+   * Persistent home/cache/workspace/shared data is reused in place. The old
+   * container/network/sidecar stay authoritative until every preflight and
+   * new capability issuance has succeeded; the cutover then rebuilds the
+   * target network, sidecar, capability files and managed Agent config and
+   * rolls the complete old topology back on any failure.
+   */
+  async migrateNetworkMode(
+    name: string,
+    input: SandboxNetworkMigrationRequest,
+  ): Promise<SandboxNetworkMigrationResult> {
+    const record = this.requireRecord(name)
+    if (!isPlainObject(input)) throw new BrokerError('invalid_request', 'network migration input is required')
+    const allowedInput = new Set([
+      'networkMode', 'modelProxy', 'image', 'expectedBinary', 'agentImage', 'sharedMounts',
+      'resources', 'agentRuntime', 'startAfterMigration',
+    ])
+    for (const key of Object.keys(input)) {
+      if (!allowedInput.has(key)) {
+        throw new BrokerError('invalid_request', `network migration field ${key} is not supported`)
+      }
+    }
+    const targetMode = input.networkMode
+    if (targetMode !== 'none' && targetMode !== 'egress' && targetMode !== 'egress-proxy' && targetMode !== 'model-proxy') {
+      throw new BrokerError('invalid_request', 'networkMode must be none, egress, egress-proxy or model-proxy')
+    }
+    if (targetMode === record.spec.networkMode) {
+      throw new BrokerError(
+        'invalid_request',
+        `sandbox is already in networkMode=${record.spec.networkMode}; use apply-settings for same-family changes`,
+      )
+    }
+    if (input.startAfterMigration !== undefined && typeof input.startAfterMigration !== 'boolean') {
+      throw new BrokerError('invalid_request', 'startAfterMigration must be a boolean')
+    }
+
+    const image = input.image === undefined ? record.image : String(input.image).trim()
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(image)) {
+      throw new BrokerError('invalid_request', 'image name is invalid')
+    }
+    const expectedBinary = input.expectedBinary === undefined ? undefined : String(input.expectedBinary).trim()
+    if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
+      throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
+    }
+    const explicitAgentImagePin = input.agentImage === undefined ? undefined : normalizeAgentImagePin(input.agentImage)
+    const agentImagePin = explicitAgentImagePin
+      ?? (image === record.image ? normalizeAgentImagePin(record.spec.agentImage) : undefined)
+    const sharedMounts = input.sharedMounts === undefined
+      ? record.spec.sharedMounts
+      : this.normalizeSharedMounts(input.sharedMounts)
+    const resources = input.resources === undefined ? record.spec.resources : normalizeSandboxResources(input.resources)
+    let nextAgentRuntime = record.spec.agentRuntime
+    if (input.agentRuntime !== undefined) {
+      const patch = normalizeAgentRuntimePolicyPatch(input.agentRuntime)
+      if (nextAgentRuntime === undefined) {
+        throw new BrokerError('invalid_request', 'agentRuntime.teamToolsPolicy cannot be applied to a sandbox without agentRuntime')
+      }
+      const { teamToolsPolicy: _previousTeamToolsPolicy, ...rest } = nextAgentRuntime
+      nextAgentRuntime = patch.teamToolsPolicy === undefined
+        ? rest
+        : { ...rest, teamToolsPolicy: patch.teamToolsPolicy }
+    }
+
+    const requestedModelProxy = input.modelProxy === undefined
+      ? undefined
+      : normalizeModelProxySetting(input.modelProxy)
+    if (!isCredentialProxyMode(targetMode) && requestedModelProxy !== undefined) {
+      throw new BrokerError(
+        'invalid_request',
+        'network migration modelProxy is only valid when target networkMode is model-proxy or egress-proxy',
+      )
+    }
+    let targetModelProxy: SandboxModelProxySpec | undefined
+    if (isCredentialProxyMode(targetMode)) {
+      targetModelProxy = requestedModelProxy
+        ?? (isCredentialProxyMode(record.spec.networkMode) ? record.spec.modelProxy : undefined)
+      if (targetModelProxy === undefined) {
+        throw new BrokerError(
+          'invalid_request',
+          'network migration into egress-proxy/model-proxy requires modelProxy configuration',
+        )
+      }
+      targetModelProxy = normalizeModelProxySpec(targetModelProxy)
+      if (this.options.modelProxy === undefined || this.options.modelProxy.sidecarImage.trim() === '') {
+        throw new BrokerError('unavailable', 'model-proxy network mode requires broker model proxy configuration')
+      }
+      if (this.options.modelProxyProvisioner === undefined) {
+        throw new BrokerError('unavailable', 'automatic model proxy provisioning is not configured')
+      }
+      await assertModelProxySocket(this.options.modelProxy.socketPath)
+    }
+
+    const { modelProxy: _oldModelProxy, ...sourceBase } = specWithoutAgentImage(record.spec)
+    const nextSpec: SandboxSpec = {
+      ...sourceBase,
+      image,
+      networkMode: targetMode,
+      ...(sharedMounts === undefined ? {} : { sharedMounts }),
+      ...(resources === undefined ? {} : { resources }),
+      ...(nextAgentRuntime === undefined ? {} : { agentRuntime: nextAgentRuntime }),
+      ...(targetModelProxy === undefined ? {} : { modelProxy: targetModelProxy }),
+      ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
+    }
+    if (targetMode === 'none' && nextSpec.agentRuntime !== undefined) {
+      throw new BrokerError('invalid_request', 'networkMode=none is incompatible with agentRuntime; keep egress or remove agentRuntime first')
+    }
+    assertModelProxySpec(nextSpec)
+    const command = assertCommand(nextSpec.command)
+    this.assertSharedMountPolicy(nextSpec, name)
+    const hostMounts = await this.resolveSandboxMounts(nextSpec, record.paths.scratch)
+
+    const inspectedImage = await this.options.docker.inspectImage(image)
+    if (agentImagePin !== undefined && inspectedImage === undefined) {
+      throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${image}`)
+    }
+    const resolvedAgentImage = inspectedImage === undefined
+      ? undefined
+      : agentImageMetadataOf({
+          imageId: inspectedImage.imageId,
+          ...(inspectedImage.repoDigests.length === 0 ? {} : { imageDigest: inspectedImage.repoDigests[0] }),
+          labels: inspectedImage.labels,
+        })
+    const imagePinIssues = agentImagePinIssues(agentImagePin, resolvedAgentImage)
+    if (imagePinIssues.length > 0) {
+      throw new BrokerError('invalid_request', `agent image identity check failed: ${imagePinIssues.join('; ')}`)
+    }
+
+    const beforeSharedMounts = (record.spec.sharedMounts ?? []).map(mount => ({ ...mount }))
+    const afterSharedMounts = (nextSpec.sharedMounts ?? []).map(mount => ({ ...mount }))
+    const previousRoutes = modelProxyRoutesOf(record.spec.modelProxy)
+    const targetRoutes = modelProxyRoutesOf(targetModelProxy)
+    const routeCountBefore = previousRoutes.length
+    const routeCountAfter = targetRoutes.length
+    const oldProxyJson = record.spec.modelProxy === undefined
+      ? undefined
+      : stableJson(normalizeModelProxySpec(record.spec.modelProxy))
+    const newProxyJson = nextSpec.modelProxy === undefined
+      ? undefined
+      : stableJson(normalizeModelProxySpec(nextSpec.modelProxy))
+    const appliedChanges: string[] = ['networkMode']
+    if (image !== record.image) appliedChanges.push('image')
+    if (explicitAgentImagePin !== undefined && JSON.stringify(explicitAgentImagePin) !== JSON.stringify(record.spec.agentImage)) {
+      appliedChanges.push('agentImage')
+    }
+    if (expectedBinary !== undefined && expectedBinary !== '') appliedChanges.push('expectedBinary')
+    if (resources !== undefined && stableJson(resources) !== stableJson(record.spec.resources ?? {})) {
+      appliedChanges.push('resources')
+    }
+    if (sharedMounts !== undefined && stableJson(sharedMounts) !== stableJson(beforeSharedMounts)) {
+      appliedChanges.push('sharedMounts')
+    }
+    if (nextAgentRuntime?.teamToolsPolicy !== record.spec.agentRuntime?.teamToolsPolicy) {
+      appliedChanges.push('agentRuntime.teamToolsPolicy')
+    }
+    if (oldProxyJson !== newProxyJson) appliedChanges.push('modelProxy')
+    if (record.pendingRecreate === true) appliedChanges.push('pendingRecreate')
+
+    const preservedData = [
+      '/home/agent',
+      '/cache',
+      '/inbox',
+      '/outbox',
+      '/workspace',
+      ...new Set([
+        ...beforeSharedMounts.map(mount => `/shared/${mount.resourceId}`),
+        ...afterSharedMounts.map(mount => `/shared/${mount.resourceId}`),
+      ]),
+    ]
+
+    const mainBefore = await this.options.docker.inspect(record.containerName)
+    if (mainBefore.state === 'unknown') {
+      throw new BrokerError('unavailable', `cannot inspect sandbox before network migration: ${name}`)
+    }
+    const oldMainExisted = mainBefore.state !== 'missing'
+    const oldMainWasRunning = mainBefore.state === 'running'
+    const sidecarName = modelProxyContainerName(name)
+    let sidecarBefore: DockerInspectResult | undefined
+    if (isCredentialProxyMode(record.spec.networkMode)) {
+      sidecarBefore = await this.options.docker.inspect(sidecarName)
+      if (sidecarBefore.state === 'unknown') {
+        throw new BrokerError('unavailable', `cannot inspect model-proxy sidecar before migration: ${name}`)
+      }
+    }
+    const oldSidecarExisted = sidecarBefore !== undefined && sidecarBefore.state !== 'missing'
+    const oldSidecarWasRunning = sidecarBefore?.state === 'running'
+
+    const oldCapabilityIds = [...new Set([
+      ...(record.modelProxyCapabilityId === undefined ? [] : [record.modelProxyCapabilityId]),
+      ...(record.modelProxyRoutes ?? []).map(route => route.capabilityId),
+    ])]
+    const previousRegistry = this.registry
+    const descriptorSnapshot = await snapshotTextFile(record.paths.descriptor)
+    const routesSnapshot = await snapshotTextFile(modelProxyRoutesPath(record.paths.root))
+    const tokenSnapshot = await snapshotTextFile(modelProxyTokenPath(record.paths.root))
+    const agentConfigSnapshot = await snapshotAgentModelProxyConfig(record.paths.home)
+    const oldHostMounts = oldMainExisted
+      ? await this.resolveSandboxMounts(record.spec, record.paths.scratch)
+      : undefined
+    const oldCommand = assertCommand(record.spec.command)
+    const oldAgentTunnel = isCredentialProxyMode(record.spec.networkMode) && oldSidecarExisted
+      ? await this.modelProxyAgentTunnelOptions(name, record.spec, record.paths)
+      : undefined
+    const targetAgentTunnel = isCredentialProxyMode(targetMode)
+      ? await this.modelProxyAgentTunnelOptions(name, nextSpec, record.paths)
+      : undefined
+
+    if (isCredentialProxyMode(targetMode)) {
+      await this.ensureModelProxySidecarImage(image)
+    }
+
+    const newProvisions: Array<{
+      readonly routeId: string
+      readonly provider: string
+      readonly credentialId: string
+      readonly provision: ModelProxyCapabilityProvision
+    }> = []
+    if (isCredentialProxyMode(targetMode)) {
+      try {
+        for (const route of targetRoutes) {
+          const provision = await this.options.modelProxyProvisioner!.issue({
+            sandboxName: name,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
+            ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+            ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+            ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+            ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+            ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+            ttlMs: route.ttlMs ?? targetModelProxy?.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+          })
+          newProvisions.push({
+            routeId: route.id,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            provision,
+          })
+        }
+      } catch (error) {
+        for (const item of newProvisions) {
+          await this.options.modelProxyProvisioner?.revoke(item.provision.capabilityId).catch(() => undefined)
+        }
+        throw error instanceof BrokerError
+          ? error
+          : new BrokerError('unavailable', `model proxy capabilities could not be issued: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    const warnings: string[] = []
+    let cutover = false
+    let rollbackPerformed = false
+    let sidecarRecreated = false
+    let agentConfigStatus: SandboxModelProxyAgentConfigView['status'] | undefined
+    let response: SandboxNetworkMigrationResult | undefined
+
+    try {
+      cutover = true
+      // Tear down the old sidecar/container/network only after every
+      // non-destructive preflight and capability issue has succeeded.
+      await this.options.docker.removeContainer(sidecarName).catch(() => undefined)
+      if (oldMainExisted) await this.options.docker.removeContainer(record.containerName)
+      if (isCredentialProxyMode(record.spec.networkMode) || isCredentialProxyMode(targetMode)) {
+        await this.options.docker.removeNetwork(record.networkName)
+      }
+      await removeModelProxyAgentSocket(record.paths.root, this.options.modelProxy?.agentSocketRoot).catch(() => undefined)
+
+      let nextAgentConfig: SandboxModelProxyAgentConfigView | undefined
+      if (isCredentialProxyMode(targetMode)) {
+        await this.options.docker.createNetwork(record.networkName, { internal: targetMode === 'model-proxy' })
+        await removeModelProxyToken(record.paths.root)
+        const first = newProvisions[0]
+        if (first === undefined) throw new BrokerError('unavailable', 'model proxy capability issuance returned no routes')
+        await writeModelProxyRoutes(
+          record.paths.root,
+          newProvisions.map(item => ({ id: item.routeId, token: item.provision.token })),
+        )
+        await writeModelProxyToken(record.paths.root, first.provision.token)
+        const routeBindings = targetRoutes.map((route, index) => {
+          const capability = newProvisions[index]!
+          return {
+            id: route.id,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            endpoint: modelProxyRouteEndpoint(
+              name,
+              route.id,
+              this.options.modelProxy?.sidecarPort,
+              route.upstreamBaseUrl,
+            ),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
+            ...(route.models === undefined ? {} : { models: route.models }),
+            capabilityId: capability.provision.capabilityId,
+          }
+        })
+        const firstBinding = routeBindings[0]!
+        await writeModelProxyBinding(record.paths.home, {
+          endpoint: firstBinding.endpoint,
+          provider: firstBinding.provider,
+          credentialId: firstBinding.credentialId,
+          capabilityId: firstBinding.capabilityId,
+          ...(firstBinding.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
+          routes: routeBindings,
+        })
+        if (targetModelProxy?.autoConfigureAgent !== false) {
+          const configuredUpstream = targetModelProxy?.upstreamBaseUrl ?? targetRoutes[0]?.upstreamBaseUrl
+          nextAgentConfig = await configureAgentForModelProxy({
+            homeRoot: record.paths.home,
+            agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
+            endpoint: firstBinding.endpoint,
+            ...(configuredUpstream === undefined ? {} : { upstreamBaseUrl: configuredUpstream }),
+            ...(targetModelProxy?.allowedModels === undefined ? {} : { allowedModels: targetModelProxy.allowedModels }),
+            routes: routeBindings
+              .filter(route => (route.allowedModels?.length ?? 0) > 0)
+              .map(route => {
+                const routeSpec = targetRoutes.find(candidate => candidate.id === route.id)
+                return {
+                  id: route.id,
+                  provider: route.provider,
+                  ...(routeSpec?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: routeSpec.upstreamBaseUrl }),
+                  endpoint: route.endpoint,
+                  allowedModels: route.allowedModels ?? [],
+                  ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+                  ...(route.models === undefined ? {} : { models: route.models }),
+                }
+              }),
+          })
+        } else {
+          nextAgentConfig = {
+            status: 'preserved',
+            agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
+            path: join(record.paths.home, '.config', 'she', 'model-proxy.json'),
+            detail: 'autoConfigureAgent=false; binding was updated but the Agent native config was preserved',
+          }
+        }
+        await this.options.docker.createContainer(
+          this.mainContainerSpec(name, nextSpec, record.paths, hostMounts, command),
+        )
+        const mainCreated = await this.options.docker.inspect(record.containerName)
+        if (mainCreated.state !== 'running') {
+          throw new BrokerError(
+            'unavailable',
+            `migrated sandbox container did not stay running${mainCreated.error === undefined ? '' : `: ${mainCreated.error}`}`,
+          )
+        }
+        await this.options.docker.createProxySidecar({
+          containerName: sidecarName,
+          sandboxName: name,
+          image: this.options.modelProxy!.sidecarImage,
+          networkName: record.networkName,
+          socketPath: this.options.modelProxy!.socketPath,
+          capabilityRoutesFile: modelProxyRoutesPath(record.paths.root),
+          ...(targetAgentTunnel ?? {}),
+          ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
+          labels: await this.modelProxySidecarLabels(name),
+        })
+        const sidecarCreated = await this.options.docker.inspect(sidecarName)
+        if (sidecarCreated.state !== 'running') {
+          throw new BrokerError(
+            'unavailable',
+            `migrated model-proxy sidecar did not stay running${sidecarCreated.error === undefined ? '' : `: ${sidecarCreated.error}`}`,
+          )
+        }
+        sidecarRecreated = true
+      } else {
+        await removeModelProxyToken(record.paths.root)
+        const cleanup = await cleanupAgentForModelProxy({
+          homeRoot: record.paths.home,
+          agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
+          ...(record.spec.modelProxy === undefined ? {} : { modelProxy: record.spec.modelProxy }),
+        })
+        agentConfigStatus = cleanup.status
+        if (cleanup.status === 'failed') {
+          throw new BrokerError('unavailable', cleanup.detail ?? 'managed Agent model-proxy config cleanup failed')
+        }
+        await this.options.docker.createContainer(
+          this.mainContainerSpec(name, nextSpec, record.paths, hostMounts, command),
+        )
+        const mainCreated = await this.options.docker.inspect(record.containerName)
+        if (mainCreated.state !== 'running') {
+          throw new BrokerError(
+            'unavailable',
+            `migrated sandbox container did not stay running${mainCreated.error === undefined ? '' : `: ${mainCreated.error}`}`,
+          )
+        }
+      }
+      if (nextAgentConfig !== undefined) agentConfigStatus = nextAgentConfig.status
+
+      if (expectedBinary !== undefined && expectedBinary !== '') {
+        const probe = await this.options.docker.exec(record.containerName, {
+          command: ['sh', '-lc', `export HOME=/home/agent; export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin"; command -v ${expectedBinary}`],
+          cwd: '/home/agent',
+          timeoutMs: 30_000,
+        })
+        if (probe.exitCode !== 0) {
+          throw new BrokerError(
+            'unavailable',
+            `migrated sandbox cannot find Agent binary ${expectedBinary} in the preserved home/PATH`,
+          )
+        }
+      }
+
+      if (input.startAfterMigration === false) {
+        if (isCredentialProxyMode(targetMode)) await this.options.docker.stop(sidecarName)
+        await this.options.docker.stop(record.containerName)
+      }
+
+      const {
+        modelProxyCapabilityId: _oldCapabilityId,
+        modelProxyCapabilityExpiresAt: _oldCapabilityExpiresAt,
+        modelProxyRoutes: _oldCapabilityRoutes,
+        modelProxyAgentConfig: _oldAgentConfig,
+        pendingRecreate: _oldPendingRecreate,
+        pendingRecreateReason: _oldPendingRecreateReason,
+        ...baseRecord
+      } = record
+      const firstNew = newProvisions[0]
+      const nextRecord: BrokerSandboxRecord = {
+        ...baseRecord,
+        image,
+        spec: nextSpec,
+        ...(resolvedAgentImage === undefined
+          ? (image === record.image && record.agentImage !== undefined ? { agentImage: record.agentImage } : {})
+          : { agentImage: resolvedAgentImage }),
+        ...(firstNew === undefined ? {} : {
+          modelProxyCapabilityId: firstNew.provision.capabilityId,
+          modelProxyCapabilityExpiresAt: firstNew.provision.expiresAt,
+          modelProxyRoutes: newProvisions.map(item => ({
+            routeId: item.routeId,
+            provider: item.provider,
+            credentialId: item.credentialId,
+            capabilityId: item.provision.capabilityId,
+            expiresAt: item.provision.expiresAt,
+          })),
+        }),
+        ...(nextAgentConfig === undefined ? {} : { modelProxyAgentConfig: nextAgentConfig }),
+        updatedAt: this.now(),
+      }
+      await writeFile(
+        record.paths.descriptor,
+        `${JSON.stringify({ schema: 1, spec: nextSpec, paths: record.paths }, null, 2)}\n`,
+        { mode: 0o600 },
+      )
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === name ? nextRecord : item),
+        updatedAt: nextRecord.updatedAt,
+      }
+      await this.store.save(this.registry)
+
+      // Build the response (including live container inspection) before the
+      // old capabilities are revoked. Nothing after revocation is allowed to
+      // throw back into the rollback branch, because rollback must only ever
+      // run while the old capability set is still valid.
+      const proxyResult = isCredentialProxyMode(record.spec.networkMode) || isCredentialProxyMode(targetMode)
+        ? {
+            modeBefore: record.spec.networkMode,
+            modeAfter: targetMode,
+            changed: true,
+            routeCountBefore,
+            routeCountAfter,
+            capabilityReissued: newProvisions.length > 0,
+            sidecarRecreated,
+            ...(agentConfigStatus === undefined ? {} : { agentConfigStatus }),
+          }
+        : undefined
+      const recreatedItems = ['main-container', ...(sidecarRecreated ? ['model-proxy-sidecar'] : [])]
+      const sandboxView = await this.viewOf(nextRecord)
+      response = {
+        status: 'migrated',
+        sandbox: sandboxView,
+        modeBefore: record.spec.networkMode,
+        modeAfter: targetMode,
+        appliedChanges,
+        preservedData,
+        recreated: recreatedItems,
+        ...(nextRecord.agentImage === undefined ? {} : { image: nextRecord.agentImage }),
+        sharedMounts: { before: beforeSharedMounts, after: afterSharedMounts, refreshed: false },
+        ...(proxyResult === undefined ? {} : { proxy: proxyResult }),
+        sessionsInvalidated: true,
+        warnings,
+        rollbackPerformed: false,
+      }
+
+      for (const capabilityId of oldCapabilityIds) {
+        if (newProvisions.some(item => item.provision.capabilityId === capabilityId)) continue
+        await this.options.modelProxyProvisioner?.revoke(capabilityId).catch(async error => {
+          await this.audit.append('sandbox.model_proxy_capability_revoke_failed', {
+            name,
+            capabilityId,
+            error: error instanceof Error ? error.message : String(error),
+          }, this.now()).catch(() => undefined)
+        })
+      }
+      await this.audit.append('sandbox.network_migrated', {
+        name,
+        modeBefore: record.spec.networkMode,
+        modeAfter: targetMode,
+        changes: appliedChanges,
+        routeCountBefore,
+        routeCountAfter,
+        capabilityReissued: newProvisions.length > 0,
+        sidecarRecreated,
+        ...(agentConfigStatus === undefined ? {} : { modelProxyAgentConfigStatus: agentConfigStatus }),
+        ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
+        ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
+      }, this.now()).catch(() => undefined)
+    } catch (error) {
+      const rollbackWarnings: string[] = []
+      for (const item of newProvisions) {
+        await this.options.modelProxyProvisioner?.revoke(item.provision.capabilityId).catch(revokeError => {
+          rollbackWarnings.push(`revoke_new_capability_failed:${item.provision.capabilityId}:${revokeError instanceof Error ? revokeError.message : String(revokeError)}`)
+        })
+      }
+      if (cutover) {
+        await this.options.docker.removeContainer(sidecarName).catch(removeError => {
+          rollbackWarnings.push(`remove_target_sidecar_failed:${removeError instanceof Error ? removeError.message : String(removeError)}`)
+        })
+        await this.options.docker.removeContainer(record.containerName).catch(removeError => {
+          rollbackWarnings.push(`remove_target_container_failed:${removeError instanceof Error ? removeError.message : String(removeError)}`)
+        })
+        if (isCredentialProxyMode(record.spec.networkMode) || isCredentialProxyMode(targetMode)) {
+          await this.options.docker.removeNetwork(record.networkName).catch(removeError => {
+            rollbackWarnings.push(`remove_target_network_failed:${removeError instanceof Error ? removeError.message : String(removeError)}`)
+          })
+        }
+        await removeModelProxyToken(record.paths.root).catch(removeError => {
+          rollbackWarnings.push(`remove_target_token_files_failed:${removeError instanceof Error ? removeError.message : String(removeError)}`)
+        })
+        await restoreTextFile(routesSnapshot).catch(restoreError => {
+          rollbackWarnings.push(`restore_model_proxy_routes_failed:${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
+        })
+        await restoreTextFile(tokenSnapshot).catch(restoreError => {
+          rollbackWarnings.push(`restore_model_proxy_token_failed:${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
+        })
+        await agentConfigSnapshot.restore().catch(restoreError => {
+          rollbackWarnings.push(`restore_agent_config_failed:${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
+        })
+        await restoreTextFile(descriptorSnapshot).catch(restoreError => {
+          rollbackWarnings.push(`restore_descriptor_failed:${restoreError instanceof Error ? restoreError.message : String(restoreError)}`)
+        })
+        await removeModelProxyAgentSocket(record.paths.root, this.options.modelProxy?.agentSocketRoot).catch(() => undefined)
+        this.registry = previousRegistry
+        await this.store.save(previousRegistry).catch(saveError => {
+          rollbackWarnings.push(`restore_registry_failed:${saveError instanceof Error ? saveError.message : String(saveError)}`)
+        })
+        try {
+          if (isCredentialProxyMode(record.spec.networkMode)) {
+            await this.options.docker.createNetwork(record.networkName, {
+              internal: record.spec.networkMode === 'model-proxy',
+            })
+          }
+          if (oldMainExisted && oldHostMounts !== undefined) {
+            await this.options.docker.createContainer(
+              this.mainContainerSpec(name, record.spec, record.paths, oldHostMounts, oldCommand, record.spec.networkMode),
+            )
+            if (!oldMainWasRunning) await this.options.docker.stop(record.containerName)
+          }
+          if (isCredentialProxyMode(record.spec.networkMode) && oldSidecarExisted && this.options.modelProxy !== undefined) {
+            const canUseCapabilityToken = record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
+            await this.options.docker.createProxySidecar({
+              containerName: sidecarName,
+              sandboxName: name,
+              image: this.options.modelProxy.sidecarImage,
+              networkName: record.networkName,
+              socketPath: this.options.modelProxy.socketPath,
+              ...(record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0
+                ? { capabilityRoutesFile: modelProxyRoutesPath(record.paths.root) }
+                : canUseCapabilityToken
+                  ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) }
+                  : {}),
+              ...(oldAgentTunnel ?? {}),
+              ...(this.options.modelProxy.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy.sidecarPort }),
+              labels: await this.modelProxySidecarLabels(name),
+            })
+            if (!oldSidecarWasRunning) await this.options.docker.stop(sidecarName)
+          }
+          rollbackPerformed = true
+          await this.audit.append('sandbox.rollback', {
+            name,
+            reason: 'network_migration_failed',
+            modeBefore: record.spec.networkMode,
+            modeAfter: targetMode,
+          }, this.now()).catch(() => undefined)
+        } catch (rollbackError) {
+          const detail = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+          rollbackWarnings.push(`rollback_failed:${detail}`)
+          await this.audit.append('sandbox.network_migration_rollback_failed', {
+            name,
+            modeBefore: record.spec.networkMode,
+            modeAfter: targetMode,
+            error: detail,
+          }, this.now()).catch(() => undefined)
+          await this.audit.append('sandbox.rollback_failed', {
+            name,
+            reason: 'network_migration_failed',
+            error: detail,
+          }, this.now()).catch(() => undefined)
+        }
+      }
+      warnings.push(...rollbackWarnings.slice(0, 8))
+      await this.audit.append('sandbox.network_migration_failed', {
+        name,
+        modeBefore: record.spec.networkMode,
+        modeAfter: targetMode,
+        error: error instanceof Error ? error.message : String(error),
+        rollbackPerformed,
+      }, this.now()).catch(() => undefined)
+      throw error
+    }
+    if (response === undefined) {
+      throw new BrokerError('unavailable', `network migration produced no result for ${name}`)
+    }
+    return response
   }
 
   /**

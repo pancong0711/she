@@ -148,6 +148,40 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
   }
 }
 
+/** Remove SHE-owned provider/default model entries from a dsh patch list. */
+export function cleanupDshPatchText(source: string): string {
+  if (source.trim() === '') return ''
+  const doc: any = parseDocument(source)
+  if (doc.errors.length > 0) throw new Error(doc.errors[0]?.message ?? 'invalid YAML')
+  const root: any = doc.contents
+  if (root === null || root === undefined) return ''
+  if (!isSeq(root)) throw new Error('dsh patch root must be a YAML list')
+  for (const entry of root.items) {
+    if (!isMap(entry)) continue
+    const id = entry.get('id')
+    const config = entry.get('config', true)
+    if (id === 'llm-pi-ai' && isMap(config)) {
+      const providers = config.get('providers', true)
+      if (isMap(providers)) {
+        for (const pair of [...providers.items]) {
+          const key = String(pair.key)
+          if (key === 'she-proxy' || key.startsWith('she-proxy-')) providers.delete(pair.key)
+        }
+      }
+    }
+    if (id === 'agent-default-model' && isMap(config)) {
+      const provider = config.get('provider')
+      if (typeof provider === 'string' && (provider === 'she-proxy' || provider.startsWith('she-proxy-'))) {
+        config.delete('provider')
+        config.delete('model')
+      }
+    }
+  }
+  const text = doc.toString()
+  if (parseDocument(text).errors.length > 0) throw new Error('generated dsh cleanup failed YAML verification')
+  return text.trim() === '[]' ? '' : text
+}
+
 export async function configureDsh(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const input = context.input
   // dsh one-shot uses the headless profile and the SHE ACP sidecar uses the

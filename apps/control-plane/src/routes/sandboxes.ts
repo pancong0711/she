@@ -5,6 +5,8 @@ import type {
   SandboxApplySettingsResult,
   SandboxBatchLifecycleRequest,
   SandboxBatchLifecycleResult,
+  SandboxNetworkMigrationRequest,
+  SandboxNetworkMigrationResult,
 } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { ControlPlaneHttpError, domainErrorToHttp } from '../http/errors.js'
@@ -14,6 +16,7 @@ import type { RouteContext } from './types.js'
 export interface SandboxRouteHandlers {
   batchLifecycle(input: SandboxBatchLifecycleRequest): Promise<SandboxBatchLifecycleResult>
   applySettings?(sandboxName: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult>
+  migrateNetwork?(sandboxName: string, input: SandboxNetworkMigrationRequest): Promise<SandboxNetworkMigrationResult>
 }
 
 export async function handleSandboxRoutes(
@@ -22,14 +25,16 @@ export async function handleSandboxRoutes(
 ): Promise<boolean> {
   const { request, response, url, readJson } = context
   const applyMatch = /^\/v1\/sandboxes\/([^/]+)\/apply-settings$/.exec(url.pathname)
-  if (url.pathname !== '/v1/sandboxes/batch-lifecycle' && applyMatch === null) return false
+  const migrateMatch = /^\/v1\/sandboxes\/([^/]+)\/network-migrate$/.exec(url.pathname)
+  if (url.pathname !== '/v1/sandboxes/batch-lifecycle' && applyMatch === null && migrateMatch === null) return false
   if (request.method !== 'POST') {
     jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
     return true
   }
   if (handlers === undefined
     || (url.pathname === '/v1/sandboxes/batch-lifecycle' && handlers.batchLifecycle === undefined)
-    || (applyMatch !== null && handlers.applySettings === undefined)) {
+    || (applyMatch !== null && handlers.applySettings === undefined)
+    || (migrateMatch !== null && handlers.migrateNetwork === undefined)) {
     jsonWrite(response, 404, resultErr(sheError('not_found', 'sandbox lifecycle is not configured')))
     return true
   }
@@ -51,6 +56,10 @@ export async function handleSandboxRoutes(
     if (applyMatch !== null) {
       const sandboxName = decodeURIComponent(applyMatch[1] ?? '')
       const result = await handlers.applySettings!(sandboxName, body as unknown as SandboxApplySettingsRequest)
+      jsonWrite(response, 200, resultOk(result))
+    } else if (migrateMatch !== null) {
+      const sandboxName = decodeURIComponent(migrateMatch[1] ?? '')
+      const result = await handlers.migrateNetwork!(sandboxName, body as unknown as SandboxNetworkMigrationRequest)
       jsonWrite(response, 200, resultOk(result))
     } else {
       const result = await handlers.batchLifecycle(body as unknown as SandboxBatchLifecycleRequest)
