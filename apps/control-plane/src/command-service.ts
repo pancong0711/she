@@ -29,7 +29,7 @@ import type {
   StartGroupBackupRequest,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
-import { HELP_SECTIONS, parseSheCommand, taskErrorOf, taskLabel, taskSnapshotOf, textRender } from './command-format.js'
+import { HELP_SECTIONS, parseSheCommand, parseSingleTaskReference, taskErrorOf, taskLabel, taskSnapshotOf, textRender } from './command-format.js'
 
 export { parseSheCommand } from './command-format.js'
 import { TaskService, TaskServiceError, TopicManagementError } from '@she/control'
@@ -57,6 +57,13 @@ export interface GatewayMessageSubmission {
   readonly taskId: string
   readonly topicId?: string
   readonly agentSessionId?: string
+}
+
+/** Outcome returned by the unified task cancellation service. */
+export interface GatewayCancelTaskResult {
+  readonly task: GatewayTaskSnapshot
+  readonly affectedTaskIds?: readonly string[]
+  readonly alreadyTerminal?: boolean
 }
 
 export interface GatewayModelCatalog {
@@ -223,6 +230,15 @@ export interface SheCommandServiceDeps {
     request: string,
     auth?: ControlPlaneAuthContext,
   ) => Promise<GatewayMessageSubmission>
+  /**
+   * Unified cancellation lifecycle used by `/cancel` and `/stop`. Production
+   * must provide this; when omitted (unit-test legacy wiring) the service
+   * falls back to the TaskService status transition only.
+   */
+  readonly cancelTaskLifecycle?: (
+    taskId: string,
+    input: { readonly reason?: string; readonly cancelChildren?: boolean },
+  ) => Promise<GatewayCancelTaskResult>
   readonly resolveModelCatalog?: (command: GatewayCommandInvocation) => Promise<GatewayModelCatalog | undefined>
   readonly selectModel?: (command: GatewayCommandInvocation, model: AgentModelRef) => Promise<GatewayModelSelectionResult | undefined>
   /** Resolve a model catalog for another Group Agent. */
@@ -415,6 +431,8 @@ const AGENT_ALIAS_PATTERN = /^[^\s/|:`'"*<>\[\]{}()#]{1,40}$/
  */
 const PLATFORM_MEDIA_PLACEHOLDER = /<(?:file|image|audio|video|sticker)\s+[^>]*key="[^"]+"[^>]*>|!\[image\]\([^)]+\)/
 
+const CANCELLATION_NOOP_STATUSES = new Set<Task['status']>(['succeeded', 'failed', 'interrupted', 'cancelled'])
+
 const RESERVED_AGENT_ALIASES = new Set([
   'agent', 'agents', 'alias', 'aliases', 'all', 'backup', 'cancel', 'clear',
   'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mail', 'mailbox', 'mode', 'model', 'new',
@@ -532,10 +550,6 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   async command(command: GatewayCommandInvocation, auth?: ControlPlaneAuthContext): Promise<GatewayCommandResult> {
     const renderId = `${command.requestId}:0`
-    const route = this.deps.resolveCommandRoute === undefined
-      ? {}
-      : await this.deps.resolveCommandRoute(command)
-    const access = route.access
     const args = parseSheCommand(command.rawCommand)
     if (args === undefined) {
       return {
@@ -544,19 +558,52 @@ export class SheCommandService implements ControlPlaneHandlers {
         commandResult: { renderIntents: [textRender(renderId, 'Expected a SHE command such as `/help`.')] },
       }
     }
+
+    // Help and pure syntax errors must remain available even when connector
+    // route resolution is unbound or broken.
     if (args === '' || args === 'help' || args === '?') return this.help(command.requestId, renderId)
     if (args.startsWith('help ')) return this.help(command.requestId, renderId, args.slice('help '.length).trim())
     // `/model help`, `/update help`, `/status help`, ... must render the exact
     // same help card as `/help model`, `/help update`, `/help status`, ...
     const commandHelpCategory = helpCategoryForCommandHelp(args)
     if (commandHelpCategory !== undefined) return this.help(command.requestId, renderId, commandHelpCategory)
+    if (args === 'submit') return this.invalid(command.requestId, renderId, '/submit <request>')
+    if (args === 'approve') return this.invalid(command.requestId, renderId, '/approve <approval-id>')
+    if (args === 'reject') return this.invalid(command.requestId, renderId, '/reject <approval-id>')
+    if (args === 'agent new') return this.invalid(command.requestId, renderId, '/agent new <agent-id|alias>')
+
+    let route: GatewayMessageRoute = {}
+    if (this.deps.resolveCommandRoute !== undefined) {
+      try {
+        route = await this.deps.resolveCommandRoute(command)
+      } catch (error) {
+        const code = error instanceof TaskServiceError || error instanceof TopicManagementError
+          ? error.code
+          : 'conflict'
+        return this.error(
+          command.requestId,
+          renderId,
+          code,
+          error instanceof Error ? error.message : '无法解析当前 Connector 会话路由；请先发送一条消息或检查 Connector 绑定。',
+        )
+      }
+    }
+    const access = route.access
     if (args === 'list') return this.list(command, renderId, access, route)
     if (args === 'stop') return this.stopLatest(command, renderId, access, route)
+    if (args.startsWith('stop ')) {
+      return this.cancelById(command.requestId, renderId, args.slice('stop '.length).trim(), access, route, 'gateway /stop', '/stop [task-id]')
+    }
     if (args === 'status' || args.startsWith('status ')) {
       return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, route)
     }
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route, auth)
-    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, route)
+    // Bare /cancel is the documented alias of /stop: cancel the latest active
+    // task in this conversation. Exact cancellation uses /cancel <task-id>.
+    if (args === 'cancel') return this.stopLatest(command, renderId, access, route)
+    if (args.startsWith('cancel ')) {
+      return this.cancelById(command.requestId, renderId, args.slice('cancel '.length).trim(), access, route, 'gateway /cancel', '/cancel [task-id]')
+    }
     if (args === 'agent' || args === 'model agent') {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能查看整个 TeamGroup 或切换 Agent。')
@@ -1252,24 +1299,32 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
       return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
     }
-    const task = await this.deps.commands.getTask(taskId)
-    if (task === undefined) return this.notFound(requestId, renderId, taskId)
+    const normalizedTaskId = parseSingleTaskReference(taskId)
+    if (normalizedTaskId === undefined) return this.invalid(requestId, renderId, '/status [task-id]')
+    const task = await this.deps.commands.getTask(normalizedTaskId)
+    if (task === undefined) return this.notFound(requestId, renderId, normalizedTaskId)
     const denied = await this.userTaskAccessDenied(task, access, route, '查看')
     if (denied !== undefined) return this.error(requestId, renderId, 'forbidden', denied)
     const error = taskErrorOf(task)
+    const title = task.title?.trim() || '未命名任务'
     const card: CardRenderIntent = {
       kind: 'card',
       renderId,
       sequence: 1,
-      title: `Task ${task.id}`,
+      title: `Task #${String(task.seq)} · ${title}`,
       blocks: [
         {
           type: 'fields',
           fields: [
+            { label: 'Task ID', value: task.id },
+            { label: 'Title', value: title },
             { label: 'Status', value: task.status },
             { label: 'Seq', value: String(task.seq) },
             { label: 'Priority', value: task.priority },
             { label: 'Risk', value: task.risk },
+            ...(task.parentTaskId === undefined ? [] : [{ label: 'Parent task', value: task.parentTaskId }]),
+            ...(task.rootTaskId === undefined ? [] : [{ label: 'Root task', value: task.rootTaskId }]),
+            ...(task.agentId === undefined ? [] : [{ label: 'Agent', value: task.agentId }]),
             ...(task.agentSessionId === null ? [] : [{ label: 'Agent session', value: task.agentSessionId }]),
             ...(error === undefined ? [] : [{ label: 'Error', value: `${error.code}: ${error.message}` }]),
           ],
@@ -1302,13 +1357,57 @@ export class SheCommandService implements ControlPlaneHandlers {
         commandResult: { renderIntents: [textRender(renderId, 'No active task in this conversation.')] },
       }
     }
-    const result = await this.deps.commands.cancelTask(active.id, 'gateway /stop')
+    try {
+      const result = await this.cancelTaskWithLifecycle(active.id, 'gateway /stop')
+      return this.cancelSuccessResult(command.requestId, renderId, active.id, result, '/stop')
+    } catch (error) {
+      if (error instanceof TaskServiceError) return this.error(command.requestId, renderId, error.code, error.message)
+      throw error
+    }
+  }
+
+  private async cancelTaskWithLifecycle(taskId: string, reason: string): Promise<GatewayCancelTaskResult> {
+    if (this.deps.cancelTaskLifecycle !== undefined) {
+      return await this.deps.cancelTaskLifecycle(taskId, { reason, cancelChildren: true })
+    }
+    const result = await this.deps.commands.cancelTask(taskId, reason)
+    return {
+      task: taskSnapshotOf(result.task),
+      affectedTaskIds: [result.task.id],
+      alreadyTerminal: false,
+    }
+  }
+
+  private cancelSuccessResult(
+    requestId: string,
+    renderId: string,
+    taskId: string,
+    result: GatewayCancelTaskResult,
+    commandLabel: string,
+  ): GatewayCommandResult {
+    if (result.alreadyTerminal === true) {
+      return {
+        accepted: true,
+        requestId,
+        taskId,
+        ...(result.task.topicId === undefined ? {} : { topicId: result.task.topicId }),
+        commandResult: {
+          renderIntents: [textRender(renderId, `Task already ended (${result.task.status}); nothing to cancel: \`${taskId}\`.`)],
+        },
+      }
+    }
+    const childCount = (result.affectedTaskIds ?? []).filter(id => id !== taskId).length
     return {
       accepted: true,
-      requestId: command.requestId,
-      taskId: result.task.id,
+      requestId,
+      taskId,
       ...(result.task.topicId === undefined ? {} : { topicId: result.task.topicId }),
-      commandResult: { renderIntents: [textRender(renderId, `Task cancelled: \`${result.task.id}\`.`)] },
+      commandResult: {
+        renderIntents: [textRender(
+          renderId,
+          `Task cancelled: \`${taskId}\`.${childCount === 0 ? '' : ` Cancelled ${String(childCount)} child task${childCount === 1 ? '' : 's'} (${commandLabel}).`}`,
+        )],
+      },
     }
   }
 
@@ -1377,29 +1476,47 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async cancel(
+  private async cancelById(
     requestId: string,
     renderId: string,
-    taskId: string,
+    rawTaskRef: string,
     access: GatewayAccessContext | undefined,
     route: GatewayMessageRoute,
+    reason: string,
+    usage: string,
   ): Promise<GatewayCommandResult> {
-    if (taskId === '') return this.invalid(requestId, renderId, '/cancel <task-id>')
+    const taskId = parseSingleTaskReference(rawTaskRef)
+    if (taskId === undefined) return this.invalid(requestId, renderId, usage)
     try {
       const task = await this.deps.commands.getTask(taskId)
       if (task === undefined) return this.notFound(requestId, renderId, taskId)
       const denied = await this.userTaskAccessDenied(task, access, route, '取消')
       if (denied !== undefined) return this.error(requestId, renderId, 'forbidden', denied)
-      const result = await this.deps.commands.cancelTask(taskId, 'gateway request')
-      return {
-        accepted: true,
-        requestId,
-        taskId,
-        ...(result.task.topicId === undefined ? {} : { topicId: result.task.topicId }),
-        commandResult: { renderIntents: [textRender(renderId, `Task cancelled: \`${taskId}\`.`)] },
+      if (CANCELLATION_NOOP_STATUSES.has(task.status)) {
+        return this.cancelSuccessResult(requestId, renderId, taskId, {
+          task: taskSnapshotOf(task),
+          affectedTaskIds: [],
+          alreadyTerminal: true,
+        }, usage)
       }
+      const result = await this.cancelTaskWithLifecycle(taskId, reason)
+      return this.cancelSuccessResult(requestId, renderId, taskId, result, usage)
     } catch (error) {
-      if (error instanceof TaskServiceError) return this.error(requestId, renderId, error.code, error.message)
+      if (error instanceof TaskServiceError) {
+        // A concurrent terminal transition should be idempotent, not an opaque
+        // invalid_transition error.
+        if (error.code === 'invalid_transition') {
+          const current = await this.deps.commands.getTask(taskId).catch(() => undefined)
+          if (current !== undefined && CANCELLATION_NOOP_STATUSES.has(current.status)) {
+            return this.cancelSuccessResult(requestId, renderId, taskId, {
+              task: taskSnapshotOf(current),
+              affectedTaskIds: [],
+              alreadyTerminal: true,
+            }, usage)
+          }
+        }
+        return this.error(requestId, renderId, error.code, error.message)
+      }
       throw error
     }
   }

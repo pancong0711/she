@@ -1269,6 +1269,11 @@ export interface TaskDetailView {
 
 export interface CancelTaskRequest {
   readonly reason?: string
+  /**
+   * When true (default), cancelling a Coordinator/root task also cancels
+   * non-terminal descendant tasks in the same task tree.
+   */
+  readonly cancelChildren?: boolean
 }
 
 export interface ClarifyTaskRequest {

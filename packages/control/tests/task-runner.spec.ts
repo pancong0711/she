@@ -776,7 +776,7 @@ describe('TaskRunner', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({
       kind: 'task.report',
-      payload: { type: 'task-report', reportKind: 'input-required', summary: `[task ${submitted.task.id}]\nneed the API key location from the secretary` },
+      payload: { type: 'task-report', reportKind: 'input-required', summary: `[task ${submitted.task.id} · needs help]\nneed the API key location from the secretary` },
     })
     expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
   })

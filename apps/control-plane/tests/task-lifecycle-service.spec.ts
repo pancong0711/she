@@ -47,12 +47,14 @@ function harness() {
     events,
   })
   const cancelledRunning: string[] = []
+  const cancelledWaits: string[] = []
   const lifecycle = new TaskLifecycleService({
     commands, taskSubmission, topics, tasks, sessions, artifacts, leases, requests, events,
     communications, ids, clock,
     cancelRunningTask: taskId => { cancelledRunning.push(taskId) },
+    cancelTaskWaits: taskId => { cancelledWaits.push(taskId) },
   })
-  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, communications, commands, cancelledRunning }
+  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, communications, commands, cancelledRunning, cancelledWaits }
 }
 
 describe('TaskLifecycleService', () => {
@@ -136,6 +138,67 @@ describe('TaskLifecycleService', () => {
     await requests.delete(submitted.task.taskId)
     await expect(lifecycle.retry(submitted.task.taskId, {})).rejects.toMatchObject({ code: 'conflict' })
   })
+  it('cascades cancellation to non-terminal descendants and is idempotent on replay', async () => {
+    const { taskSubmission, lifecycle, tasks, cancelledRunning, cancelledWaits } = harness()
+    const parent = await taskSubmission.submit({
+      request: 'parent task', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+    })
+    const child = await taskSubmission.submit({
+      request: 'child task', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+      parentTaskId: parent.task.taskId,
+    })
+    const grandchild = await taskSubmission.submit({
+      request: 'grandchild task', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+      parentTaskId: child.task.taskId,
+    })
+
+    const outcome = await lifecycle.cancelWithOutcome(parent.task.taskId, { reason: 'cancel task tree' })
+    expect(outcome.alreadyTerminal).toBe(false)
+    expect(new Set(outcome.affectedTaskIds)).toEqual(new Set([
+      parent.task.taskId, child.task.taskId, grandchild.task.taskId,
+    ]))
+    for (const id of [parent.task.taskId, child.task.taskId, grandchild.task.taskId]) {
+      expect(await tasks.get(id)).toMatchObject({ status: 'cancelled', error: null })
+    }
+    expect(new Set(cancelledRunning)).toEqual(new Set(outcome.affectedTaskIds))
+    expect(new Set(cancelledWaits)).toEqual(new Set(outcome.affectedTaskIds))
+
+    const replay = await lifecycle.cancelWithOutcome(parent.task.taskId, { reason: 'repeat cancel' })
+    expect(replay.alreadyTerminal).toBe(true)
+    expect(replay.affectedTaskIds).toEqual([])
+    expect(replay.detail.task.status).toBe('cancelled')
+  })
+
+  it('supports cancelChildren=false for callers that only cancel the selected task', async () => {
+    const { taskSubmission, lifecycle, tasks } = harness()
+    const parent = await taskSubmission.submit({
+      request: 'parent only', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+    })
+    const child = await taskSubmission.submit({
+      request: 'keep child', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+      parentTaskId: parent.task.taskId,
+    })
+    const outcome = await lifecycle.cancelWithOutcome(parent.task.taskId, { cancelChildren: false })
+    expect(outcome.affectedTaskIds).toEqual([parent.task.taskId])
+    expect(await tasks.get(parent.task.taskId)).toMatchObject({ status: 'cancelled' })
+    expect(await tasks.get(child.task.taskId)).toMatchObject({ status: 'queued' })
+  })
+
+  it('treats cancellation of an already terminal task as an idempotent no-op', async () => {
+    const { taskSubmission, lifecycle, commands, tasks } = harness()
+    const submitted = await taskSubmission.submit({
+      request: 'already done', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+    })
+    await commands.transitionTask(submitted.task.taskId, 'dispatching', 'test')
+    await commands.transitionTask(submitted.task.taskId, 'submitted', 'test')
+    await commands.transitionTask(submitted.task.taskId, 'running', 'test')
+    await commands.transitionTask(submitted.task.taskId, 'succeeded', 'test')
+    const outcome = await lifecycle.cancelWithOutcome(submitted.task.taskId, {})
+    expect(outcome.alreadyTerminal).toBe(true)
+    expect(outcome.affectedTaskIds).toEqual([])
+    expect(await tasks.get(submitted.task.taskId)).toMatchObject({ status: 'succeeded' })
+  })
+
   it('bounds task lists with limit and offset', async () => {
     const { taskSubmission, lifecycle } = harness()
     for (let index = 0; index < 5; index += 1) {

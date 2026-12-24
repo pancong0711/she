@@ -32,6 +32,7 @@ import {
   type LeaseRepository,
 } from '@she/core'
 import { TaskService, type TaskServiceDeps } from './task-service.js'
+import { taskEventIdentity } from './task-identity.js'
 import { TaskQueue, type TaskQueueOptions } from './task-queue.js'
 
 /** One task attachment materialized where the target Agent can read it. */
@@ -298,6 +299,7 @@ export class TaskRunner {
           type: 'task.user_message',
           occurredAt: runStartedAt,
           payload: {
+            ...taskEventIdentity(running.task),
             taskId: running.task.id,
             ...(running.task.topicId === undefined ? {} : { topicId: running.task.topicId }),
             ...(running.task.workspaceId === undefined ? {} : { workspaceId: running.task.workspaceId }),
@@ -848,6 +850,7 @@ export class TaskRunner {
           type: 'artifact.created',
           occurredAt: now,
           payload: {
+            ...taskEventIdentity(task),
             artifactId: artifact.id,
             taskId: artifact.taskId,
             ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
@@ -941,6 +944,7 @@ export class TaskRunner {
             type: 'task.agent_event',
             occurredAt: this.deps.clock.now(),
             payload: {
+              ...taskEventIdentity(task),
               taskId: task.id,
               ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
               ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),

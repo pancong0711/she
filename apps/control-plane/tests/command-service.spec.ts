@@ -350,7 +350,7 @@ describe('SheCommandService', () => {
 
     const status = await service.command(createCommand(`/she status ${taskId}`, 'req-status'))
     expect(status.accepted).toBe(true)
-    expect(status.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: `Task ${taskId}` })
+    expect(status.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Task #1 · implement feature' })
 
     const snapshot = await service.snapshot()
     expect(snapshot.tasks).toHaveLength(1)
@@ -1462,6 +1462,112 @@ describe('SheCommandService', () => {
     expect(notFound.accepted).toBe(false)
     const usage = await service.command(createCommand('/she submit', 'req-usage'))
     expect(usage.accepted).toBe(false)
+  })
+  it('routes bare /cancel and /stop through the unified cancellation lifecycle', async () => {
+    const calls: Array<{ readonly taskId: string; readonly reason?: string; readonly cancelChildren?: boolean }> = []
+    let built: ReturnType<typeof createService> | undefined
+    built = createService(undefined, {
+      cancelTaskLifecycle: async (taskId, input) => {
+        calls.push({ taskId, ...(input.reason === undefined ? {} : { reason: input.reason }), ...(input.cancelChildren === undefined ? {} : { cancelChildren: input.cancelChildren }) })
+        const current = await built!.tasks.get(taskId)
+        if (current !== undefined && current.status !== 'cancelled') {
+          await built!.tasks.save({ ...current, status: 'cancelled', finishedAt: current.updatedAt + 1, updatedAt: current.updatedAt + 1 })
+        }
+        return {
+          task: {
+            taskId,
+            seq: current?.seq ?? 1,
+            status: 'cancelled',
+            priority: current?.priority ?? 'interactive',
+            risk: current?.risk ?? 'workspace-write',
+            excerpt: current?.requestExcerpt ?? '',
+            ...(current?.topicId === undefined ? {} : { topicId: current.topicId }),
+            createdAt: current?.createdAt ?? 1,
+            updatedAt: (current?.updatedAt ?? 1) + 1,
+          },
+          affectedTaskIds: [taskId],
+          alreadyTerminal: false,
+        }
+      },
+    })
+    const { service, tasks } = built
+    const first = await service.message(createMessage('first active task', 'req-first'))
+    const second = await service.message(createMessage('second active task', 'req-second'))
+
+    const bare = await service.command(createCommand('/cancel', 'req-bare-cancel'))
+    expect(bare.accepted).toBe(true)
+    expect(bare.taskId).toBe(second.taskId)
+    expect(calls.at(-1)).toMatchObject({ taskId: second.taskId, cancelChildren: true })
+
+    const stop = await service.command(createCommand('/stop', 'req-stop-lifecycle'))
+    expect(stop.accepted).toBe(true)
+    expect(stop.taskId).toBe(first.taskId)
+    expect(calls).toHaveLength(2)
+    expect(await tasks.get(second.taskId!)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('returns an idempotent result when cancelling an already terminal task', async () => {
+    const calls: string[] = []
+    const { service, tasks, commands } = createService(undefined, {
+      cancelTaskLifecycle: async taskId => {
+        calls.push(taskId)
+        throw new Error('lifecycle should not be called for a terminal task')
+      },
+    })
+    const accepted = await service.message(createMessage('terminal task', 'req-terminal'))
+    await commands.cancelTask(accepted.taskId!, 'test pre-cancel')
+    const result = await service.command(createCommand(`/cancel \`${accepted.taskId}\``, 'req-terminal-cancel'))
+    expect(result.accepted).toBe(true)
+    expect(calls).toEqual([])
+    const intent = result.commandResult?.renderIntents[0]
+    if (intent?.kind !== 'text') throw new Error('text render expected')
+    expect(intent.text).toContain('already ended')
+    expect(intent.text).toContain('cancelled')
+    expect(await tasks.get(accepted.taskId!)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('supports /stop <task-id> and normalizes task references', async () => {
+    const { service, tasks } = createService()
+    const accepted = await service.message(createMessage('normalize me', 'req-normalize'))
+    const taskId = accepted.taskId!
+    const status = await service.command(createCommand(`/status \`${taskId}\``, 'req-normalized-status'))
+    expect(status.accepted).toBe(true)
+    expect(status.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Task #1 · normalize me' })
+    const bad = await service.command(createCommand(`/status ${taskId} extra`, 'req-bad-ref'))
+    expect(bad.accepted).toBe(false)
+    expect(JSON.stringify(bad.commandResult)).toContain('Usage:')
+    const stopped = await service.command(createCommand(`/stop <${taskId}>`, 'req-stop-exact'))
+    expect(stopped.accepted).toBe(true)
+    expect(await tasks.get(taskId)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('returns Usage for bare known commands instead of Unknown', async () => {
+    const { service } = createService()
+    for (const [command, id] of [
+      ['/submit', 'req-bare-submit'],
+      ['/approve', 'req-bare-approve'],
+      ['/reject', 'req-bare-reject'],
+      ['/agent new', 'req-bare-agent-new'],
+    ] as const) {
+      const result = await service.command(createCommand(command, id))
+      expect(result.accepted).toBe(false)
+      const text = JSON.stringify(result.commandResult)
+      expect(text).toContain('Usage:')
+      expect(text).not.toContain('Unknown SHE command')
+    }
+  })
+
+  it('keeps /help available when route resolution fails and renders a route error for ordinary commands', async () => {
+    const { service } = createService(undefined, {
+      resolveCommandRoute: async () => { throw new Error('connector route missing') },
+    })
+    const help = await service.command(createCommand('/help', 'req-help-route-fail'))
+    expect(help.accepted).toBe(true)
+    const listed = await service.command(createCommand('/list', 'req-list-route-fail'))
+    expect(listed.accepted).toBe(false)
+    const text = JSON.stringify(listed.commandResult)
+    expect(text).toContain('SHE error (conflict)')
+    expect(text).toContain('connector route missing')
   })
 })
 

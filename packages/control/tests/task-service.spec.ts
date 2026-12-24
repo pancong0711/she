@@ -84,6 +84,38 @@ describe('TaskService', () => {
     })
   })
 
+  it('derives a bounded single-line title and stamps identity onto enqueued events', async () => {
+    const { service, events, topics } = createService()
+    await topics.save({
+      id: 'topic-1', title: 'Topic 1', status: 'active',
+      createdAt: 900, updatedAt: 900, lastActiveAt: 900,
+    })
+    const longLine = `${'任务标题'.repeat(30)}`
+    const result = await service.submit({
+      topicId: 'topic-1',
+      request: `\n  ${longLine}\nsecond line`,
+    })
+    expect(result.task.title).toBeDefined()
+    expect(Array.from(result.task.title!)).toHaveLength(80)
+    expect(result.task.title).not.toContain('\n')
+    expect(result.events[0]?.event.payload).toMatchObject({
+      taskId: result.task.id,
+      title: result.task.title,
+      seq: result.task.seq,
+      rootTaskId: result.task.id,
+    })
+  })
+
+  it('falls back to the request-derived title when an explicit title is blank', async () => {
+    const { service } = createService()
+    const result = await service.submit({
+      workspaceId: 'workspace-1',
+      request: '  fallback title\nmore detail',
+      title: '   ',
+    })
+    expect(result.task.title).toBe('fallback title')
+  })
+
   it('rejects conversationKey-only submission now that Topic auto-creation is removed', async () => {
     const { service, topics } = createService()
     await expect(service.submit({

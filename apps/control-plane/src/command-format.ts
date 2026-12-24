@@ -37,8 +37,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       { usage: '/submit <request>', description: '提交任务到当前会话队列' },
       { usage: '/list', description: '列出当前会话的任务' },
       { usage: '/status <task-id>', description: '查看任务状态' },
-      { usage: '/cancel <task-id>', description: '取消排队或运行中的任务' },
-      { usage: '/stop', description: '取消当前会话最近一个活跃任务' },
+      { usage: '/cancel [task-id]', description: '取消指定任务；不带参数时取消当前会话最近活跃任务（等同 /stop）' },
+      { usage: '/stop [task-id]', description: '取消当前会话最近活跃任务；可选指定 task-id 精确取消' },
     ],
   },
   {
@@ -196,16 +196,28 @@ export function taskSnapshotOf(task: Task): GatewayTaskSnapshot {
   const error = taskErrorOf(task)
   return {
     taskId: task.id,
+    ...(task.title === undefined ? {} : { title: task.title }),
     ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+    ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+    ...(task.workspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: task.workspaceWriteIntent }),
     seq: task.seq,
     status: task.status,
     priority: task.priority,
     risk: task.risk,
     excerpt: task.requestExcerpt,
+    ...(task.attachments.length === 0 ? {} : { attachments: task.attachments }),
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
+    ...(task.agentId === undefined ? {} : { agentId: task.agentId }),
     ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),
+    ...(task.scheduleId === undefined ? {} : { scheduleId: task.scheduleId }),
+    ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
     ...(task.rootTaskId === undefined ? {} : { rootTaskId: task.rootTaskId }),
     ...(task.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: task.coordinatorAgentId }),
+    ...(task.targetGroupId === undefined ? {} : { targetGroupId: task.targetGroupId }),
+    ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+    ...(task.delegationDepth === undefined ? {} : { delegationDepth: task.delegationDepth }),
+    ...(task.laneKey === undefined ? {} : { laneKey: task.laneKey }),
+    ...(task.sessionMode === undefined ? {} : { sessionMode: task.sessionMode }),
     ...(error === undefined ? {} : { error }),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -215,5 +227,22 @@ export function taskSnapshotOf(task: Task): GatewayTaskSnapshot {
 }
 
 export function taskLabel(task: Task): string {
-  return `#${String(task.seq)} ${task.id} · ${task.status} · ${task.requestExcerpt}`
+  const title = task.title?.trim() || '未命名任务'
+  return `#${String(task.seq)} · ${title} · task ${task.id} · ${task.status}`
+}
+
+/**
+ * Normalize a single user-supplied task reference. Accepts surrounding
+ * whitespace, backticks, angle brackets, and a leading `#`; rejects multiple
+ * whitespace-separated tokens so copy/paste accidents fail with Usage instead
+ * of a misleading not-found.
+ */
+export function parseSingleTaskReference(raw: string): string | undefined {
+  let value = raw.trim()
+  if (value === '' || /\s/.test(value)) return undefined
+  if (value.startsWith('`') && value.endsWith('`') && value.length >= 2) value = value.slice(1, -1).trim()
+  if (value.startsWith('<') && value.endsWith('>') && value.length >= 2) value = value.slice(1, -1).trim()
+  if (value.startsWith('#')) value = value.slice(1).trim()
+  if (value === '' || /\s/.test(value)) return undefined
+  return value
 }

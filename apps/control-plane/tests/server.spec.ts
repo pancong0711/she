@@ -558,6 +558,61 @@ describe('control-plane gateway event mapping', () => {
     })
   })
 
+  it('propagates host task identity onto accepted/completed/agent events', () => {
+    const accepted = mapDomainEventToGateway({
+      cursor: 'evt:31', sequence: 31,
+      event: {
+        eventId: 'event-accepted', aggregateType: 'task', aggregateId: 'task-child', type: 'task.enqueued', occurredAt: 31,
+        payload: {
+          taskId: 'task-child', topicId: 'topic-1', seq: 7, queuePosition: 1, priority: 'interactive',
+          title: '写 helloworld', parentTaskId: 'task-root', rootTaskId: 'task-root',
+          sourceAgentId: 'worker-1', sourceAgentRole: 'worker', resultPath: '/shared/worker/result.md',
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(accepted).toMatchObject({
+      type: 'task',
+      event: {
+        type: 'task.accepted', taskId: 'task-child', title: '写 helloworld', seq: 7,
+        parentTaskId: 'task-root', rootTaskId: 'task-root', sourceAgentId: 'worker-1',
+        sourceAgentRole: 'worker', resultPath: '/shared/worker/result.md',
+      },
+    })
+
+    const completed = mapDomainEventToGateway({
+      cursor: 'evt:32', sequence: 32,
+      event: {
+        eventId: 'event-completed', aggregateType: 'task', aggregateId: 'task-child', type: 'task.status_changed', occurredAt: 32,
+        payload: {
+          taskId: 'task-child', topicId: 'topic-1', from: 'running', to: 'succeeded', reason: 'agent_turn_completed',
+          title: '写 helloworld', seq: 7, parentTaskId: 'task-root', rootTaskId: 'task-root',
+          sourceAgentId: 'worker-1', sourceAgentRole: 'worker', summary: '写 helloworld',
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(completed).toMatchObject({
+      type: 'task',
+      event: {
+        type: 'task.completed', title: '写 helloworld', seq: 7, parentTaskId: 'task-root',
+        rootTaskId: 'task-root', summary: '写 helloworld',
+      },
+    })
+  })
+
+  it('omits empty topicId on artifacts instead of writing an empty string', () => {
+    const artifact = mapDomainEventToGateway({
+      cursor: 'evt:33', sequence: 33,
+      event: {
+        eventId: 'event-artifact-no-topic', aggregateType: 'artifact', aggregateId: 'artifact-2', type: 'artifact.created', occurredAt: 33,
+        payload: {
+          artifactId: 'artifact-2', taskId: 'task-1', kind: 'report', fileName: 'report.md', bytes: 1,
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(artifact).toMatchObject({ type: 'task', event: { type: 'artifact.created', taskId: 'task-1' } })
+    expect((artifact as { event?: { topicId?: string } }).event?.topicId).toBeUndefined()
+  })
+
   it('preserves terminal outcome and artifact folding metadata', () => {
     const cancelled = mapDomainEventToGateway({
       cursor: 'evt:3', sequence: 3,

@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { AttachmentRef } from '@she/protocol'
 import { resolveTaskLane } from './lane.js'
+import { deriveTaskTitle, taskEventIdentity } from './task-identity.js'
 import {
   canTransitionTask,
   transitionTask,
@@ -198,11 +199,11 @@ export class TaskService {
       ...(resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? {} : { agentSessionId: resolvedAgentSessionId }),
     })
     const queuePosition = existingTasks.filter(task => task.status === 'queued').length + 1
-    const resolvedTitle = input.title?.trim()
+    const resolvedTitle = deriveTaskTitle(request, input.title)
     const resolvedResultPath = input.resultPath?.trim()
     const task: Task = {
       id: taskId,
-      ...(resolvedTitle === undefined || resolvedTitle === '' ? {} : { title: resolvedTitle }),
+      title: resolvedTitle,
       ...(resolvedResultPath === undefined || resolvedResultPath === '' ? {} : { resultPath: resolvedResultPath }),
       ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(resolvedWorkspaceId === undefined || resolvedWorkspaceId === '' ? {} : { workspaceId: resolvedWorkspaceId }),
@@ -250,6 +251,7 @@ export class TaskService {
       occurredAt: now,
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       payload: {
+        ...taskEventIdentity(task),
         taskId: task.id,
         ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
@@ -317,6 +319,7 @@ export class TaskService {
       type: 'task.status_changed' as const,
       occurredAt: now,
       payload: {
+        ...taskEventIdentity(next),
         taskId: next.id,
         ...(next.topicId === undefined ? {} : { topicId: next.topicId }),
         ...(next.workspaceId === undefined ? {} : { workspaceId: next.workspaceId }),
@@ -326,6 +329,9 @@ export class TaskService {
         ...(reason === undefined ? {} : { reason }),
         ...(error === null ? {} : { error }),
         ...(next.agentSessionId === null ? {} : { agentSessionId: next.agentSessionId }),
+        ...(to === 'succeeded'
+          ? { summary: Array.from((next.title ?? next.requestExcerpt ?? '任务已完成').trim()).slice(0, 500).join('') || '任务已完成' }
+          : {}),
       },
     }
     const stored = await this.deps.events.append([event])

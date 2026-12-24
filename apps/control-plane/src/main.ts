@@ -1783,6 +1783,7 @@ async function main(): Promise<void> {
   }
 
   let gatewayApprovalCommands: import('./command-service.js').GatewayApprovalCommands | undefined
+  let taskLifecycleForCommands: TaskLifecycleService | undefined
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -2152,6 +2153,17 @@ async function main(): Promise<void> {
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
       }
     },
+    cancelTaskLifecycle: async (taskId, input) => {
+      if (taskLifecycleForCommands === undefined) {
+        throw new TopicManagementError('conflict', 'task cancellation service is not ready')
+      }
+      const outcome = await taskLifecycleForCommands.cancelWithOutcome(taskId, input)
+      return {
+        task: outcome.detail.task,
+        affectedTaskIds: outcome.affectedTaskIds,
+        alreadyTerminal: outcome.alreadyTerminal,
+      }
+    },
   })
   const scheduleService = new ScheduleService({
     clock,
@@ -2191,6 +2203,7 @@ async function main(): Promise<void> {
     cancelTaskWaits: async (taskId, reason) => { await taskWaitService.cancelForTask(taskId, reason) },
     unitOfWork: store,
   })
+  taskLifecycleForCommands = taskLifecycle
   const federationService = new FederationService({
     clock,
     ids,

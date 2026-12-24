@@ -311,6 +311,18 @@ export interface GatewayTaskEventBase {
   readonly cursor: string
   readonly emittedAt: number
   readonly taskId: string
+  /** Host-owned task title, used for terminal headers and progress cards. */
+  readonly title?: string
+  /** Monotonic host task sequence; display form `#<seq>`. */
+  readonly seq?: number
+  /** Parent/root task identity for delegated task trees. */
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
+  /** Agent-visible shared result path for delegated tasks. */
+  readonly resultPath?: string
+  /** Agent that produced this event and its role in the task tree. */
+  readonly sourceAgentId?: string
+  readonly sourceAgentRole?: 'coordinator' | 'worker'
   /** Optional Topic label; Topic is only a tag. */
   readonly topicId?: string
   /** Hard project/file scope. */

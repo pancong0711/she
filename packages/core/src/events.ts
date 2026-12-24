@@ -21,7 +21,25 @@ export interface StoredEvent<TEvent extends DomainEvent = DomainEvent> {
   readonly event: TEvent
 }
 
-export interface TaskEnqueuedPayload {
+/**
+ * Host-owned task identity copied onto task events so gateway/connector
+ * consumers never need to re-query a task to render a meaningful header.
+ * All fields are additive and optional for replay compatibility.
+ */
+export interface TaskEventIdentity {
+  readonly title?: string
+  readonly seq?: number
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
+  /** Agent that owns/executes this task. */
+  readonly agentId?: string
+  /** Agent that produced the event; for a child task this is the Worker. */
+  readonly sourceAgentId?: string
+  readonly sourceAgentRole?: 'coordinator' | 'worker'
+  readonly resultPath?: string
+}
+
+export interface TaskEnqueuedPayload extends TaskEventIdentity {
   readonly taskId: string
   readonly topicId?: string
   /** Additive hard project/file scope. */
@@ -34,7 +52,7 @@ export interface TaskEnqueuedPayload {
   readonly agentSessionId?: string
 }
 
-export interface TaskStatusChangedPayload {
+export interface TaskStatusChangedPayload extends TaskEventIdentity {
   readonly taskId: string
   readonly topicId?: string
   readonly workspaceId?: string
@@ -43,13 +61,15 @@ export interface TaskStatusChangedPayload {
   readonly to: TaskStatus
   readonly reason?: string
   readonly agentSessionId?: string
+  /** Bounded host-provided summary for completed/failed terminal events. */
+  readonly summary?: string
 }
 
 export interface TopicCreatedPayload {
   readonly topicId: string
 }
 
-export interface ArtifactCreatedPayload {
+export interface ArtifactCreatedPayload extends TaskEventIdentity {
   readonly artifactId: string
   readonly taskId: string
   /** Optional Topic label snapshot; artifacts remain scoped by Task/Workspace. */
@@ -124,7 +144,7 @@ export interface TopicHistoryClearedPayload {
   readonly sessionIds: readonly string[]
 }
 
-export interface TaskAgentEventPayload {
+export interface TaskAgentEventPayload extends TaskEventIdentity {
   readonly taskId: string
   readonly topicId?: string
   readonly workspaceId?: string
@@ -133,7 +153,7 @@ export interface TaskAgentEventPayload {
   readonly event: AgentEvent
 }
 
-export interface TaskUserMessagePayload {
+export interface TaskUserMessagePayload extends TaskEventIdentity {
   readonly taskId: string
   readonly topicId?: string
   readonly workspaceId?: string
