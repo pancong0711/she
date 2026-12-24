@@ -4,7 +4,7 @@
 > Companion: `0.8.63-dev.1`
 > Core: `0.4.60-dev.1`
 > 主题：A2A 消息指针化、Task 报告前缀与 Team 星型共享空间
-> 状态：准备发布。
+> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -55,13 +55,45 @@
 ## 验证
 
 ```text
-待执行
+pnpm release:check-versions              ✓ companion=0.8.63-dev.1 core=0.4.60-dev.1
+pnpm security:check                      ✓ release hygiene ok: 1382 files scanned
+pnpm notices:check                       ✓
+pnpm typecheck                           ✓
+pnpm test                                ✓ 234 个测试文件 / 1359 个测试
+pnpm pwa:build                           ✓
+git diff --check                         ✓
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.60-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.63-dev.1
+release hygiene (tracked + generated)    ✓ 1516 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-待构建后写入
+sha256 core:      d9bbc9f172595c8eb314ec00d0ecef9bd9d7404b72b622867fdaec3e031e1672
+bytes core:       487192
+
+sha256 companion: 87011d22707070be60ed5ea9773b3862bd00abb003ff8fa384d6706018f8baf4
+bytes companion:  1879288
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 9b6e3db6da3d949c4aa0be2ea0b0a5ce77085f371f1eeaf11a1b17b4ce8ef439
+bytes companion manifest:  1201
+
+sha256 core manifest:      4527a26b63cd9d30e562bbb3f9e3a3892f7a2157e747ec5aeff342d6a49ad299
+bytes core manifest:       773
+
+sha256 runtime images:     4b81f84cec6409e4125c3c2663210a640b8b8059736f6ebd8be210e1f0fd38e1
+bytes runtime images:      8585
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261224091407
+source commit:     479c9639374ccdf5a3d04e801491e68926266fcb
 ```
 
 ## 安装与更新
