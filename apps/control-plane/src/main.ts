@@ -2339,6 +2339,7 @@ async function main(): Promise<void> {
         taskId: submitted.task.taskId,
         ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
+        conversationKey: originConversationKey,
       }
     },
     submitCommand: async (command, route, request, auth) => {

@@ -576,6 +576,25 @@ describe('SheCommandService', () => {
     }])
   })
 
+  it('passes through the principal-scoped conversationKey from message submission', async () => {
+    const conversationKey = 'connector:feishu-owner:user:owner:conversation:chat-1'
+    const { service } = createService(undefined, {
+      resolveMessageRoute: () => ({ agentId: 'agent-a', conversationKey }),
+      submitMessage: async (_message, route) => ({
+        taskId: 'task-with-origin',
+        topicId: 'topic-shared',
+        ...(route.conversationKey === undefined ? {} : { conversationKey: route.conversationKey }),
+      }),
+    })
+    const result = await service.message(createMessage('hello with origin'))
+    expect(result).toMatchObject({
+      accepted: true,
+      taskId: 'task-with-origin',
+      topicId: 'topic-shared',
+      conversationKey,
+    })
+  })
+
   it('applies the connector-bound agent to /submit write commands', async () => {
     const clock = new SystemClock()
     const events = new InMemoryEventStore()

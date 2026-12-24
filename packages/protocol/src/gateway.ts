@@ -110,6 +110,12 @@ export interface GatewayMessageResult {
   readonly requestId: string
   readonly taskId?: string
   readonly topicId?: string
+  /**
+   * Principal-scoped conversation key persisted as the task origin. Channel
+   * adapters may use it to correlate later task/approval events with the
+   * original render target without falling back to the shared Topic label.
+   */
+  readonly conversationKey?: string
 }
 
 /**

@@ -58,6 +58,8 @@ export interface GatewayMessageSubmission {
   readonly taskId: string
   readonly topicId?: string
   readonly agentSessionId?: string
+  /** Principal-scoped conversation key persisted as the task origin. */
+  readonly conversationKey?: string
 }
 
 /** Outcome returned by the unified task cancellation service. */
@@ -708,6 +710,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         requestId: message.requestId,
         taskId: submitted.taskId,
         ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
+        ...(submitted.conversationKey === undefined ? {} : { conversationKey: submitted.conversationKey }),
       }
     }
     const result = await this.deps.commands.submit({
@@ -723,6 +726,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       requestId: message.requestId,
       taskId: result.task.id,
       ...(result.topic === undefined ? {} : { topicId: result.topic.id }),
+      ...(route.conversationKey === undefined ? {} : { conversationKey: route.conversationKey }),
     }
   }
 
