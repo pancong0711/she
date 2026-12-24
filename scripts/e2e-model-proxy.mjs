@@ -38,6 +38,7 @@ let proxy
 let service
 let upstream
 let conversionSandboxName
+let migrationSandboxName
 
 async function docker(args) {
   try {
@@ -380,6 +381,169 @@ try {
     throw new Error('conversion audit event is missing')
   }
 
+  // Real-Docker network-family migration round trip, fault injection and
+  // rollback. The sandbox starts on egress, enters model-proxy, moves to
+  // egress-proxy while preserving the proxy config, rolls back a deliberately
+  // failed exit, then leaves the proxy family for egress and none.
+  migrationSandboxName = `sbx-e2e-migrate-${randomUUID().slice(0, 8)}`
+  const migrationProxySpec = {
+    provider: 'openai',
+    credentialId: 'openai-main',
+    upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
+    allowedModels: ['gpt-test'],
+  }
+  const migrationSidecarName = `she-${migrationSandboxName}-model-proxy`
+  const migrationTokenPath = join(root, 'sandboxes', migrationSandboxName, 'model-proxy', 'token')
+  const callMigrationSidecar = async () => {
+    const result = await service.exec(migrationSandboxName, {
+      command: [
+        'curl', '-sS', '--max-time', '5',
+        '-H', 'authorization: Bearer sandbox-placeholder',
+        '-H', 'content-type: application/json',
+        '-d', '{"model":"gpt-test"}',
+        `http://${migrationSidecarName}:8080/__she/routes/default/v1/chat/completions`,
+      ],
+      cwd: '/tmp',
+      timeoutMs: 10_000,
+    })
+    if (result.exitCode !== 0) throw new Error(`migration sandbox sidecar call failed: ${result.stderr.trim()}`)
+    return JSON.parse(result.stdout)
+  }
+  const migrationProbe = 'migrate-agent-ok'
+  const migrationProbeScript = `#!/bin/sh\nprintf ${migrationProbe}\n`
+  const migrationUserJsonc = `{
+  // user migration comment
+  "theme": "dark",
+  "providers": {
+    "other": { "name": "Other" }
+  }
+}
+`
+  await service.create({
+    name: migrationSandboxName,
+    role: 'utility',
+    agentId: 'opencode',
+    image: sandboxImage,
+    networkMode: 'egress',
+    command: ['sh', '-lc', 'echo migration-boot; exec sleep infinity'],
+  })
+  const seedMigrationHome = await service.exec(migrationSandboxName, {
+    command: ['sh', '-lc', [
+      'mkdir -p /home/agent/.local/bin /home/agent/.config/opencode',
+      `printf %s ${Buffer.from(migrationProbeScript).toString('base64')} | base64 -d > /home/agent/.local/bin/migrate-probe`,
+      'chmod +x /home/agent/.local/bin/migrate-probe',
+      `printf %s ${Buffer.from(migrationUserJsonc).toString('base64')} | base64 -d > /home/agent/.config/opencode/opencode.jsonc`,
+    ].join(' && ')],
+    cwd: '/home/agent',
+    timeoutMs: 10_000,
+  })
+  if (seedMigrationHome.exitCode !== 0) throw new Error(`could not seed migration sandbox home: ${seedMigrationHome.stderr.trim()}`)
+
+  const intoModelProxy = await service.migrateNetworkMode(migrationSandboxName, {
+    networkMode: 'model-proxy',
+    modelProxy: migrationProxySpec,
+    expectedBinary: 'migrate-probe',
+  })
+  if (intoModelProxy.status !== 'migrated'
+    || intoModelProxy.modeBefore !== 'egress'
+    || intoModelProxy.modeAfter !== 'model-proxy'
+    || intoModelProxy.sandbox.networkMode !== 'model-proxy') {
+    throw new Error(`egress -> model-proxy migration failed: ${JSON.stringify(intoModelProxy)}`)
+  }
+  const migrationJsonc = await service.exec(migrationSandboxName, {
+    command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
+    cwd: '/tmp',
+    timeoutMs: 5_000,
+  })
+  if (migrationJsonc.exitCode !== 0
+    || !migrationJsonc.stdout.includes('// user migration comment')
+    || !migrationJsonc.stdout.includes('"other"')
+    || !migrationJsonc.stdout.includes('"she-proxy"')) {
+    throw new Error('migration into model-proxy did not merge the managed OpenCode provider while preserving user config')
+  }
+  const intoModelProxyCall = await callMigrationSidecar()
+  if (intoModelProxyCall.auth !== 'Bearer sk-e2e-provider-key') {
+    throw new Error('migrated model-proxy sidecar did not inject the selected host credential')
+  }
+
+  const intoEgressProxy = await service.migrateNetworkMode(migrationSandboxName, {
+    networkMode: 'egress-proxy',
+    expectedBinary: 'migrate-probe',
+  })
+  if (intoEgressProxy.status !== 'migrated'
+    || intoEgressProxy.modeAfter !== 'egress-proxy'
+    || intoEgressProxy.sandbox.networkMode !== 'egress-proxy') {
+    throw new Error(`model-proxy -> egress-proxy migration failed: ${JSON.stringify(intoEgressProxy)}`)
+  }
+  const capabilityBeforeRollback = intoEgressProxy.sandbox.modelProxy?.capabilityId
+  if (capabilityBeforeRollback === undefined) throw new Error('egress-proxy migration did not expose a capability id')
+
+  let rollbackError = ''
+  try {
+    await service.migrateNetworkMode(migrationSandboxName, {
+      networkMode: 'egress',
+      expectedBinary: 'definitely-missing-migration-probe',
+    })
+  } catch (error) {
+    rollbackError = error instanceof Error ? error.message : String(error)
+  }
+  if (rollbackError === '') throw new Error('deliberately failing migration unexpectedly succeeded')
+  const afterRollback = await service.inspect(migrationSandboxName)
+  if (afterRollback?.networkMode !== 'egress-proxy'
+    || afterRollback.status !== 'running'
+    || afterRollback.modelProxy?.capabilityId !== capabilityBeforeRollback) {
+    throw new Error(`failed migration did not restore the previous topology/capability: ${JSON.stringify(afterRollback)}`)
+  }
+  const afterRollbackCall = await callMigrationSidecar()
+  if (afterRollbackCall.auth !== 'Bearer sk-e2e-provider-key') {
+    throw new Error('rolled-back model-proxy sidecar did not keep injecting the selected host credential')
+  }
+  const afterRollbackProbe = await service.exec(migrationSandboxName, {
+    command: ['sh', '-lc', 'migrate-probe'],
+    cwd: '/home/agent',
+    timeoutMs: 10_000,
+  })
+  if (afterRollbackProbe.exitCode !== 0 || afterRollbackProbe.stdout.trim() !== migrationProbe) {
+    throw new Error('rolled-back sandbox lost the preserved Agent binary')
+  }
+
+  // Read the audit feed while the sandbox is still in a proxy mode: broker
+  // audit queries intentionally reject non-proxy sandboxes.
+  const migrationAudit = await service.modelProxyAudit(migrationSandboxName, 50)
+  const migrationAuditTypes = migrationAudit.map(event => event.type)
+  for (const expected of ['sandbox.network_migrated', 'sandbox.network_migration_failed', 'sandbox.rollback']) {
+    if (!migrationAuditTypes.includes(expected)) throw new Error(`network migration audit is missing ${expected}`)
+  }
+
+  const intoEgress = await service.migrateNetworkMode(migrationSandboxName, {
+    networkMode: 'egress',
+    expectedBinary: 'migrate-probe',
+  })
+  if (intoEgress.status !== 'migrated' || intoEgress.sandbox.networkMode !== 'egress') {
+    throw new Error(`egress-proxy -> egress migration failed: ${JSON.stringify(intoEgress)}`)
+  }
+  const sidecarRemoved = await docker(['inspect', migrationSidecarName]).then(() => false).catch(() => true)
+  const tokenRemoved = await readFile(migrationTokenPath, 'utf8').then(() => false).catch(() => true)
+  if (!sidecarRemoved || !tokenRemoved) throw new Error('leaving the proxy family left sidecar/token artifacts behind')
+  const cleanedJsonc = await service.exec(migrationSandboxName, {
+    command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
+    cwd: '/tmp',
+    timeoutMs: 5_000,
+  })
+  if (cleanedJsonc.exitCode !== 0
+    || !cleanedJsonc.stdout.includes('// user migration comment')
+    || !cleanedJsonc.stdout.includes('"other"')
+    || cleanedJsonc.stdout.includes('she-proxy')) {
+    throw new Error('leaving the proxy family corrupted user OpenCode config or left SHE provider behind')
+  }
+
+  const intoNone = await service.migrateNetworkMode(migrationSandboxName, {
+    networkMode: 'none',
+    expectedBinary: 'migrate-probe',
+  })
+  if (intoNone.status !== 'migrated' || intoNone.sandbox.networkMode !== 'none') {
+    throw new Error(`egress -> none migration failed: ${JSON.stringify(intoNone)}`)
+  }
   const tokenPathBeforeRecreate = join(root, 'sandboxes', sandboxName, 'model-proxy', 'token')
   const capabilityBeforeRecreate = (await service.inspect(sandboxName))?.modelProxy?.capabilityId
   const tokenBeforeRecreate = await readFile(tokenPathBeforeRecreate, 'utf8')
@@ -458,10 +622,24 @@ try {
       sidecarCredentialInjected: true,
       auditEvent: 'sandbox.model_proxy_converted',
     },
+    networkMigration: {
+      sandboxName: migrationSandboxName,
+      roundTrip: ['egress', intoModelProxy.modeAfter, intoEgressProxy.modeAfter, intoEgress.modeAfter, intoNone.modeAfter],
+      sidecarCredentialInjected: true,
+      rollbackError: rollbackError.slice(0, 120),
+      capabilityPreservedOnRollback: afterRollback.modelProxy?.capabilityId === capabilityBeforeRollback,
+      sidecarRemovedOnExit: sidecarRemoved,
+      tokenRemovedOnExit: tokenRemoved,
+      userConfigPreserved: true,
+      auditTypes: migrationAuditTypes,
+    },
   }, null, 2)}\n`)
 } finally {
   if (!keep) {
     if (service !== undefined) {
+      if (migrationSandboxName !== undefined) {
+        await service.destroy(migrationSandboxName, { preserveData: false }).catch(() => undefined)
+      }
       if (conversionSandboxName !== undefined) {
         await service.destroy(conversionSandboxName, { preserveData: false }).catch(() => undefined)
       }
