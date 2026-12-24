@@ -167,6 +167,43 @@ describe('SandboxBatchLifecycleService', () => {
     expect(stored.at(-1)?.event.payload).toMatchObject({ okCount: 1, skippedCount: 1, failedCount: 1 })
   })
 
+  it('stops running sandboxes without recreating and respects stopped/busy targets', async () => {
+    const ctx = await setup({
+      sandboxes: [
+        sandboxView('sbx-a', 'running'),
+        sandboxView('sbx-b', 'stopped'),
+        sandboxView('sbx-c', 'running'),
+      ],
+      agents: [
+        agentView('sandbox:sbx-a:dsh', 'sbx-a'),
+        agentView('sandbox:sbx-b:dsh', 'sbx-b'),
+        agentView('sandbox:sbx-c:dsh', 'sbx-c'),
+      ],
+      active: ['sandbox:sbx-c:dsh'],
+    })
+
+    const result = await ctx.service.run({ mode: 'stop', scope: { kind: 'all' } })
+    expect(result.mode).toBe('stop')
+    expect(result.results.map(item => [item.sandboxName, item.status, item.action ?? null])).toEqual([
+      ['sbx-a', 'ok', 'stop'],
+      ['sbx-b', 'skipped', null],
+      ['sbx-c', 'skipped', null],
+    ])
+    expect(result.results[1]?.reason).toBe('sandbox_already_stopped')
+    expect(result.results[2]).toMatchObject({ busy: true })
+    expect(ctx.broker.calls).toEqual(['stop:sbx-a'])
+    expect(ctx.broker.sandboxes.get('sbx-a')?.status).toBe('stopped')
+
+    const forced = await ctx.service.run({
+      mode: 'stop',
+      scope: { kind: 'agents', agentIds: ['sandbox:sbx-c:dsh'] },
+      busyPolicy: 'force',
+      confirmForce: true,
+    })
+    expect(forced.results[0]).toMatchObject({ status: 'ok', action: 'stop', busy: true, forced: true })
+    expect(ctx.broker.calls).toEqual(['stop:sbx-a', 'stop:sbx-c'])
+  })
+
   it('recreates running sandboxes with stop→recreate→start and honors startAfterRecreate for stopped ones', async () => {
     const ctx = await setup({
       sandboxes: [sandboxView('sbx-a', 'running'), sandboxView('sbx-b', 'stopped')],

@@ -89,7 +89,8 @@ const sandboxCreateOpen = ref(false)
 const sandboxLifecycleBusy = ref('')
 const sandboxBatchOpen = ref(false)
 const sandboxBatchRunning = ref(false)
-const sandboxBatchMode = ref<'restart' | 'recreate'>('restart')
+const sandboxBatchMode = ref<'restart' | 'recreate' | 'stop'>('restart')
+const sandboxBatchModeLabel = computed(() => sandboxBatchMode.value === 'restart' ? '重启' : sandboxBatchMode.value === 'recreate' ? '重建' : '停止')
 const sandboxBatchScope = ref<'all' | 'team'>('all')
 const sandboxBatchTeamGroupId = ref('')
 const sandboxBatchBusyPolicy = ref<'skip' | 'wait' | 'force'>('skip')
@@ -692,7 +693,7 @@ async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRe
   sandboxError.value = `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）。`
 }
 
-async function openSandboxBatch(mode: 'restart' | 'recreate'): Promise<void> {
+async function openSandboxBatch(mode: 'restart' | 'recreate' | 'stop'): Promise<void> {
   if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   sandboxBatchMode.value = mode
   sandboxBatchScope.value = 'all'
@@ -721,7 +722,7 @@ async function runSandboxBatch(): Promise<void> {
     sandboxBatchError.value = 'force 会中断忙碌 Agent 的当前工作，请先勾选二次确认。'
     return
   }
-  const modeLabel = sandboxBatchMode.value === 'restart' ? '重启' : '重建'
+  const modeLabel = sandboxBatchModeLabel.value
   const scopeLabel = sandboxBatchScope.value === 'all'
     ? '全部 sandbox'
     : `Team ${sandboxTeamGroups.value.find(group => group.id === sandboxBatchTeamGroupId.value)?.name ?? sandboxBatchTeamGroupId.value}`
@@ -1313,14 +1314,15 @@ onBeforeUnmount(() => {
               <button class="primary" @click="toggleSandboxCreateForm">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
               <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('restart')">重启全部</button>
               <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('recreate')">重建全部</button>
+              <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('stop')">停止全部</button>
               <button class="secondary" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>
           <div v-if="sandboxBatchOpen" class="sandbox-delete-panel">
-            <strong>批量{{ sandboxBatchMode === 'restart' ? '重启' : '重建' }} Sandbox</strong>
+            <strong>批量{{ sandboxBatchModeLabel }} Sandbox</strong>
             <p class="muted small-note">
               控制面执行逐项忙碌检查、全局锁与审计；单个失败不会中断整批。
-              restart 保持镜像/env；recreate 使用当前镜像重建 main container 并可刷新 shared mounts。
+              restart 保持镜像/env；recreate 使用当前镜像重建 main container 并可刷新 shared mounts；stop 仅停止运行中的容器（不删除数据），供解除共享挂载/释放资源前使用。
               model-proxy capability/sidecar 会随 start/restart 自动核验。
             </p>
             <div class="settings-grid">
@@ -1358,7 +1360,7 @@ onBeforeUnmount(() => {
             <p v-if="sandboxBatchError" class="error-text">{{ sandboxBatchError }}</p>
             <div class="job-actions">
               <button class="primary" :disabled="sandboxBatchRunning" @click="runSandboxBatch">
-                {{ sandboxBatchRunning ? '批量执行中…' : `确认${sandboxBatchMode === 'restart' ? '重启' : '重建'}` }}
+                {{ sandboxBatchRunning ? '批量执行中…' : `确认${sandboxBatchModeLabel}` }}
               </button>
               <button class="secondary" :disabled="sandboxBatchRunning" @click="sandboxBatchOpen = false">关闭</button>
             </div>

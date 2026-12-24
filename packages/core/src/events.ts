@@ -297,7 +297,7 @@ export interface AgentGroupSharedFolderSyncPayload {
 /** Audit payload for a bulk sandbox restart/recreate batch. */
 export interface SandboxBatchLifecycleEventPayload {
   readonly batchId: string
-  readonly mode: 'restart' | 'recreate'
+  readonly mode: 'restart' | 'recreate' | 'stop'
   readonly scopeKind: 'all' | 'team' | 'agents'
   readonly teamGroupId?: string
   readonly agentIds?: readonly string[]
@@ -315,11 +315,11 @@ export interface SandboxBatchLifecycleEventPayload {
 /** Per-sandbox audit payload for a bulk lifecycle item. */
 export interface SandboxBatchLifecycleItemEventPayload {
   readonly batchId: string
-  readonly mode: 'restart' | 'recreate'
+  readonly mode: 'restart' | 'recreate' | 'stop'
   readonly sandboxName: string
   readonly agentId?: string
   readonly status: 'ok' | 'skipped' | 'failed'
-  readonly action?: 'restart' | 'recreate'
+  readonly action?: 'restart' | 'recreate' | 'stop'
   readonly reason?: string
   readonly busy?: boolean
   readonly forced?: boolean

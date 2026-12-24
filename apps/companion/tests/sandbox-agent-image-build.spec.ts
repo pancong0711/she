@@ -98,12 +98,12 @@ describe('sandbox Agent image build contract', () => {
     expect(launcher).toContain('export SHE_DSH_PROFILE=acp')
     expect(launcher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(launcher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
-    expect(launcher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
+    expect(launcher).toContain('SHE_DSH_REQUIRED_PATCH:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     const minimalLauncher = runtimeWorkerSupportFiles(input.recipe)[1]?.content ?? ''
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
-    expect(minimalLauncher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
+    expect(minimalLauncher).toContain('SHE_DSH_REQUIRED_PATCH:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
   })
 
   it('builds a dedicated dsh-acp-minimal worker image that always selects the minimal overlay', () => {
@@ -142,7 +142,7 @@ describe('sandbox Agent image build contract', () => {
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
-    expect(minimalLauncher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
+    expect(minimalLauncher).toContain('SHE_DSH_REQUIRED_PATCH:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(minimalLauncher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(agentImageInstallScript(input.recipe)).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
   })

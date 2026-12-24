@@ -135,8 +135,8 @@ function validateRequest(input: SandboxBatchLifecycleRequest): {
   readonly concurrency: number
 } {
   if (!isRecord(input)) throw new TopicManagementError('invalid_request', 'batch lifecycle input is required')
-  if (input.mode !== 'restart' && input.mode !== 'recreate') {
-    throw new TopicManagementError('invalid_request', 'mode must be restart or recreate')
+  if (input.mode !== 'restart' && input.mode !== 'recreate' && input.mode !== 'stop') {
+    throw new TopicManagementError('invalid_request', 'mode must be restart, recreate or stop')
   }
   const scope = normalizeScope(input.scope)
   const busyPolicy = input.busyPolicy ?? 'skip'
@@ -395,6 +395,36 @@ export class SandboxBatchLifecycleService {
       const withAgent = {
         sandboxName: target.sandboxName,
         ...(agentId === undefined ? {} : { agentId }),
+      }
+      if (context.mode === 'stop') {
+        if (sandbox.status === 'stopped') {
+          return { ...withAgent, status: 'skipped', reason: 'sandbox_already_stopped' }
+        }
+        if (sandbox.status !== 'running') {
+          return { ...withAgent, status: 'skipped', reason: `sandbox_not_running: ${sandbox.status}` }
+        }
+        const busy = await this.resolveBusy(agentId, context)
+        if (!busy.allow) {
+          return {
+            ...withAgent,
+            status: 'skipped',
+            busy: true,
+            ...(busy.forced === true ? { forced: true } : {}),
+            reason: busy.reason ?? 'agent_busy',
+          }
+        }
+        try {
+          await this.deps.broker.stop(target.sandboxName)
+          return {
+            ...withAgent,
+            status: 'ok',
+            action: 'stop',
+            busy: busy.busy,
+            ...(busy.forced === true ? { forced: true } : {}),
+          }
+        } catch (error) {
+          return this.failedResult(withAgent, `stop_failed: ${errorMessage(error)}`, busy.forced === true)
+        }
       }
       if (context.mode === 'restart') {
         if (sandbox.status !== 'running') {

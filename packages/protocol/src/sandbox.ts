@@ -565,7 +565,7 @@ export interface SandboxRecreateRequest {
 }
 
 /** Batch lifecycle mode for control-plane sandbox operations. */
-export type SandboxBatchLifecycleMode = 'restart' | 'recreate'
+export type SandboxBatchLifecycleMode = 'restart' | 'recreate' | 'stop'
 
 /** How a batch lifecycle operation treats an Agent with active work. */
 export type SandboxBatchBusyPolicy = 'skip' | 'wait' | 'force'
@@ -597,7 +597,7 @@ export interface SandboxBatchLifecycleItemResult {
   readonly sandboxName: string
   readonly agentId?: string
   readonly status: 'ok' | 'skipped' | 'failed'
-  readonly action?: 'restart' | 'recreate'
+  readonly action?: 'restart' | 'recreate' | 'stop'
   readonly reason?: string
   readonly busy?: boolean
   readonly forced?: boolean

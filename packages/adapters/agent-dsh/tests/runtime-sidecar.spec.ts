@@ -155,3 +155,26 @@ describe('dsh runtime sidecar', () => {
     await client.disposeSession(session.sessionId)
   })
 })
+
+describe('dsh patch overlay precedence', () => {
+  it('keeps the required writable-roots overlay last and treats legacy env as extras', async () => {
+    const { resolveDshPatchPaths, composeDshPatchPaths, DEFAULT_DSH_REQUIRED_PATCH_PATH } = await import('../src/patch-paths.js')
+    const resolved = resolveDshPatchPaths({
+      SHE_DSH_PATCH_FILES: '/tmp/user-a.yml:/tmp/user-b.yml',
+      SHE_DSH_EXTRA_PATCH_FILES: '/tmp/extra.yml',
+    })
+    expect(resolved.extra).toEqual(['/tmp/extra.yml', '/tmp/user-a.yml', '/tmp/user-b.yml'])
+    expect(resolved.required).toEqual([DEFAULT_DSH_REQUIRED_PATCH_PATH])
+    expect(resolved.extra).not.toContain(DEFAULT_DSH_REQUIRED_PATCH_PATH)
+
+    expect(composeDshPatchPaths({
+      configured: ['/tmp/user.yml'],
+      minimal: ['/opt/she/dsh-acp/acp-minimal.cordis.patch.yml'],
+      required: [DEFAULT_DSH_REQUIRED_PATCH_PATH],
+    })).toEqual([
+      '/tmp/user.yml',
+      '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+      DEFAULT_DSH_REQUIRED_PATCH_PATH,
+    ])
+  })
+})

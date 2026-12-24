@@ -3,6 +3,7 @@
 import { AcpRuntimeSidecar } from '@she/agent-runtime'
 import { DshAcpBackend, type DshAcpBackendOptions } from './backend.js'
 import { DshAcpModeBackend, dshMinimalSessionStatePath, type DshAcpMode, type DshTeamToolBackend } from './mode-backend.js'
+import { composeDshPatchPaths } from './patch-paths.js'
 
 export interface DshRuntimeSidecarOptions extends DshAcpBackendOptions {
   readonly sidecarBearerToken?: string
@@ -11,6 +12,8 @@ export interface DshRuntimeSidecarOptions extends DshAcpBackendOptions {
   readonly enableTeamTools?: boolean
   readonly defaultMode?: DshAcpMode
   readonly minimalPatchPaths?: readonly string[]
+  /** Required overlays always appended last; cannot be replaced by env/user patches. */
+  readonly requiredPatchPaths?: readonly string[]
 }
 
 export class DshRuntimeSidecar {
@@ -25,6 +28,7 @@ export class DshRuntimeSidecar {
       enableTeamTools: _enableTeamTools,
       defaultMode: _defaultMode,
       minimalPatchPaths: _minimalPatchPaths,
+      requiredPatchPaths: _requiredPatchPaths,
       ...backendConfig
     } = options
     const backendOptions: DshAcpBackendOptions = {
@@ -34,17 +38,32 @@ export class DshRuntimeSidecar {
     const minimalPatchPaths = (options.minimalPatchPaths ?? [])
       .map(item => item.trim())
       .filter(item => item !== '')
+    const configuredPatchPaths = backendOptions.patchPaths ?? []
+    const requiredPatchPaths = (options.requiredPatchPaths ?? [])
+      .map(item => item.trim())
+      .filter(item => item !== '')
+    const basePatchPaths = composeDshPatchPaths({
+      configured: configuredPatchPaths,
+      required: requiredPatchPaths,
+    })
     if (minimalPatchPaths.length === 0) {
-      this.backend = new DshAcpBackend(backendOptions)
+      this.backend = new DshAcpBackend({
+        ...backendOptions,
+        ...(basePatchPaths.length === 0 ? {} : { patchPaths: basePatchPaths }),
+      })
     } else {
       const standard = new DshAcpBackend({
         ...backendOptions,
-        patchPaths: backendOptions.patchPaths ?? [],
+        ...(basePatchPaths.length === 0 ? {} : { patchPaths: basePatchPaths }),
       })
       const minimalStatePath = dshMinimalSessionStatePath(backendOptions.sessionStatePath)
       const minimal = new DshAcpBackend({
         ...backendOptions,
-        patchPaths: [...(backendOptions.patchPaths ?? []), ...minimalPatchPaths],
+        patchPaths: composeDshPatchPaths({
+          configured: configuredPatchPaths,
+          minimal: minimalPatchPaths,
+          required: requiredPatchPaths,
+        }),
         ...(minimalStatePath === undefined ? {} : { sessionStatePath: minimalStatePath }),
       })
       this.backend = new DshAcpModeBackend({
