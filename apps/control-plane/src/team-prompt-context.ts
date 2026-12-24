@@ -118,7 +118,7 @@ export async function buildTaskTeamPromptContext(
     if (isCoordinator) {
       lines.push('- You are the current Team Coordinator.')
       lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Workers' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
-      lines.push('- Delegation contract: write brief.md/input files to your shared folder first, then call team_delegate_task with title plus briefPath/inputPaths (shared-folder paths). Omit resultPath: SHE generates and persists the Worker child-task result path and returns it. Never use your own task id as the Worker folder, and never paste your conversation history or file contents into the task request. Worker completion returns a compact task.report pointer; read result.md only when needed. To wait for a delegated child task, call team_wait_for_task with a bounded timeout; never use exec_command sleep plus repeated team_read_result polling.')
+      lines.push('- Delegation contract: write brief.md/input files to your shared folder first, then call team_delegate_task with title plus briefPath/inputPaths (shared-folder paths). Omit resultPath: SHE generates and persists the Worker child-task result path and returns it. Never use your own task id as the Worker folder, and never paste your conversation history or file contents into the task request. Worker completion returns a compact task.report pointer; read result.md only when needed. To wait for a delegated child task, call team_wait_for_task with a bounded timeout; never use exec_command sleep plus repeated team_read_result polling. SHE records tool activity by toolCallId from host events: do not ask Workers to write execution_log.md or tool_call_details.md, and never rely on model-reported tool-call counts.')
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {
@@ -144,7 +144,7 @@ export async function buildTaskTeamPromptContext(
         ? `${ownTaskDir}/result.md`
         : input.resultPath.trim()
       const resultDir = resultFile.replace(/\/[^/]+$/, '')
-      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. The Coordinator's folder is mounted read-only. Read the brief/input paths in the task request and write your complete result to ${resultFile} and artifacts under ${resultDir}/result/.`)
+      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. The Coordinator's folder is mounted read-only. Read the brief/input paths in the task request and write your complete result to ${resultFile} and artifacts under ${resultDir}/result/. Do not create execution_log.md or tool_call_details.md for observability or self-reported tool-call statistics; SHE records tool activity automatically by toolCallId. Write only the business result and required artifacts.`)
       lines.push('- Do not message the Coordinator for progress, acknowledgements or completion discussion. Completion is reported automatically with task id/title and the result.md pointer. Contact the Coordinator only when required files are missing or a decision is needed.')
       if (coordinatorAgentId === undefined) {
         lines.push('- Current Coordinator: none configured')
@@ -231,7 +231,7 @@ export async function buildMailboxTeamPromptContext(
     lines.push(`Team: ${group.name} (${group.id}) · role ${role} · current Coordinator: ${coordinator}`)
   }
   lines.push(`Shared-folder pointers: your personal folder is ${ownSharedPath} ${ownAccess}; other Team members' folders are read-only. Write files to the folder and use team_send_message only for short taskId/status/path pointers.`)
-  lines.push('Use team_context only when the full member list or allowed actions are needed. team_send_message only reaches recipients with an active Team session; if a recipient is skipped, the Coordinator must activate it with team_delegate_task. Final task results are returned automatically as task.report; do not duplicate them with team_send_message. Notices with wake=false are informational.')
+  lines.push('Use team_context only when the full member list or allowed actions are needed. team_send_message only reaches recipients with an active Team session; if a recipient is skipped, the Coordinator must activate it with team_delegate_task. Final task results are returned automatically as task.report; do not duplicate them with team_send_message. Notices with wake=false are informational. Host tool telemetry is authoritative; do not write or request execution_log.md / tool_call_details.md for observability or self-reported call counts.')
   lines.push('[/SHE mailbox team context]')
   return lines.join('\n')
 }

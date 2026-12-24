@@ -104,7 +104,7 @@ export async function createQoderTeamToolServer(
       threadId: z.string().optional(),
       limit: z.number().int().min(1).max(50).optional(),
     }, async input => await invoke('team_list_messages', input)),
-    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write the brief and input files under your shared folder, then pass only title plus /shared/... path pointers; never paste Coordinator session history or file content.', {
+    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write the brief and input files under your shared folder, then pass only title plus /shared/... path pointers; never paste Coordinator session history or file content. SHE records host tool activity automatically; do not ask Workers to write execution_log.md or tool_call_details.md.', {
       teamId: z.string(),
       workerAgentId: z.string(),
       title: z.string().optional(),
@@ -121,8 +121,10 @@ export async function createQoderTeamToolServer(
       text: z.string(),
       needsOwner: z.boolean().optional(),
     }, async input => await invoke('team_escalate_to_coordinator', input)),
-    tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task; result files are read directly from the shared folder paths named in the task/report.', {
+    tool('team_read_result', 'Read the status, reports, artifacts and host-aggregated tool activity summary of a TeamGroup delegated task. Activity is derived by SHE from durable tool-call events by toolCallId; Workers do not need to self-write logs. Result files are read directly from the shared folder paths named in the task/report.', {
       taskId: z.string(),
+      includeActivity: z.boolean().optional(),
+      activityLimit: z.number().int().min(1).max(100).optional(),
     }, async input => await invoke('team_read_result', input)),
     tool('team_wait_for_task', 'Wait for a delegated child task to finish and return its final task snapshot and result pointer.', {
       taskId: z.string(),

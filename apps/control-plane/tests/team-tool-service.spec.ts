@@ -669,15 +669,28 @@ describe('TeamToolService', () => {
       workerAgentId: workerA.id,
       request: 'Implement the migration.',
       title: 'Migration worker',
-    }) as { task: { taskId: string; agentId?: string; teamGroupId?: string; delegationDepth?: number; parentTaskId?: string }; delegationDepth: number }
+    }) as {
+      task: { taskId: string; seq: number; title?: string; agentId?: string; teamGroupId?: string; delegationDepth?: number; parentTaskId?: string }
+      delegationDepth: number
+      taskId: string
+      title?: string
+      seq?: number
+      workerSharedPath: string
+      resultPath: string
+    }
     expect(result).toMatchObject({
       delegationDepth: 1,
+      taskId: result.task.taskId,
+      title: 'Migration worker',
+      seq: result.task.seq,
+      workerSharedPath: personalSharedMountPath(workerA.id),
       task: {
         agentId: workerA.id,
         teamGroupId: 'team-alpha',
         delegationDepth: 1,
       },
     })
+    expect(result.resultPath).toContain(`/tasks/${result.taskId}/result.md`)
     const task = await tasks.get(result.task.taskId)
     expect(task).toMatchObject({
       agentId: workerA.id,

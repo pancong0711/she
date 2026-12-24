@@ -167,6 +167,24 @@ describe('PromptConcurrencyLimiter', () => {
 })
 
 describe('Team MCP role-based tool surface', () => {
+  it('documents host tool telemetry as authoritative and exposes read_result activity options', () => {
+    const delegate = sheTeamToolDefinitionsForNames(['team_delegate_task'])[0]
+    expect(delegate?.description).toContain('toolCallId')
+    expect(delegate?.description).toContain('execution_log.md')
+    expect(delegate?.description).toContain('tool_call_details.md')
+    const readResult = sheTeamToolDefinitionsForNames(['team_read_result'])[0]
+    expect(readResult?.description).toContain('host-aggregated tool activity summary')
+    expect(readResult?.description).toContain('do not need to self-write')
+    expect(readResult?.inputSchema).toMatchObject({
+      properties: {
+        taskId: { type: 'string' },
+        includeActivity: { type: 'boolean' },
+        activityLimit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      required: ['taskId'],
+    })
+  })
+
   it('defines coordinator, worker and publish-only surfaces', () => {
     const surfaces = sheTeamToolNamesForSurface
     expect(surfaces('coordinator')).toHaveLength(17)

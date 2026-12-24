@@ -159,7 +159,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates a new child task id and Team session. Write the requirements brief and input files under your own shared folder first, then pass title plus briefPath/inputPaths under /shared/...; omit resultPath so SHE generates and validates the child Worker path. Never reuse your own task id as the Worker folder, and never paste session history, file contents, logs or base64 into the request. The Worker writes result.md into its own writable shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path).',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates a new child task id and Team session. Write the requirements brief and input files under your own shared folder first, then pass title plus briefPath/inputPaths under /shared/...; omit resultPath so SHE generates and validates the child Worker path. Never reuse your own task id as the Worker folder, and never paste session history, file contents, logs or base64 into the request. The Worker writes result.md into its own writable shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path). Do not ask the Worker to write execution_log.md or tool_call_details.md for observability; SHE records tool activity by toolCallId from host events.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -193,7 +193,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_read_result',
-    description: 'Read the bounded status, reports, artifacts and host-aggregated tool activity summary of a TeamGroup delegated task. Result files are read directly from shared folder paths (for example <workerSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md when workspace-scoped, otherwise <workerSharedId>/tasks/<taskId>/result.md) named in the task/report; this tool does not copy files. Pass includeActivity=true only when bounded per-call rows (no raw args/results) are needed.',
+    description: 'Read the bounded status, reports, artifacts and host-aggregated tool activity summary of a TeamGroup delegated task. Tool activity is derived by SHE from durable tool-call events, deduped by toolCallId; Workers do not need to self-write execution_log.md or tool_call_details.md. Result files are read directly from shared folder paths (for example <workerSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md when workspace-scoped, otherwise <workerSharedId>/tasks/<taskId>/result.md) named in the task/report; this tool does not copy files. Pass includeActivity=true only when bounded per-call rows (no raw args/results) are needed.',
     inputSchema: {
       type: 'object',
       properties: {

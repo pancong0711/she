@@ -259,9 +259,11 @@ describe('Qoder bridge', () => {
 
   it('defines the SHE Team MCP tools with host-mediated execution', async () => {
     const definitions: Array<{ name: string; handler: (input: Record<string, unknown>) => Promise<unknown> }> = []
+    const schemas = new Map<string, Record<string, unknown>>()
     const sdk = {
       query: () => { throw new Error('not used') },
-      tool: (name: string, _description: string, _schema: Record<string, unknown>, handler: (input: Record<string, unknown>) => Promise<unknown>) => {
+      tool: (name: string, _description: string, schema: Record<string, unknown>, handler: (input: Record<string, unknown>) => Promise<unknown>) => {
+        schemas.set(name, schema)
         const definition = { name, handler }
         definitions.push(definition)
         return definition
@@ -296,6 +298,10 @@ describe('Qoder bridge', () => {
       'team_list_pending_approvals',
       'team_decide_permission',
     ])
+    expect(schemas.get('team_read_result')).toMatchObject({
+      includeActivity: expect.anything(),
+      activityLimit: expect.anything(),
+    })
     const send = definitions.find(item => item.name === 'team_send_message')
     expect(send).toBeDefined()
     const result = await send!.handler({

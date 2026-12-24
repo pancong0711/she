@@ -102,6 +102,8 @@ describe('task Team prompt context', () => {
     expect(context).toContain('Your personal shared folder: /shared/agent-')
     expect(context).toContain('shared /shared/agent-')
     expect(context).toContain('tasks/<taskId>')
+    expect(context).toContain('do not ask Workers to write execution_log.md or tool_call_details.md')
+    expect(context).toContain('toolCallId')
   })
 
   it('uses workspace-scoped shared-folder task paths when the task has a Workspace', async () => {
@@ -176,6 +178,8 @@ describe('task Team prompt context', () => {
     expect(context).toContain('Current task: task-1')
     expect(context).toContain('Your personal shared folder: /shared/agent-')
     expect(context).toContain('result.md')
+    expect(context).toContain('Do not create execution_log.md or tool_call_details.md')
+    expect(context).toContain('tool activity automatically by toolCallId')
   })
 
   it('omits the task line for mailbox-only delivery context', async () => {
@@ -254,6 +258,7 @@ describe('task file delivery prompt context', () => {
     })
     expect(context).toContain('your personal folder is /shared/shr-test-shared-01')
     expect(context).not.toContain('your personal folder is /shared/agent-')
+    expect(context).toContain('Host tool telemetry is authoritative')
   })
 
   it('builds a minimal mailbox context without member lists or file handoff instructions', async () => {
