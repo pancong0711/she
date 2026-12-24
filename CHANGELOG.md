@@ -1,3 +1,29 @@
+## 0.8.63-dev.1 (2026-12-24)
+
+**A2A 消息指针化、Task 报告前缀与 Team 星型共享空间**
+
+### Added
+
+- Core `Task` 新增可选 `title` / `resultPath`，SQLite schema 升至 **v40**（`tasks.title`、`tasks.result_path`）；TaskService、TaskSubmissionService、TeamToolService 与 Gateway 快照全链路持久化/透传标题与结果路径。
+- `team_delegate_task` 改为指针优先：支持 `title`、`briefPath`、`inputPaths`、`resultPath`，`request` 降为可选短备注；`team_send_message` 支持 `taskId`、`title`、`paths` 结构化指针。`/shared/...` 指针会拒绝目录穿越、控制字符和越界路径。
+- 新增 `AgentSharedFolderService.ensureTeamSharedSpace`、`POST /v1/shared-workspaces/team-shared-space`、`@she/client.ensureTeamSharedSpace` 与 PWA「一键创建 / 同步 Team 共享空间」入口。
+
+### Changed
+
+- `task.report` 统一加 `[task <id> · <title>]` 头；委托任务完成报告压缩为状态 + `result.md` 路径，不再回传 Worker 原文或 Coordinator 原始请求。
+- `task.report` 邮件投递默认使用全新 runtime session（单轮结束即 dispose），不再 resume Coordinator 的交互 session；后台报告处理不再加载整段聊天历史。
+- Team 共享区由全员 mesh 改为 Coordinator 中心星型：每个 Agent 本人 rw；Coordinator 对每个 Worker folder ro；每个 Worker 仅挂 Coordinator folder ro；Worker 之间默认不互挂。Worker 恒定 2 个 shared mount，Coordinator 超过 16 个时仅 Coordinator 项 `mount_limit_exceeded` fail-closed。
+- Team 成员变更与 Coordinator 切换自动重算星型绑定；PWA 一键入口同步星型权限说明。
+- Coordinator 模型可见 Team 工具面由 **21 精简到 16**，Worker 由 **9 精简到 6**：移出 `team_reply_message`、`team_get_message`、`team_get_task`、`team_backup_list` 模型面，`team_escalate_to_coordinator` 不计入 Coordinator 面；`team_backup_status(jobId?)` 合并列表能力。旧工具名仅保留内部兼容 dispatch，不出现在 `tools/list`。
+- Worker、Coordinator 的 Team prompt 与工具描述明确：完成结果由自动 `task.report` 回传；仅在缺文件、阻塞或需要决策时才联系 Coordinator，不粘贴 session 历史、文件正文、日志或 base64。
+
+### Compatibility
+
+- SQLite v40 为纯加列迁移，已有任务行保留且 `title/resultPath` 为 `NULL` 时可正常回退；不破坏旧数据。
+- A2A 指针字段均为可选，旧式 `request` / `team_send_message.text` 仍可用；被移出模型面的旧工具名继续保留内部兼容 dispatch。
+- 星型共享空间会移除 Worker 之间旧的自动 mesh 挂载；已有共享目录与文件本身不删除、不重建。显式跨 Team 个人目录 ro 分享仍会保留。
+- 本版同时更新 companion `0.8.63-dev.1` 与 core `0.4.60-dev.1`。
+
 ## 0.8.62-dev.1 (2026-12-23)
 
 **共享文件夹真实挂载解析、PWA 多选授权与 Sandbox-Agent 工作区权限对齐**
