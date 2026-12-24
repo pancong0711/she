@@ -102,6 +102,7 @@ import { SandboxSettingsService } from './sandbox-settings-service.js'
 import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
 import { SharedTopologyService } from './shared-topology-service.js'
+import { loadSharedTopologyCollaboration } from './shared-topology-collaboration.js'
 import { CrossTeamShareService } from './cross-team-share-service.js'
 import { SharedTopologyApplyService } from './shared-topology-apply-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
@@ -2504,10 +2505,17 @@ async function main(): Promise<void> {
     listAgents: async () => await agentRuntime.list(),
     listSharedWorkspaces: async () => await sharedWorkspaceService.list(),
     listSandboxes: async () => await brokerClient.list(),
+    listCollaborationMetrics: async () => await loadSharedTopologyCollaboration({
+      listTasks: async () => await store.tasks.listAll(),
+      ...(store.artifacts.summarizeByTask === undefined
+        ? {}
+        : { summarizeArtifactsByTask: async () => await store.artifacts.summarizeByTask!() }),
+    }),
     clock,
   })
   const crossTeamShareService = new CrossTeamShareService({
     groups: store.agentGroups,
+    listSharedWorkspaces: async () => await sharedWorkspaceService.list(),
     getAgent: agentId => agentRuntime.get(agentId),
     ensurePersonalFolder: async agentId => await agentSharedFolderService.ensurePersonalFolder(agentId),
     bind: async (resourceId, agentId, input) => await sharedWorkspaceService.bind(resourceId, agentId, input),
@@ -3151,12 +3159,38 @@ async function main(): Promise<void> {
       return await approvalHandlers.resolveApproval(approvalId, { decision }, principal)
     },
   }
+  const reconcileStaleCrossTeamShares = async (reason: string): Promise<void> => {
+    try {
+      const result = await crossTeamShareService.reconcileStaleCrossTeamShares(`system:${reason}`)
+      if (result.failed.length > 0) {
+        process.stderr.write(
+          `cross-team share reconciliation left ${String(result.failed.length)} stale mount(s): ${result.failed.join('; ')}\n`,
+        )
+      }
+    } catch (error) {
+      process.stderr.write(
+        `cross-team share reconciliation failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      )
+    }
+  }
   const agentGroupHandlers = {
     listGroups: () => agentGroupService.listGroups(),
     getGroup: (groupId: string) => agentGroupService.getGroup(groupId),
     createGroup: (input: Parameters<AgentGroupService['createGroup']>[0]) => agentGroupService.createGroup(input, localActorId),
-    updateGroup: (groupId: string, input: Parameters<AgentGroupService['updateGroup']>[1]) => agentGroupService.updateGroup(groupId, input, localActorId),
-    archiveGroup: (groupId: string, input: Parameters<AgentGroupService['archiveGroup']>[1]) => agentGroupService.archiveGroup(groupId, input, localActorId),
+    updateGroup: async (groupId: string, input: Parameters<AgentGroupService['updateGroup']>[1]) => {
+      const before = await store.agentGroups.get(groupId)
+      const updated = await agentGroupService.updateGroup(groupId, input, localActorId)
+      if (before?.kind === 'team' && before.enabled && !updated.enabled) {
+        await reconcileStaleCrossTeamShares('team-disable')
+      }
+      return updated
+    },
+    archiveGroup: async (groupId: string, input: Parameters<AgentGroupService['archiveGroup']>[1]) => {
+      const before = await store.agentGroups.get(groupId)
+      const archived = await agentGroupService.archiveGroup(groupId, input, localActorId)
+      if (before?.kind === 'team') await reconcileStaleCrossTeamShares('team-archive')
+      return archived
+    },
     restoreGroup: (groupId: string) => agentGroupService.restoreGroup(groupId, localActorId),
     listAudit: (groupId: string, limit: number) => agentGroupService.listAudit(groupId, limit),
     authorizationSummary: (groupId: string) => teamAuthorizationQueryService.get(groupId),
@@ -3191,7 +3225,9 @@ async function main(): Promise<void> {
       teamAgentProvisioningService.createTeamAgent(groupId, input, localActorId),
     removeMember: async (groupId: string, agentId: string) => {
       const group = await store.agentGroups.get(groupId)
-      if (group?.kind === 'team' && await teamLeadGrantService.coordinatorAgentId(groupId) === agentId) {
+      const removedCoordinator = group?.kind === 'team'
+        && await teamLeadGrantService.coordinatorAgentId(groupId) === agentId
+      if (group?.kind === 'team' && removedCoordinator) {
         // Reject before mutation when an active delegated tree still depends
         // on the outgoing Coordinator.
         const activeChild = store.tasks.findActiveByTeamGroup !== undefined
@@ -3209,9 +3245,11 @@ async function main(): Promise<void> {
       }
       const removed = await agentGroupService.removeMember(groupId, agentId, localActorId)
       if (removed) await teamLeadGrantService.reconcileCoordinator(groupId, localActorId)
+      if (removed && removedCoordinator) await reconcileStaleCrossTeamShares('coordinator-removed')
       return removed
     },
     setCoordinator: async (groupId: string, input: import('@she/protocol').SetAgentGroupCoordinatorRequest) => {
+      const before = await store.agentGroups.get(groupId)
       const updated = await teamLeadGrantService.setTeamCoordinator(groupId, input.agentId, localActorId)
       // Star Topology shared folders bind the Coordinator ro into every Worker
       // folder and every Worker ro into the Coordinator folder. Reconcile when
@@ -3219,9 +3257,19 @@ async function main(): Promise<void> {
       await agentSharedFolderService.syncTeam(groupId).catch(error => {
         process.stderr.write(`team shared-folder coordinator resync failed: ${error instanceof Error ? error.message : String(error)}\n`)
       })
+      if (before?.kind === 'team' && before.coordinatorAgentId !== input.agentId) {
+        await reconcileStaleCrossTeamShares('coordinator-change')
+      }
       return updated
     },
-    clearCoordinator: (groupId: string) => teamLeadGrantService.clearTeamCoordinator(groupId, localActorId),
+    clearCoordinator: async (groupId: string) => {
+      const before = await store.agentGroups.get(groupId)
+      const result = await teamLeadGrantService.clearTeamCoordinator(groupId, localActorId)
+      if (before?.kind === 'team' && before.coordinatorAgentId !== undefined) {
+        await reconcileStaleCrossTeamShares('coordinator-clear')
+      }
+      return result
+    },
     listWorkerGrants: (groupId?: string) => agentGroupService.listWorkerGrants(groupId),
     createWorkerGrant: (input: Parameters<AgentGroupService['createWorkerGrant']>[0]) => agentGroupService.createWorkerGrant(input, localActorId),
     updateWorkerGrant: (grantId: string, input: Parameters<AgentGroupService['updateWorkerGrant']>[1]) => agentGroupService.updateWorkerGrant(grantId, input),

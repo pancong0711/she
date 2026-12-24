@@ -11,7 +11,8 @@ import type {
 import { personalSharedResourceId } from './agent-shared-folder-service.js'
 
 export interface CrossTeamShareServiceDeps {
-  readonly groups: Pick<AgentGroupRepository, 'listAll'>
+  readonly groups: Pick<AgentGroupRepository, 'listAll' | 'listMembers'>
+  readonly listSharedWorkspaces: () => Promise<readonly SharedWorkspaceView[]>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined> | AgentInstanceView | undefined
   readonly ensurePersonalFolder: (agentId: string) => Promise<{ readonly workspace: SharedWorkspaceView }>
   readonly bind: (
@@ -123,6 +124,66 @@ export class CrossTeamShareService {
       actor,
     })
     return view
+  }
+
+  /**
+   * Remove personal-folder read-only mounts that can no longer be justified as
+   * a cross-Team Coordinator share.
+   *
+   * The rule is deliberately conservative:
+   * - same-Team personal-folder bindings are left untouched (Team star mounts
+   *   and explicit same-Team share2x remain valid);
+   * - cross-Team bindings between two current Coordinators of different Teams
+   *   stay valid;
+   * - every other cross-Team personal-folder binding is revoked and audited.
+   *
+   * Called after Coordinator switches, member removal and Team archive.
+   */
+  async reconcileStaleCrossTeamShares(
+    actor = 'system:coordinator-reconcile',
+  ): Promise<{ readonly revoked: number; readonly failed: readonly string[] }> {
+    const activeTeams = (await this.deps.groups.listAll())
+      .filter(group => group.kind === 'team' && group.enabled && group.archivedAt === undefined)
+    const coordinatorIds = new Set(activeTeams
+      .map(group => group.coordinatorAgentId?.trim())
+      .filter((agentId): agentId is string => agentId !== undefined && agentId !== ''))
+    const memberSets: Set<string>[] = []
+    for (const team of activeTeams) {
+      const members = await this.deps.groups.listMembers(team.id)
+      const set = new Set<string>()
+      for (const member of members) {
+        if (member.enabled && member.agentId.trim() !== '') set.add(member.agentId.trim())
+      }
+      if (team.coordinatorAgentId !== undefined && team.coordinatorAgentId.trim() !== '') {
+        set.add(team.coordinatorAgentId.trim())
+      }
+      memberSets.push(set)
+    }
+    const shareActiveTeam = (left: string, right: string): boolean =>
+      memberSets.some(set => set.has(left) && set.has(right))
+
+    const workspaces = await this.deps.listSharedWorkspaces()
+    let revoked = 0
+    const failed: string[] = []
+    for (const workspace of workspaces) {
+      const ownerAgentId = workspace.ownerAgentId?.trim()
+      if (ownerAgentId === undefined || ownerAgentId === '') continue
+      if (personalSharedResourceId(ownerAgentId) !== workspace.id) continue
+      for (const binding of workspace.bindings) {
+        const targetAgentId = binding.agentId.trim()
+        if (targetAgentId === '' || targetAgentId === ownerAgentId) continue
+        if (binding.mode !== 'ro') continue
+        if (shareActiveTeam(ownerAgentId, targetAgentId)) continue
+        if (coordinatorIds.has(ownerAgentId) && coordinatorIds.has(targetAgentId)) continue
+        try {
+          await this.revoke({ sourceAgentId: ownerAgentId, targetAgentId }, actor)
+          revoked += 1
+        } catch (error) {
+          failed.push(`${ownerAgentId}->${targetAgentId}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    return { revoked, failed }
   }
 
   async revoke(

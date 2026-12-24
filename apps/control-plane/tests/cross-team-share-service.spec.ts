@@ -70,6 +70,7 @@ async function setup(options: { readonly coordAAlsoTeamC?: boolean } = {}) {
   })
   const service = new CrossTeamShareService({
     groups,
+    listSharedWorkspaces: async () => [...ownerByResource.keys()].map(resourceId => workspaceView(resourceId)),
     getAgent: async agentId => agents.get(agentId),
     ensurePersonalFolder: async agentId => {
       const resourceId = personalSharedResourceId(agentId)
@@ -97,7 +98,7 @@ async function setup(options: { readonly coordAAlsoTeamC?: boolean } = {}) {
     ids: new SequentialIdGenerator(),
     clock: new SystemClock(),
   })
-  return { service, events, calls }
+  return { service, events, calls, groups, bindings, ownerByResource }
 }
 
 describe('CrossTeamShareService', () => {
@@ -172,4 +173,41 @@ describe('CrossTeamShareService', () => {
       payload: { sourceAgentId: 'coord-a', targetAgentId: 'coord-b', mode: 'ro' },
     })
   })
+  it('reconciles stale cross-Team mounts after a Coordinator loses the role while preserving same-Team bindings', async () => {
+    const { service, groups, bindings, ownerByResource, events } = await setup()
+    const folderA = personalSharedResourceId('coord-a')
+    await service.share({ sourceAgentId: 'coord-a', targetAgentId: 'coord-b' })
+    // A same-Team share from coord-a to worker-a must survive reconciliation.
+    bindings.set(folderA, [
+      ...(bindings.get(folderA) ?? []),
+      {
+        agentId: 'worker-a',
+        sandboxName: 'sbx-wa',
+        mode: 'ro',
+        sandboxStatus: 'running',
+      },
+    ])
+    const teamA = await groups.get('team-a')
+    expect(teamA).toBeDefined()
+    await groups.save({
+      ...teamA!,
+      coordinatorAgentId: 'worker-a',
+      updatedAt: 2,
+    })
+
+    const result = await service.reconcileStaleCrossTeamShares('system:coordinator-change')
+    expect(result).toEqual({ revoked: 1, failed: [] })
+    expect(bindings.get(folderA)?.map(item => item.agentId)).toEqual(['worker-a'])
+    expect(ownerByResource.get(folderA)).toBe('coord-a')
+    const stored = await events.readAfter(null)
+    expect(stored.events.at(-1)?.event).toMatchObject({
+      type: 'shared_topology.cross_team_revoked',
+      payload: {
+        sourceAgentId: 'coord-a',
+        targetAgentId: 'coord-b',
+        actor: 'system:coordinator-change',
+      },
+    })
+  })
+
 })
