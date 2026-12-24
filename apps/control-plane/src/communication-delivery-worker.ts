@@ -76,6 +76,12 @@ export interface CommunicationDeliveryWorkerOptions {
    * second prompt.
    */
   readonly resolveBlockedTaskReport?: (message: CommunicationMessage) => Promise<boolean> | boolean
+  /** Optional host metrics hook fired once per finished mailbox prompt turn. */
+  readonly onTurnSettled?: (input: {
+    readonly sessionId: string
+    readonly completed: boolean
+    readonly failureCode?: string
+  }) => void
 }
 
 type MailboxWatchdogCode = 'turn_timeout' | 'runtime_stalled'
@@ -704,6 +710,7 @@ export class CommunicationDeliveryWorker {
         ? communicationBatchPrompt(promptMessages)
         : `${promptContext.trim()}\n\n${communicationBatchPrompt(promptMessages)}`
       let failure: string | undefined
+      let failureCode: string | undefined
       let completed = false
       const envelopes: AgentEventEnvelope[] = []
       const leaseMs = this.options.claimTimeoutMs ?? 60_000
@@ -788,6 +795,7 @@ export class CommunicationDeliveryWorker {
           }])
           if (envelope.event.kind === 'error') {
             failure = envelope.event.error.message
+            failureCode = envelope.event.error.code
             break
           }
           if (envelope.event.kind === 'turn-end') {
@@ -814,6 +822,13 @@ export class CommunicationDeliveryWorker {
         }
         await this.options.sessions.save({ ...session, state: 'failed', lastActivityAt: finishedAt, updatedAt: finishedAt })
         this.lastError = detail
+        try {
+          this.options.onTurnSettled?.({
+            sessionId: session.id,
+            completed: false,
+            ...(failureCode === undefined ? {} : { failureCode }),
+          })
+        } catch { /* metrics must not alter delivery state */ }
         return
       }
       for (const message of claimed) {
@@ -845,14 +860,27 @@ export class CommunicationDeliveryWorker {
       if (batchKind === 'control') this.controlMessagesDelivered += 1
       this.lastBatchSize = deliveredIds.length
       this.lastError = undefined
+      try {
+        this.options.onTurnSettled?.({ sessionId: session.id, completed: true })
+      } catch { /* metrics must not alter delivery state */ }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
+      const errorCode = typeof (error as { readonly code?: unknown } | null)?.code === 'string'
+        ? (error as { readonly code: string }).code
+        : undefined
       for (const message of claimed) {
         await this.options.service.fail(message.id, { error: detail, retryable: true }).catch(() => undefined)
       }
       const failedAt = this.options.clock.now()
       await this.options.sessions.save({ ...session, state: 'failed', lastActivityAt: failedAt, updatedAt: failedAt }).catch(() => undefined)
       this.lastError = detail
+      try {
+        this.options.onTurnSettled?.({
+          sessionId: session.id,
+          completed: false,
+          ...(errorCode === undefined ? {} : { failureCode: errorCode }),
+        })
+      } catch { /* metrics must not alter delivery state */ }
     } finally {
       if (freshRuntimeSessionId !== undefined) {
         // Fresh mailbox sessions are single-turn contexts keyed by message id;

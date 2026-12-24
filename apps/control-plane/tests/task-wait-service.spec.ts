@@ -39,6 +39,7 @@ async function setup(options: { readonly maxWaitingPerAgent?: number } = {}) {
   await commands.transitionTask(running.task.id, 'running', 'prompt')
   const entered: string[] = []
   const left: string[] = []
+  const expiredWaitIds: string[] = []
   const service = new TaskWaitService({
     waits,
     tasks,
@@ -47,10 +48,11 @@ async function setup(options: { readonly maxWaitingPerAgent?: number } = {}) {
     ids,
     clock,
     ...(options.maxWaitingPerAgent === undefined ? {} : { maxWaitingPerAgent: options.maxWaitingPerAgent }),
+    onWaitExpired: wait => { expiredWaitIds.push(wait.id) },
     onEnterWaiting: task => { entered.push(task.id) },
     onLeaveWaiting: task => { left.push(task.id) },
   })
-  return { clock, ids, tasks, events, waits, commands, service, taskId: submitted.task.id, entered, left }
+  return { clock, ids, tasks, events, waits, commands, service, taskId: submitted.task.id, entered, left, expiredWaitIds }
 }
 
 describe('TaskWaitService', () => {
@@ -275,6 +277,7 @@ describe('TaskWaitService', () => {
     const expired = await ctx.service.expireDue()
     expect(expired).toHaveLength(1)
     expect(expired[0]).toMatchObject({ status: 'expired', reason: 'wait_timeout' })
+    expect(ctx.expiredWaitIds).toEqual([expired[0]!.id])
     expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({
       status: 'needs_attention',
       error: { code: 'wait_timeout' },

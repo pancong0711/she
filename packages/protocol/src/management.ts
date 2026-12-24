@@ -34,12 +34,42 @@ export interface RuntimeWaitView {
   readonly reason?: string
 }
 
+/** Cumulative host-side runtime recovery/cancellation counters. */
+export interface RuntimeMetricsView {
+  readonly schema: 1
+  readonly generatedAt: number
+  /** Current per-AgentSession locks held by active turns. */
+  readonly activeSessionLocks: number
+  /** Current Agent execution slots held by active turns. */
+  readonly activeAgentSlots: number
+  readonly cancellationRequests: number
+  /** Tasks newly transitioned to cancelled (cascades counted per task). */
+  readonly cancellationPersisted: number
+  /** Cancel requests that found nothing left to cancel. */
+  readonly cancellationIdempotent: number
+  readonly cancellationFailed: number
+  /** Ratio 0..1 for lifecycle cancel calls that returned without error; null before any call. */
+  readonly cancellationSuccessRate: number | null
+  /** Cancel grace periods that expired and required host-side fencing. */
+  readonly cancellationGraceExpired: number
+  readonly forcedTurnReleases: number
+  readonly waitTimeouts: number
+  readonly orphanLeaseRecoveries: number
+  readonly expiredLeaseRecoveries: number
+  /** In-flight turns fenced because the runtime sidecar/child changed. */
+  readonly runtimeRestarts: number
+  /** Sessions that later completed a turn after a runtime restart. */
+  readonly runtimeRestartRecoveries: number
+  readonly recoveringSessions: number
+}
+
 export interface RuntimeActivityView {
   readonly schema: 1
   readonly generatedAt: number
   readonly activeTurns: readonly RuntimeTurnView[]
   readonly activeWaits: readonly RuntimeWaitView[]
   readonly mailboxActiveSessionIds: readonly string[]
+  readonly metrics?: RuntimeMetricsView
 }
 
 export interface TopicSummaryView {

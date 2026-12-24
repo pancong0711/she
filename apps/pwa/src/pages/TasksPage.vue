@@ -226,6 +226,17 @@ watch(() => props.initialTaskId, taskId => {
           </div>
           <span class="pill">checked {{ relativeTime(runtimeActivity.generatedAt) }}</span>
         </div>
+        <div v-if="runtimeActivity.metrics" class="runtime-metrics small-note">
+          <span><b>Locks</b> {{ runtimeActivity.metrics.activeSessionLocks }} session / {{ runtimeActivity.metrics.activeAgentSlots }} agent</span>
+          <span><b>Cancellations</b> {{ runtimeActivity.metrics.cancellationRequests }} req ·
+            {{ runtimeActivity.metrics.cancellationPersisted }} task(s) ·
+            {{ runtimeActivity.metrics.cancellationIdempotent }} idempotent ·
+            {{ runtimeActivity.metrics.cancellationSuccessRate === null ? '—' : `${Math.round(runtimeActivity.metrics.cancellationSuccessRate * 100)}%` }}</span>
+          <span><b>Grace / forced</b> {{ runtimeActivity.metrics.cancellationGraceExpired }} / {{ runtimeActivity.metrics.forcedTurnReleases }}</span>
+          <span><b>Wait timeouts</b> {{ runtimeActivity.metrics.waitTimeouts }}</span>
+          <span><b>Runtime restarts</b> {{ runtimeActivity.metrics.runtimeRestarts }} · recovered {{ runtimeActivity.metrics.runtimeRestartRecoveries }}</span>
+          <span><b>Lease recovery</b> {{ runtimeActivity.metrics.orphanLeaseRecoveries }} orphan / {{ runtimeActivity.metrics.expiredLeaseRecoveries }} expired</span>
+        </div>
         <p v-if="runtimeActivity.activeTurns.length === 0 && runtimeActivity.activeWaits.length === 0" class="muted">
           当前没有活跃 turn 或等待；若 worker 空闲，新任务可立即执行。
         </p>
@@ -381,4 +392,6 @@ watch(() => props.initialTaskId, taskId => {
 .lane-summary { margin-top: 12px; }
 .lane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
 .lane-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.runtime-metrics { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin: 0.55rem 0; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; }
+.runtime-metrics span { white-space: nowrap; }
 </style>

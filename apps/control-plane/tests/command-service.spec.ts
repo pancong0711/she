@@ -1901,6 +1901,25 @@ describe('resolveControlPlaneConfig', () => {
           sessionOccupied: true,
         }],
         mailboxActiveSessionIds: ['session-mailbox'],
+        metrics: {
+          schema: 1,
+          generatedAt: 1_700_000_000_000,
+          activeSessionLocks: 1,
+          activeAgentSlots: 1,
+          cancellationRequests: 4,
+          cancellationPersisted: 3,
+          cancellationIdempotent: 1,
+          cancellationFailed: 0,
+          cancellationSuccessRate: 1,
+          cancellationGraceExpired: 1,
+          forcedTurnReleases: 1,
+          waitTimeouts: 2,
+          orphanLeaseRecoveries: 1,
+          expiredLeaseRecoveries: 0,
+          runtimeRestarts: 1,
+          runtimeRestartRecoveries: 1,
+          recoveringSessions: 0,
+        },
       }),
     })
     const submitted = await commands.submit({
@@ -1913,6 +1932,9 @@ describe('resolveControlPlaneConfig', () => {
     const bareText = JSON.stringify(bare.commandResult)
     expect(bare.accepted).toBe(true)
     expect(bareText).toContain('Runtime activity')
+    expect(bareText).toContain('Runtime metrics')
+    expect(bareText).toContain('100%')
+    expect(bareText).toContain('forced release 1')
     expect(bareText).toContain('turn-1')
     expect(bareText).toContain('wait-1')
     expect(bareText).toContain('mailbox turn')

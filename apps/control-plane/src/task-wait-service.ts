@@ -30,6 +30,8 @@ export interface TaskWaitServiceDeps {
   readonly onEnterWaiting?: (task: Task, wait: TaskWait) => Promise<void> | void
   /** Called after a waiting task resumes; host may reacquire a best-effort slot. */
   readonly onLeaveWaiting?: (task: Task, wait: TaskWait) => Promise<void> | void
+  /** Called once when a durable wait settles as expired (deadline timeout). */
+  readonly onWaitExpired?: (wait: TaskWait) => void
 }
 
 export interface BeginTaskWaitInput {
@@ -510,6 +512,9 @@ export class TaskWaitService {
       updatedAt: now,
     }
     await this.deps.waits.save(settled)
+    if (input.status === 'expired') {
+      try { this.deps.onWaitExpired?.(settled) } catch { /* metrics must not fail settlement */ }
+    }
 
     let task = await this.deps.tasks.get(settled.taskId)
     const canResume = task !== undefined

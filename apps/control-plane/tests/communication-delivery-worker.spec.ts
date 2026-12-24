@@ -302,10 +302,12 @@ describe('CommunicationDeliveryWorker', () => {
       workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
     })
     await communications.save(message('comm-runtime-restart', { attempt: 0 }))
+    const settled: Array<{ readonly sessionId: string; readonly completed: boolean; readonly failureCode?: string }> = []
     const worker = new CommunicationDeliveryWorker({
       communications, sessions, service, events, ids, clock,
       resolveAgent: async () => ({ agent }),
       runAgentTurn: async (_agentId, fn) => { await fn() },
+      onTurnSettled: input => { settled.push(input) },
       pollIntervalMs: 10,
     })
     worker.start()
@@ -314,6 +316,10 @@ describe('CommunicationDeliveryWorker', () => {
         expect(await communications.get('comm-runtime-restart')).toMatchObject({ state: 'acked' })
       })
       expect(agent.prompts).toHaveLength(2)
+      expect(settled).toEqual([
+        { sessionId: 'she-session-1', completed: false, failureCode: 'runtime_restarted' },
+        { sessionId: 'she-session-1', completed: true },
+      ])
       expect(worker.activeTurnSessionIds()).toEqual([])
       expect((await sessions.get('she-session-1'))?.state).toBe('idle')
       const page = await events.readAfter(null)

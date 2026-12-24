@@ -1326,6 +1326,9 @@ export class SheCommandService implements ControlPlaneHandlers {
                 format: 'markdown' as const,
                 text: [
                   `Runtime activity: ${String(runtime.activeTurns.length)} active turn(s), ${String(runtime.activeWaits.length)} active wait(s)${runtime.mailboxActiveSessionIds.length === 0 ? '' : `, ${String(runtime.mailboxActiveSessionIds.length)} mailbox turn(s)`}.`,
+                  ...(runtime.metrics === undefined
+                    ? []
+                    : [`Runtime metrics: locks ${String(runtime.metrics.activeSessionLocks)} session / ${String(runtime.metrics.activeAgentSlots)} agent · cancellations ${String(runtime.metrics.cancellationRequests)} req (${String(runtime.metrics.cancellationPersisted)} task(s), ${String(runtime.metrics.cancellationIdempotent)} idempotent, ${String(runtime.metrics.cancellationFailed)} failed, ${runtime.metrics.cancellationSuccessRate === null ? 'n/a' : `${String(Math.round(runtime.metrics.cancellationSuccessRate * 100))}%`}) · grace expired ${String(runtime.metrics.cancellationGraceExpired)} · forced release ${String(runtime.metrics.forcedTurnReleases)} · wait timeout ${String(runtime.metrics.waitTimeouts)} · runtime restart ${String(runtime.metrics.runtimeRestarts)} (recovered ${String(runtime.metrics.runtimeRestartRecoveries)}) · lease recovery ${String(runtime.metrics.orphanLeaseRecoveries)} orphan / ${String(runtime.metrics.expiredLeaseRecoveries)} expired.`]),
                   ...runtime.activeTurns.slice(0, 8).map(turn =>
                     `- turn ${turn.turnId} · task ${turn.taskId ?? '-'} · agent ${turn.agentId} · source ${turn.source} · started ${new Date(turn.startedAt).toISOString()} · last event ${new Date(turn.lastEventAt).toISOString()}`),
                   ...runtime.activeWaits.slice(0, 8).map(wait =>

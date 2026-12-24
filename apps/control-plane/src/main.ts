@@ -80,6 +80,7 @@ import { createApprovalEventSink } from './approval-event-sink.js'
 import { resolveRequestApprovalPrincipal } from './approval-principal.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
+import { RuntimeMetrics } from './runtime-metrics.js'
 import { createGroupBackupRuntime } from './group-backup-runtime.js'
 import { WorkTaskExecutionService } from './work-task-execution-service.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -460,6 +461,7 @@ async function main(): Promise<void> {
     pollIntervalMs: config.workerPollIntervalMs,
   })
   const agentTurnCoordinator = new AgentTurnCoordinator()
+  const runtimeMetrics = new RuntimeMetrics(() => clock.now())
   const forceReleaseTimers = new Map<string, NodeJS.Timeout>()
   const scheduleForcedTurnRelease = (taskId: string, reason: string): void => {
     const graceMs = config.taskCancelGraceMs
@@ -468,9 +470,11 @@ async function main(): Promise<void> {
     if (existing !== undefined) clearTimeout(existing)
     const timer = setTimeout(() => {
       forceReleaseTimers.delete(taskId)
+      runtimeMetrics.recordCancellationGraceExpired()
       void (async () => {
         const released = agentTurnCoordinator.forceReleaseTask(taskId)
         if (!released) return
+        runtimeMetrics.recordForcedTurnRelease()
         const task = await store.tasks.get(taskId).catch(() => undefined)
         const sessionId = task?.agentSessionId ?? undefined
         if (sessionId === undefined || sessionId === '') return
@@ -509,10 +513,15 @@ async function main(): Promise<void> {
   let workerDisabledError: string | undefined
   const runtimeActivity = async (): Promise<RuntimeActivityView> => {
     const activeWaits = await store.taskWaits.list({ status: 'active', limit: 200 })
+    const activeTurns = agentTurnCoordinator.activeTurns()
     return {
       schema: 1,
       generatedAt: clock.now(),
-      activeTurns: agentTurnCoordinator.activeTurns(),
+      activeTurns,
+      metrics: runtimeMetrics.snapshot({
+        activeSessionLocks: activeTurns.filter(turn => turn.sessionId !== undefined).length,
+        activeAgentSlots: activeTurns.filter(turn => turn.holdingAgentSlot).length,
+      }),
       activeWaits: activeWaits.map(wait => ({
         waitId: wait.id,
         taskId: wait.taskId,
@@ -783,6 +792,7 @@ async function main(): Promise<void> {
     clock,
     maxWaitingPerAgent: config.agentMaxWaitingTasks,
     defaultReplyTimeoutMs: config.taskWaitReplyTimeoutMs,
+    onWaitExpired: () => { runtimeMetrics.recordWaitTimeout() },
     onEnterWaiting: async task => {
       // Waiting releases the per-Agent execution slot while the AgentSession
       // stays reserved by the task's wait registration and per-session lock.
@@ -933,6 +943,7 @@ async function main(): Promise<void> {
         }
       }
       if (recovered.length > 0) {
+        runtimeMetrics.recordLeaseRecovery(startup ? 'orphaned' : 'expired', recovered.length)
         process.stdout.write(
           `she-control-plane recovered ${String(recovered.length)} orphaned task lease${recovered.length === 1 ? '' : 's'} (${startup ? 'startup' : 'sweep'})\n`,
         )
@@ -1051,6 +1062,13 @@ async function main(): Promise<void> {
           })
         },
         onTaskTerminal: async task => {
+          if (task.agentSessionId !== null && task.agentSessionId !== '') {
+            if (task.error?.code === 'runtime_restarted') {
+              runtimeMetrics.recordRuntimeRestart(task.agentSessionId)
+            } else if (task.status === 'succeeded') {
+              runtimeMetrics.recordTurnCompleted(task.agentSessionId)
+            }
+          }
           await taskWaitService.resolveChildWait(task.id, task.status).catch(() => undefined)
           await workerDataLifecycle.onTaskTerminal(task)
           if (task.workTaskId === undefined) return
@@ -1111,6 +1129,10 @@ async function main(): Promise<void> {
           },
         ),
         isSessionBlocked: async sessionId => await taskWaitService.isSessionOccupied(sessionId),
+        onTurnSettled: ({ sessionId, completed, failureCode }) => {
+          if (completed) runtimeMetrics.recordTurnCompleted(sessionId)
+          else if (failureCode === 'runtime_restarted') runtimeMetrics.recordRuntimeRestart(sessionId)
+        },
         turnTimeoutMs: config.taskTurnTimeoutMs,
         noEventTimeoutMs: config.taskNoEventTimeoutMs,
         resolveBlockedTaskReport: async message => {
@@ -2402,6 +2424,9 @@ async function main(): Promise<void> {
       scheduleForcedTurnRelease(taskId, reason)
     },
     cancelTaskWaits: async (taskId, reason) => { await taskWaitService.cancelForTask(taskId, reason) },
+    onCancelRequest: () => { runtimeMetrics.recordCancellationRequest() },
+    onCancelSettled: outcome => { runtimeMetrics.recordCancellationSettled(outcome) },
+    onCancelFailed: () => { runtimeMetrics.recordCancellationFailure() },
     unitOfWork: store,
   })
   taskLifecycleForCommands = taskLifecycle

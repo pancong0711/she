@@ -45,6 +45,13 @@ export interface TaskLifecycleDeps {
   readonly cancelRunningTask?: (taskId: string, reason: string) => void
   /** Cancel durable task wait registrations through the control path. */
   readonly cancelTaskWaits?: (taskId: string, reason: string) => Promise<void> | void
+  /** Optional runtime metrics hooks for cancellation observability. */
+  readonly onCancelRequest?: () => void
+  readonly onCancelSettled?: (outcome: {
+    readonly alreadyTerminal: boolean
+    readonly affectedTaskIds: readonly string[]
+  }) => void
+  readonly onCancelFailed?: () => void
   readonly unitOfWork?: UnitOfWork
 }
 
@@ -152,54 +159,65 @@ export class TaskLifecycleService {
    * racing runtime event cannot resurrect the task.
    */
   async cancelWithOutcome(taskId: string, input: CancelTaskRequest): Promise<TaskCancelOutcome> {
-    return await this.atomic(async () => {
-      const task = await this.deps.tasks.get(taskId)
-      if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
-      const reason = input.reason?.trim() || 'api cancel'
-      const cancelChildren = input.cancelChildren ?? true
-      const alreadyTerminal = CANCELLATION_NOOP_STATUSES.has(task.status)
+    this.deps.onCancelRequest?.()
+    try {
+      const outcome = await this.atomic(async () => {
+        const task = await this.deps.tasks.get(taskId)
+        if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
+        const reason = input.reason?.trim() || 'api cancel'
+        const cancelChildren = input.cancelChildren ?? true
+        const alreadyTerminal = CANCELLATION_NOOP_STATUSES.has(task.status)
 
-      // A normal cancel also cascades to non-terminal descendants. A repeated
-      // cancel on an already-cancelled root is allowed to clean up lingering
-      // descendants, while other terminal tasks are pure no-ops.
-      const mayCascade = cancelChildren && (!alreadyTerminal || task.status === 'cancelled')
-      const descendants = mayCascade ? await this.collectDescendants(task.id) : []
-      const candidates: Task[] = []
-      if (!alreadyTerminal) candidates.push(task)
-      for (const child of descendants) {
-        if (!CANCELLATION_NOOP_STATUSES.has(child.status)
-          && !candidates.some(item => item.id === child.id)) {
-          candidates.push(child)
+        // A normal cancel also cascades to non-terminal descendants. A repeated
+        // cancel on an already-cancelled root is allowed to clean up lingering
+        // descendants, while other terminal tasks are pure no-ops.
+        const mayCascade = cancelChildren && (!alreadyTerminal || task.status === 'cancelled')
+        const descendants = mayCascade ? await this.collectDescendants(task.id) : []
+        const candidates: Task[] = []
+        if (!alreadyTerminal) candidates.push(task)
+        for (const child of descendants) {
+          if (!CANCELLATION_NOOP_STATUSES.has(child.status)
+            && !candidates.some(item => item.id === child.id)) {
+            candidates.push(child)
+          }
         }
-      }
 
-      const affectedTaskIds: string[] = []
-      for (const candidate of candidates) {
-        try {
-          await this.deps.commands.cancelTask(candidate.id, reason)
-          affectedTaskIds.push(candidate.id)
-        } catch {
-          // The task may have raced to a terminal state; idempotent cancel
-          // must not turn a lost race into a user-facing error.
+        const affectedTaskIds: string[] = []
+        for (const candidate of candidates) {
+          try {
+            await this.deps.commands.cancelTask(candidate.id, reason)
+            affectedTaskIds.push(candidate.id)
+          } catch {
+            // The task may have raced to a terminal state; idempotent cancel
+            // must not turn a lost race into a user-facing error.
+          }
         }
-      }
 
-      // Side effects run after every cancellation is persisted. Each is
-      // best-effort so one broken runtime hook cannot roll back durable state.
-      for (const affectedId of affectedTaskIds) {
-        await Promise.resolve(this.deps.cancelTaskWaits?.(affectedId, reason)).catch(() => undefined)
-        try {
-          this.deps.cancelRunningTask?.(affectedId, reason)
-        } catch {
-          // Durable cancelled state remains authoritative; recovery will
-          // reconcile an unresponsive runtime on the next worker sweep.
+        // Side effects run after every cancellation is persisted. Each is
+        // best-effort so one broken runtime hook cannot roll back durable state.
+        for (const affectedId of affectedTaskIds) {
+          await Promise.resolve(this.deps.cancelTaskWaits?.(affectedId, reason)).catch(() => undefined)
+          try {
+            this.deps.cancelRunningTask?.(affectedId, reason)
+          } catch {
+            // Durable cancelled state remains authoritative; recovery will
+            // reconcile an unresponsive runtime on the next worker sweep.
+          }
         }
-      }
 
-      const detail = await this.get(taskId)
-      if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)
-      return { detail, alreadyTerminal, affectedTaskIds }
-    })
+        const detail = await this.get(taskId)
+        if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)
+        return { detail, alreadyTerminal, affectedTaskIds }
+      })
+      this.deps.onCancelSettled?.({
+        alreadyTerminal: outcome.alreadyTerminal,
+        affectedTaskIds: outcome.affectedTaskIds,
+      })
+      return outcome
+    } catch (error) {
+      this.deps.onCancelFailed?.()
+      throw error
+    }
   }
 
   private async collectDescendants(rootTaskId: string): Promise<readonly Task[]> {

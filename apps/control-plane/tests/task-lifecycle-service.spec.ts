@@ -48,13 +48,19 @@ function harness() {
   })
   const cancelledRunning: string[] = []
   const cancelledWaits: string[] = []
+  const cancelMetricEvents: string[] = []
   const lifecycle = new TaskLifecycleService({
     commands, taskSubmission, topics, tasks, sessions, artifacts, leases, requests, events,
     communications, ids, clock,
     cancelRunningTask: taskId => { cancelledRunning.push(taskId) },
     cancelTaskWaits: taskId => { cancelledWaits.push(taskId) },
+    onCancelRequest: () => { cancelMetricEvents.push('request') },
+    onCancelSettled: outcome => {
+      cancelMetricEvents.push(`settled:${String(outcome.affectedTaskIds.length)}:${String(outcome.alreadyTerminal)}`)
+    },
+    onCancelFailed: () => { cancelMetricEvents.push('failed') },
   })
-  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, communications, commands, cancelledRunning, cancelledWaits }
+  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, communications, commands, cancelledRunning, cancelledWaits, cancelMetricEvents }
 }
 
 describe('TaskLifecycleService', () => {
@@ -197,6 +203,21 @@ describe('TaskLifecycleService', () => {
     expect(outcome.alreadyTerminal).toBe(true)
     expect(outcome.affectedTaskIds).toEqual([])
     expect(await tasks.get(submitted.task.taskId)).toMatchObject({ status: 'succeeded' })
+  })
+
+  it('reports cancellation metric hooks for persisted, idempotent and failed calls', async () => {
+    const { taskSubmission, lifecycle, cancelMetricEvents } = harness()
+    const submitted = await taskSubmission.submit({
+      request: 'metric cancel', workspaceId: 'workspace-1', agentId: agent.id, sessionMode: 'new',
+    })
+    await lifecycle.cancelWithOutcome(submitted.task.taskId, {})
+    await lifecycle.cancelWithOutcome(submitted.task.taskId, {})
+    await expect(lifecycle.cancelWithOutcome('missing-task', {})).rejects.toThrow('task not found')
+    expect(cancelMetricEvents).toEqual([
+      'request', 'settled:1:false',
+      'request', 'settled:0:true',
+      'request', 'failed',
+    ])
   })
 
   it('bounds task lists with limit and offset', async () => {
