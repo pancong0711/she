@@ -5,6 +5,8 @@ import type {
   Result,
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
+  SandboxApplySettingsRequest,
+  SandboxApplySettingsResult,
   SandboxBrokerHealth,
   SandboxDataScrubRequest,
   SandboxDataScrubResult,
@@ -275,6 +277,13 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/recreate`, input),
       'recreate',
+    )
+  }
+
+  async applySettings(name: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/apply-settings`, input),
+      'applySettings',
     )
   }
 

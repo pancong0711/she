@@ -473,10 +473,27 @@ export type AgentGroupEvent =
   | DomainEvent<'agent_group.member_removed', AgentGroupMemberChangedPayload>
   | DomainEvent<'agent_group.shared_folders_pending_rebind', AgentGroupSharedFolderSyncPayload>
   | DomainEvent<'agent_group.shared_folders_sync_failed', AgentGroupSharedFolderSyncPayload>
+export interface SandboxSettingsAuditPayload {
+  readonly sandboxName: string
+  readonly changes?: readonly string[]
+  readonly recreated?: readonly string[]
+  readonly sessionsInvalidated?: boolean
+  readonly rollbackPerformed?: boolean
+  readonly refreshedSharedMounts?: boolean
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly reason?: string
+  readonly error?: string
+}
+
 export type SandboxLifecycleEvent =
   | DomainEvent<'sandbox.batch_lifecycle.started', SandboxBatchLifecycleEventPayload>
   | DomainEvent<'sandbox.batch_lifecycle.item', SandboxBatchLifecycleItemEventPayload>
   | DomainEvent<'sandbox.batch_lifecycle.finished', SandboxBatchLifecycleEventPayload>
+  | DomainEvent<'sandbox.settings_applied', SandboxSettingsAuditPayload>
+  | DomainEvent<'sandbox.settings_skipped', SandboxSettingsAuditPayload>
+  | DomainEvent<'sandbox.settings_apply_failed', SandboxSettingsAuditPayload>
+  | DomainEvent<'sandbox.rollback', SandboxSettingsAuditPayload>
 export type TeamFederationEvent =
   | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
   | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>

@@ -98,6 +98,7 @@ import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from 
 import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
 import { AgentSharedFolderService, personalSharedMountPath, personalSharedResourceId, personalTaskDirAtMountPath, resolveAgentSharedMount } from './agent-shared-folder-service.js'
 import { SandboxBatchLifecycleService } from './sandbox-batch-lifecycle-service.js'
+import { SandboxSettingsService } from './sandbox-settings-service.js'
 import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
@@ -2506,6 +2507,36 @@ async function main(): Promise<void> {
     clock,
     sandboxLock: sandboxLifecycleLock,
   })
+  const sandboxSettingsService = new SandboxSettingsService({
+    broker: brokerClient,
+    hasActiveAgentWork,
+    resolveSharedMounts: async input => await agentSharedFolderService.planAgentMounts(input.agentId),
+    invalidateSessions: async ({ sandboxName, reason }) => {
+      const sessions = await store.agentSessions.listBySandbox(sandboxName)
+      let invalidated = 0
+      for (const session of sessions) {
+        if (session.state === 'closed') continue
+        const { externalSessionId: _droppedExternalSessionId, ...rest } = session
+        const now = clock.now()
+        await store.agentSessions.save({
+          ...rest,
+          state: 'idle',
+          updatedAt: now,
+          metadata: {
+            ...(session.metadata ?? {}),
+            recovery: reason,
+            settingsInvalidatedAt: String(now),
+          },
+        })
+        invalidated += 1
+      }
+      return invalidated
+    },
+    events: store.events,
+    ids,
+    clock,
+    sandboxLock: sandboxLifecycleLock,
+  })
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
     publishTaskArtifact: async input => await taskArtifactService.publish(input),
@@ -3289,6 +3320,7 @@ async function main(): Promise<void> {
     },
     sandboxes: {
       batchLifecycle: input => sandboxBatchLifecycleService.run(input),
+      applySettings: (sandboxName, input) => sandboxSettingsService.apply(sandboxName, input),
     },
     workspaces: workspaceRuntime.routeHandlers,
     communications: {

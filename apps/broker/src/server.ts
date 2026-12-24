@@ -111,7 +111,7 @@ export class BrokerServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
       'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message', 'sandbox.inbox_file',
-      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.shared-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
+      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.shared-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'sandbox.apply-settings', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
     this.maxInboxBodyBytes = options.maxInboxBodyBytes ?? this.maxBodyBytes
@@ -306,6 +306,14 @@ export class BrokerServer {
         if (parts.length === 4 && parts[3] === 'recreate' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.recreate(name, body as unknown as import('@she/protocol').SandboxRecreateRequest)))
+          return
+        }
+        if (parts.length === 4 && parts[3] === 'apply-settings' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.applySettings(
+            name,
+            body as unknown as import('@she/protocol').SandboxApplySettingsRequest,
+          )))
           return
         }
         if (parts.length === 4 && parts[3] === 'logs' && request.method === 'GET') {

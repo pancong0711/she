@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryEventStore, TopicManagementError } from '@she/control'
-import type { SandboxBatchLifecycleRequest, SandboxBatchLifecycleResult } from '@she/protocol'
+import type { SandboxApplySettingsRequest, SandboxApplySettingsResult, SandboxBatchLifecycleRequest, SandboxBatchLifecycleResult } from '@she/protocol'
 import { ControlPlaneServer, type SandboxRouteHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -59,6 +59,20 @@ async function jsonRequest(
     status: response.statusCode ?? 0,
     json: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
   }
+}
+
+const applyResult: SandboxApplySettingsResult = {
+  status: 'applied',
+  sandbox: {
+    name: 'sbx-a', role: 'worker', agentId: 'agent-a', status: 'running', networkMode: 'egress',
+  },
+  appliedChanges: ['resources'],
+  preservedData: ['/home/agent'],
+  recreated: ['main-container'],
+  sharedMounts: { before: [], after: [], refreshed: false },
+  sessionsInvalidated: false,
+  warnings: [],
+  rollbackPerformed: false,
 }
 
 const result: SandboxBatchLifecycleResult = {
@@ -120,6 +134,33 @@ describe('sandbox batch lifecycle control-plane routes', () => {
     expect(invalid.status).toBe(400)
 
     const wrongMethod = await jsonRequest(socketPath, 'GET', '/v1/sandboxes/batch-lifecycle')
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('forwards POST /v1/sandboxes/:name/apply-settings and maps validation errors', async () => {
+    const calls: Array<{ readonly name: string; readonly input: SandboxApplySettingsRequest }> = []
+    const socketPath = await setup({
+      batchLifecycle: async () => result,
+      applySettings: async (name, input) => {
+        calls.push({ name, input })
+        return applyResult
+      },
+    })
+
+    const response = await jsonRequest(socketPath, 'POST', '/v1/sandboxes/sbx-a/apply-settings', {
+      settings: { resources: { cpus: 2 } },
+      busyPolicy: 'wait',
+    })
+    expect(response.status).toBe(200)
+    expect(response.json).toMatchObject({ ok: true, value: applyResult })
+    expect(calls).toEqual([{
+      name: 'sbx-a',
+      input: { settings: { resources: { cpus: 2 } }, busyPolicy: 'wait' },
+    }])
+
+    const malformed = await jsonRequest(socketPath, 'POST', '/v1/sandboxes/sbx-a/apply-settings', [])
+    expect(malformed.status).toBe(400)
+    const wrongMethod = await jsonRequest(socketPath, 'GET', '/v1/sandboxes/sbx-a/apply-settings')
     expect(wrongMethod.status).toBe(405)
   })
 

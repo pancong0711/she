@@ -14,6 +14,9 @@ import type {
   SandboxAgentImageCheckResult,
   SandboxAgentImageMetadataView,
   SandboxAgentImagePin,
+  SandboxAgentRuntimePolicyPatch,
+  SandboxApplySettingsRequest,
+  SandboxApplySettingsResult,
   SandboxDataScrubRequest,
   SandboxDataScrubResult,
   SandboxDiagnosticCheckView,
@@ -32,6 +35,7 @@ import type {
   SandboxProviderHealth,
   SandboxRepairResultView,
   SandboxRecreateRequest,
+  SandboxResources,
   SandboxImagePullEvent,
   SandboxInboxFileReceipt,
   SandboxInboxFileRequest,
@@ -130,6 +134,10 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_convert_rollback_failed',
   'sandbox.container_recreated',
   'sandbox.container_recreate_failed',
+  'sandbox.settings_applied',
+  'sandbox.settings_apply_failed',
+  'sandbox.rollback',
+  'sandbox.rollback_failed',
 ])
 
 const DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS = 30 * 24 * 60 * 60_000
@@ -183,6 +191,51 @@ function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefine
     ...(expectedAssetRevision === undefined ? {} : { expectedAssetRevision }),
     ...(requireMetadata === undefined ? {} : { requireMetadata }),
   }
+}
+
+function normalizeSandboxResources(input: unknown): SandboxResources {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new BrokerError('invalid_request', 'resources must be an object')
+  }
+  const record = input as Record<string, unknown>
+  const allowed = new Set(['cpus', 'memoryMb', 'pids'])
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) throw new BrokerError('invalid_request', `resources.${key} is not supported`)
+  }
+  const cpus = record.cpus
+  const memoryMb = record.memoryMb
+  const pids = record.pids
+  if (cpus !== undefined && (typeof cpus !== 'number' || !Number.isFinite(cpus) || cpus <= 0 || cpus > 2048)) {
+    throw new BrokerError('invalid_request', 'resources.cpus must be a positive number no greater than 2048')
+  }
+  if (memoryMb !== undefined && (typeof memoryMb !== 'number' || !Number.isInteger(memoryMb) || memoryMb <= 0 || memoryMb > 1_048_576)) {
+    throw new BrokerError('invalid_request', 'resources.memoryMb must be a positive integer no greater than 1048576')
+  }
+  if (pids !== undefined && (typeof pids !== 'number' || !Number.isInteger(pids) || pids <= 0 || pids > 4_194_304)) {
+    throw new BrokerError('invalid_request', 'resources.pids must be a positive integer no greater than 4194304')
+  }
+  return {
+    ...(cpus === undefined ? {} : { cpus }),
+    ...(memoryMb === undefined ? {} : { memoryMb }),
+    ...(pids === undefined ? {} : { pids }),
+  }
+}
+
+function normalizeAgentRuntimePolicyPatch(input: unknown): SandboxAgentRuntimePolicyPatch {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new BrokerError('invalid_request', 'agentRuntime must be an object')
+  }
+  const record = input as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (key !== 'teamToolsPolicy') {
+      throw new BrokerError('invalid_request', `agentRuntime.${key} cannot be changed by apply-settings`)
+    }
+  }
+  const policy = record.teamToolsPolicy
+  if (policy !== undefined && policy !== 'none' && policy !== 'worker' && policy !== 'coordinator') {
+    throw new BrokerError('invalid_request', 'agentRuntime.teamToolsPolicy must be none, worker or coordinator')
+  }
+  return policy === undefined ? {} : { teamToolsPolicy: policy }
 }
 
 function specWithoutAgentImage(spec: SandboxSpec): SandboxSpec {
@@ -1963,9 +2016,14 @@ export class SandboxBrokerService implements SandboxProvider {
     if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
       throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
     }
-    const explicitAgentImagePin = input.agentImage === undefined ? undefined : normalizeAgentImagePin(input.agentImage)
-    const agentImagePin = explicitAgentImagePin
-      ?? (image === record.image ? normalizeAgentImagePin(record.spec.agentImage) : undefined)
+    const explicitAgentImage = input.agentImage === undefined
+      ? undefined
+      : input.agentImage === null
+        ? null
+        : normalizeAgentImagePin(input.agentImage)
+    const agentImagePin = explicitAgentImage === null
+      ? undefined
+      : explicitAgentImage ?? (image === record.image ? normalizeAgentImagePin(record.spec.agentImage) : undefined)
     const inspectedImage = await this.options.docker.inspectImage(image)
     if (agentImagePin !== undefined && inspectedImage === undefined) {
       throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${image}`)
@@ -2243,10 +2301,31 @@ export class SandboxBrokerService implements SandboxProvider {
     const sharedMounts = input.sharedMounts === undefined
       ? record.spec.sharedMounts
       : this.normalizeSharedMounts(input.sharedMounts)
+    const resources = input.resources === undefined
+      ? record.spec.resources
+      : normalizeSandboxResources(input.resources)
+    const runtimePatch = input.agentRuntime === undefined
+      ? undefined
+      : normalizeAgentRuntimePolicyPatch(input.agentRuntime)
+    if (runtimePatch !== undefined && record.spec.agentRuntime === undefined) {
+      throw new BrokerError('invalid_request', 'agentRuntime.teamToolsPolicy cannot be applied to a sandbox without agentRuntime')
+    }
+    const agentRuntime = runtimePatch === undefined
+      ? record.spec.agentRuntime
+      : {
+          ...record.spec.agentRuntime!,
+          ...(runtimePatch.teamToolsPolicy === undefined ? {} : { teamToolsPolicy: runtimePatch.teamToolsPolicy }),
+        }
+    // A patch with no teamToolsPolicy explicitly clears that field.
+    if (runtimePatch !== undefined && runtimePatch.teamToolsPolicy === undefined && agentRuntime !== undefined) {
+      delete (agentRuntime as { teamToolsPolicy?: unknown }).teamToolsPolicy
+    }
     const nextSpec: SandboxSpec = {
       ...specWithoutAgentImage(record.spec),
       image,
       ...(sharedMounts === undefined ? {} : { sharedMounts }),
+      ...(resources === undefined ? {} : { resources }),
+      ...(agentRuntime === undefined ? {} : { agentRuntime }),
       ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
     }
     const command = assertCommand(nextSpec.command)
@@ -2363,6 +2442,8 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
         ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
         ...(agentImagePin === undefined ? {} : { agentImagePinned: true }),
+        ...(resources === undefined ? {} : { resources }),
+        ...(agentRuntime?.teamToolsPolicy === undefined ? {} : { teamToolsPolicy: agentRuntime.teamToolsPolicy }),
         ...(record.modelProxyCapabilityId === undefined ? {} : { capabilityId: record.modelProxyCapabilityId }),
       }, now)
       if (oldRenamed) {
@@ -2389,6 +2470,186 @@ export class SandboxBrokerService implements SandboxProvider {
         name,
         image,
         error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
+      throw error
+    }
+  }
+
+  /**
+   * Apply container-level settings as one preflight/apply/verify/rollback unit.
+   * Network-family migrations are intentionally rejected here (they require a
+   * separate reversible migration path).
+   */
+  async applySettings(name: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult> {
+    const record = this.requireRecord(name)
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new BrokerError('invalid_request', 'apply-settings input is required')
+    }
+    const rawSettings = (input as { readonly settings?: unknown }).settings
+    if (typeof rawSettings !== 'object' || rawSettings === null || Array.isArray(rawSettings)) {
+      throw new BrokerError('invalid_request', 'settings must be an object')
+    }
+    const settings = rawSettings as Record<string, unknown>
+    const allowedSettings = new Set(['image', 'expectedBinary', 'agentImage', 'sharedMounts', 'resources', 'agentRuntime'])
+    for (const key of Object.keys(settings)) {
+      if (!allowedSettings.has(key)) {
+        throw new BrokerError('invalid_request', `settings.${key} is not supported; network migrations require a separate apply path`)
+      }
+    }
+    if (input.startAfterApply !== undefined && typeof input.startAfterApply !== 'boolean') {
+      throw new BrokerError('invalid_request', 'startAfterApply must be a boolean')
+    }
+    const image = settings.image === undefined ? undefined : String(settings.image).trim()
+    if (image !== undefined && image === '') throw new BrokerError('invalid_request', 'settings.image must not be empty')
+    const expectedBinary = settings.expectedBinary === undefined ? undefined : String(settings.expectedBinary).trim()
+    if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
+      throw new BrokerError('invalid_request', 'settings.expectedBinary must be a simple executable name')
+    }
+    const agentImage = settings.agentImage === undefined ? undefined : normalizeAgentImagePin(settings.agentImage)
+    const requestedSharedMounts = settings.sharedMounts === undefined
+      ? undefined
+      : this.normalizeSharedMounts(settings.sharedMounts as readonly SandboxSharedMount[])
+    const resources = settings.resources === undefined ? undefined : normalizeSandboxResources(settings.resources)
+    const runtimePatch = settings.agentRuntime === undefined
+      ? undefined
+      : normalizeAgentRuntimePolicyPatch(settings.agentRuntime)
+    if (runtimePatch !== undefined && record.spec.agentRuntime === undefined) {
+      throw new BrokerError('invalid_request', 'agentRuntime.teamToolsPolicy cannot be applied to a sandbox without agentRuntime')
+    }
+
+    const beforeSharedMounts = (record.spec.sharedMounts ?? []).map(mount => ({ ...mount }))
+    const appliedChanges: string[] = []
+    if (image !== undefined && image !== record.image) appliedChanges.push('image')
+    if (agentImage !== undefined && JSON.stringify(agentImage) !== JSON.stringify(record.spec.agentImage)) {
+      appliedChanges.push('agentImage')
+    }
+    if (expectedBinary !== undefined && expectedBinary !== '') appliedChanges.push('expectedBinary')
+    if (resources !== undefined && JSON.stringify(resources) !== JSON.stringify(record.spec.resources ?? {})) {
+      appliedChanges.push('resources')
+    }
+    if (requestedSharedMounts !== undefined
+      && JSON.stringify(requestedSharedMounts) !== JSON.stringify(beforeSharedMounts)) {
+      appliedChanges.push('sharedMounts')
+    }
+    if (runtimePatch?.teamToolsPolicy !== undefined
+      && runtimePatch.teamToolsPolicy !== record.spec.agentRuntime?.teamToolsPolicy) {
+      appliedChanges.push('agentRuntime.teamToolsPolicy')
+    }
+    if (record.pendingRecreate === true) appliedChanges.push('pendingRecreate')
+
+    const preservedData = [
+      '/home/agent',
+      '/cache',
+      '/inbox',
+      '/outbox',
+      '/workspace',
+      ...new Set([
+        ...beforeSharedMounts.map(mount => `/shared/${mount.resourceId}`),
+        ...(requestedSharedMounts ?? []).map(mount => `/shared/${mount.resourceId}`),
+      ]),
+    ]
+    if (appliedChanges.length === 0) {
+      return {
+        status: 'applied',
+        sandbox: await this.viewOf(record),
+        appliedChanges: [],
+        preservedData,
+        recreated: [],
+        ...(record.agentImage === undefined ? {} : { image: record.agentImage }),
+        sharedMounts: { before: beforeSharedMounts, after: beforeSharedMounts, refreshed: false },
+        sessionsInvalidated: false,
+        warnings: [],
+        rollbackPerformed: false,
+      }
+    }
+
+    const state = await this.options.docker.inspect(record.containerName)
+    if (state.state === 'unknown') {
+      throw new BrokerError('unavailable', `cannot inspect sandbox before apply-settings: ${name}`)
+    }
+    const wasRunning = state.state === 'running'
+    const invalidatesSessions = appliedChanges.some(change =>
+      change === 'image' || change === 'agentImage' || change === 'expectedBinary' || change === 'agentRuntime.teamToolsPolicy')
+    let recreated = false
+    let rollbackPerformed = false
+    const warnings: string[] = []
+    if (wasRunning) await this.stop(name)
+    try {
+      await this.recreate(name, {
+        ...(image === undefined ? {} : { image }),
+        ...(expectedBinary === undefined || expectedBinary === '' ? {} : { expectedBinary }),
+        ...(agentImage === undefined ? {} : { agentImage }),
+        ...(requestedSharedMounts === undefined ? {} : { sharedMounts: requestedSharedMounts }),
+        ...(resources === undefined ? {} : { resources }),
+        ...(runtimePatch === undefined ? {} : { agentRuntime: runtimePatch }),
+      })
+      recreated = true
+      if (input.startAfterApply !== false) await this.start(name)
+      const after = this.requireRecord(name)
+      const sandbox = await this.viewOf(after)
+      const afterSharedMounts = (after.spec.sharedMounts ?? []).map(mount => ({ ...mount }))
+      await this.audit.append('sandbox.settings_applied', {
+        name,
+        changes: appliedChanges,
+        recreated: ['main-container'],
+        sharedMountCountBefore: beforeSharedMounts.length,
+        sharedMountCountAfter: afterSharedMounts.length,
+        ...(after.agentImage?.imageId === undefined ? {} : { agentImageId: after.agentImage.imageId }),
+        ...(after.agentImage?.agentVersion === undefined ? {} : { agentImageVersion: after.agentImage.agentVersion }),
+      }, this.now()).catch(() => undefined)
+      return {
+        status: 'applied',
+        sandbox,
+        appliedChanges,
+        preservedData,
+        recreated: ['main-container'],
+        ...(after.agentImage === undefined ? {} : { image: after.agentImage }),
+        sharedMounts: { before: beforeSharedMounts, after: afterSharedMounts, refreshed: false },
+        sessionsInvalidated: invalidatesSessions,
+        warnings,
+        rollbackPerformed: false,
+      }
+    } catch (error) {
+      if (recreated) {
+        try {
+          await this.stop(name).catch(() => undefined)
+          await this.recreate(name, {
+            image: record.image,
+            ...(record.spec.agentImage === undefined ? { agentImage: null } : { agentImage: record.spec.agentImage }),
+            sharedMounts: record.spec.sharedMounts ?? [],
+            resources: record.spec.resources ?? {},
+            ...(record.spec.agentRuntime === undefined
+              ? {}
+              : {
+                  agentRuntime: record.spec.agentRuntime.teamToolsPolicy === undefined
+                    ? {}
+                    : { teamToolsPolicy: record.spec.agentRuntime.teamToolsPolicy },
+                }),
+          })
+          if (wasRunning) await this.start(name)
+          rollbackPerformed = true
+          await this.audit.append('sandbox.rollback', {
+            name,
+            reason: 'settings_apply_failed',
+            image: record.image,
+          }, this.now()).catch(() => undefined)
+        } catch (rollbackError) {
+          const detail = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+          warnings.push(`rollback_failed: ${detail}`)
+          await this.audit.append('sandbox.rollback_failed', {
+            name,
+            reason: 'settings_apply_failed',
+            error: detail,
+          }, this.now()).catch(() => undefined)
+        }
+      } else if (wasRunning) {
+        await this.start(name).catch(() => undefined)
+      }
+      await this.audit.append('sandbox.settings_apply_failed', {
+        name,
+        changes: appliedChanges,
+        error: error instanceof Error ? error.message : String(error),
+        rollbackPerformed,
       }, this.now()).catch(() => undefined)
       throw error
     }

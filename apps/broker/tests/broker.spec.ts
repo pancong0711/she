@@ -1095,6 +1095,90 @@ describe('sandbox broker service', () => {
     expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.container_recreated')
   })
 
+  it('applies resources, shared mounts and runtime policy to a running sandbox and starts it again', async () => {
+    const { dir, docker, service } = await harness()
+    await service.createSharedResource({ id: 'shr-apply', name: 'Apply shared' })
+    await service.create(sandboxSpec('sbx-apply', {
+      networkMode: 'egress',
+      agentRuntime: {
+        kind: 'opencode',
+        mode: 'http',
+        containerPort: 4096,
+        teamToolsPolicy: 'worker',
+      },
+    }))
+    const homeFile = join(dir, 'sandboxes', 'sbx-apply', 'home', 'keep.txt')
+    await writeFile(homeFile, 'preserved\n', { mode: 0o600 })
+
+    const result = await service.applySettings('sbx-apply', {
+      settings: {
+        resources: { cpus: 2, memoryMb: 512, pids: 128 },
+        sharedMounts: [{ resourceId: 'shr-apply', readOnly: false }],
+        agentRuntime: { teamToolsPolicy: 'coordinator' },
+      },
+    })
+    expect(result).toMatchObject({
+      status: 'applied',
+      recreated: ['main-container'],
+      sharedMounts: {
+        before: [],
+        after: [{ resourceId: 'shr-apply', readOnly: false }],
+      },
+      sessionsInvalidated: true,
+      rollbackPerformed: false,
+    })
+    expect(result.appliedChanges).toEqual(expect.arrayContaining([
+      'resources',
+      'sharedMounts',
+      'agentRuntime.teamToolsPolicy',
+    ]))
+    expect(result.sandbox).toMatchObject({
+      status: 'running',
+      sharedMounts: [{ resourceId: 'shr-apply', readOnly: false }],
+      agentRuntime: { teamToolsPolicy: 'coordinator' },
+    })
+    expect(docker.containers.get('she-sbx-apply')?.resources).toEqual({ cpus: 2, memoryMb: 512, pids: 128 })
+    expect(await readFile(homeFile, 'utf8')).toBe('preserved\n')
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.settings_applied')
+  })
+
+  it('restores the running sandbox when apply-settings preflight fails', async () => {
+    const { dir, docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-apply-fail', { networkMode: 'egress' }))
+    docker.execOverride = (_containerName, request) => {
+      if (request.command.some(part => part.includes('command -v'))) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: 'missing binary',
+          truncated: false,
+          timedOut: false,
+          startedAt: 1_700_000_000_000,
+          finishedAt: 1_700_000_000_001,
+        }
+      }
+      return undefined
+    }
+
+    await expect(service.applySettings('sbx-apply-fail', {
+      settings: { resources: { cpus: 2 }, expectedBinary: 'missing-agent-binary' },
+    })).rejects.toThrow('cannot find Agent binary')
+    const restored = await service.inspect('sbx-apply-fail')
+    expect(restored).toMatchObject({ status: 'running', image: 'she-opencode:test' })
+    expect(docker.containers.get('she-sbx-apply-fail')?.resources).toMatchObject({ cpus: 1, memoryMb: 256, pids: 64 })
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.settings_apply_failed')
+  })
+
+  it('rejects network-family settings through apply-settings without touching the container', async () => {
+    const { service, docker } = await harness()
+    await service.create(sandboxSpec('sbx-apply-network'))
+    await expect(service.applySettings('sbx-apply-network', {
+      settings: { networkMode: 'model-proxy' } as never,
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect((await service.inspect('sbx-apply-network'))?.status).toBe('running')
+    expect(docker.calls.some(call => call.includes('rename:'))).toBe(false)
+  })
+
   it('recreates a model-proxy sandbox without changing its capability or sidecar token', async () => {
     const { dir, docker, service, modelProxyProvisioner } = await harness()
     const socketPath = join(dir, 'run', 'model-proxy.sock')
@@ -1832,6 +1916,15 @@ describe('sandbox broker service', () => {
     await expect(client.stop('sbx-0001')).resolves.toMatchObject({ status: 'stopped' })
     await expect(client.start('sbx-0001')).resolves.toMatchObject({ status: 'running' })
     await expect(client.restart('sbx-0001')).resolves.toMatchObject({ status: 'running' })
+    const applied = await client.applySettings('sbx-0001', {
+      settings: { resources: { cpus: 2, memoryMb: 512, pids: 128 } },
+    })
+    expect(applied).toMatchObject({
+      status: 'applied',
+      appliedChanges: ['resources'],
+      recreated: ['main-container'],
+    })
+    expect(docker.containers.get('she-sbx-0001')?.resources).toEqual({ cpus: 2, memoryMb: 512, pids: 128 })
 
     await client.createSharedResource({ id: 'shared-socket-policy' })
     await client.create(sandboxSpec('sbx-0002', {

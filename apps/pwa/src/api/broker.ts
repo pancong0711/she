@@ -3,6 +3,8 @@
 import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
+  SandboxApplySettingsRequest,
+  SandboxApplySettingsResult,
   SandboxAgentImagePin,
   SandboxBatchLifecycleRequest,
   SandboxBatchLifecycleResult,
@@ -317,6 +319,18 @@ export async function recreateSandbox(name: string, input: SandboxRecreateReques
   return await mutateResult<SandboxView>(
     'POST',
     `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/recreate`,
+    input,
+  )
+}
+
+/** Control-plane apply-settings route: one transactional container-level change. */
+export async function applySandboxSettings(
+  name: string,
+  input: SandboxApplySettingsRequest,
+): Promise<SandboxApplySettingsResult> {
+  return await mutateResult<SandboxApplySettingsResult>(
+    'POST',
+    `/v1/sandboxes/${encodeURIComponent(name)}/apply-settings`,
     input,
   )
 }

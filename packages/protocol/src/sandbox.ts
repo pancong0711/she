@@ -29,6 +29,7 @@ export type KnownSandboxCapability =
   | 'sandbox.shared-mount'
   | 'sandbox.command'
   | 'sandbox.exec'
+  | 'sandbox.apply-settings'
   | 'image.pull'
 
 export type SandboxCapability = KnownSandboxCapability | (string & {})
@@ -595,14 +596,23 @@ export interface SandboxDiagnosticCheckView {
   readonly repairable: boolean
 }
 
+/** Narrow runtime policy patch accepted by container-level apply/recreate. */
+export interface SandboxAgentRuntimePolicyPatch {
+  readonly teamToolsPolicy?: 'none' | 'worker' | 'coordinator'
+}
+
 /** Recreates a stopped sandbox container from the current image while preserving its persistent data. */
 export interface SandboxRecreateRequest {
   /** Optional replacement image reference; defaults to the sandbox's recorded image. */
   readonly image?: string
   /** Optional Agent executable expected in the recreated container after home mounts are applied. */
   readonly expectedBinary?: string
-  /** Optional image identity pin for the replacement image. */
-  readonly agentImage?: SandboxAgentImagePin
+  /**
+   * Optional image identity pin for the replacement image. `null` explicitly
+   * clears the pin (used by transactional rollback); omitted preserves the
+   * current rule.
+   */
+  readonly agentImage?: SandboxAgentImagePin | null
   /**
    * Optional replacement shared-mount bindings. Omit to preserve the current
    * bindings; pass `[]` to detach all shared mounts. The sandbox container
@@ -610,6 +620,10 @@ export interface SandboxRecreateRequest {
    * caller.
    */
   readonly sharedMounts?: readonly SandboxSharedMount[]
+  /** Optional replacement container resource limits; `{}` clears limits. */
+  readonly resources?: SandboxResources
+  /** Optional runtime policy patch; omitted preserves the current runtime. */
+  readonly agentRuntime?: SandboxAgentRuntimePolicyPatch
 }
 
 /** Batch lifecycle mode for control-plane sandbox operations. */
@@ -664,6 +678,50 @@ export interface SandboxBatchLifecycleResult {
   readonly startedAt: number
   readonly finishedAt: number
   readonly results: readonly SandboxBatchLifecycleItemResult[]
+}
+
+/** Container-level settings that can be applied without switching network family. */
+export interface SandboxApplySettingsPatch {
+  readonly image?: string
+  readonly expectedBinary?: string
+  readonly agentImage?: SandboxAgentImagePin
+  readonly sharedMounts?: readonly SandboxSharedMount[]
+  readonly resources?: SandboxResources
+  readonly agentRuntime?: SandboxAgentRuntimePolicyPatch
+}
+
+export interface SandboxApplySettingsRequest {
+  readonly settings: SandboxApplySettingsPatch
+  /** Defaults to `skip`. `force` requires `confirmForce: true`. */
+  readonly busyPolicy?: SandboxBatchBusyPolicy
+  readonly confirmForce?: boolean
+  /** Maximum time busyPolicy=wait waits. Defaults to 5 minutes. */
+  readonly waitTimeoutMs?: number
+  /** Recompute per-Agent shared mounts before applying (mutually exclusive with settings.sharedMounts). */
+  readonly refreshSharedMounts?: boolean
+  /** Start the sandbox after a successful apply. Defaults to true. */
+  readonly startAfterApply?: boolean
+}
+
+export interface SandboxApplySettingsResult {
+  readonly status: 'applied' | 'skipped'
+  readonly sandbox: SandboxView
+  readonly appliedChanges: readonly string[]
+  readonly preservedData: readonly string[]
+  readonly recreated: readonly string[]
+  readonly image?: SandboxAgentImageMetadataView
+  readonly sharedMounts: {
+    readonly before: readonly SandboxSharedMount[]
+    readonly after: readonly SandboxSharedMount[]
+    readonly refreshed: boolean
+  }
+  /** True when image/harness changes make old runtime sessions stale. */
+  readonly sessionsInvalidated: boolean
+  readonly warnings: readonly string[]
+  readonly rollbackPerformed: boolean
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly reason?: string
 }
 
 export interface SandboxDiagnosticsView {

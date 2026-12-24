@@ -1,6 +1,11 @@
-/** Control-plane routes for batch sandbox lifecycle operations. */
+/** Control-plane routes for sandbox settings and batch lifecycle operations. */
 
-import type { SandboxBatchLifecycleRequest, SandboxBatchLifecycleResult } from '@she/protocol'
+import type {
+  SandboxApplySettingsRequest,
+  SandboxApplySettingsResult,
+  SandboxBatchLifecycleRequest,
+  SandboxBatchLifecycleResult,
+} from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { ControlPlaneHttpError, domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -8,6 +13,7 @@ import type { RouteContext } from './types.js'
 
 export interface SandboxRouteHandlers {
   batchLifecycle(input: SandboxBatchLifecycleRequest): Promise<SandboxBatchLifecycleResult>
+  applySettings?(sandboxName: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult>
 }
 
 export async function handleSandboxRoutes(
@@ -15,13 +21,16 @@ export async function handleSandboxRoutes(
   handlers: SandboxRouteHandlers | undefined,
 ): Promise<boolean> {
   const { request, response, url, readJson } = context
-  if (url.pathname !== '/v1/sandboxes/batch-lifecycle') return false
+  const applyMatch = /^\/v1\/sandboxes\/([^/]+)\/apply-settings$/.exec(url.pathname)
+  if (url.pathname !== '/v1/sandboxes/batch-lifecycle' && applyMatch === null) return false
   if (request.method !== 'POST') {
     jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
     return true
   }
-  if (handlers === undefined || handlers.batchLifecycle === undefined) {
-    jsonWrite(response, 404, resultErr(sheError('not_found', 'sandbox batch lifecycle is not configured')))
+  if (handlers === undefined
+    || (url.pathname === '/v1/sandboxes/batch-lifecycle' && handlers.batchLifecycle === undefined)
+    || (applyMatch !== null && handlers.applySettings === undefined)) {
+    jsonWrite(response, 404, resultErr(sheError('not_found', 'sandbox lifecycle is not configured')))
     return true
   }
   let body: unknown
@@ -35,12 +44,18 @@ export async function handleSandboxRoutes(
     return true
   }
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    jsonWrite(response, 400, resultErr(sheError('invalid_request', 'batch lifecycle request body is required')))
+    jsonWrite(response, 400, resultErr(sheError('invalid_request', 'sandbox lifecycle request body is required')))
     return true
   }
   try {
-    const result = await handlers.batchLifecycle(body as unknown as SandboxBatchLifecycleRequest)
-    jsonWrite(response, 200, resultOk(result))
+    if (applyMatch !== null) {
+      const sandboxName = decodeURIComponent(applyMatch[1] ?? '')
+      const result = await handlers.applySettings!(sandboxName, body as unknown as SandboxApplySettingsRequest)
+      jsonWrite(response, 200, resultOk(result))
+    } else {
+      const result = await handlers.batchLifecycle(body as unknown as SandboxBatchLifecycleRequest)
+      jsonWrite(response, 200, resultOk(result))
+    }
   } catch (error) {
     const mapped = domainErrorToHttp(error)
     jsonWrite(response, mapped.status, resultErr(mapped.error))
