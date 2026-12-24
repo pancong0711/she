@@ -988,6 +988,24 @@ export class InMemoryEventStore implements EventStore {
     return { events: page, nextCursor: last?.cursor ?? cursor, hasMore: rows.length > limit }
   }
 
+  async listByAggregatePageDesc(
+    aggregateType: string,
+    aggregateId: string,
+    beforeCursor: string | null,
+    limit = 200,
+  ): Promise<EventPage> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+    const before = beforeCursor === null ? null : parseEventCursor(beforeCursor)
+    const rows = this.ordered.filter(item =>
+      item.event.aggregateType === aggregateType
+      && item.event.aggregateId === aggregateId
+      && (before === null || item.sequence < before))
+      .reverse()
+    const page = rows.slice(0, limit)
+    const last = page.at(-1)
+    return { events: page, nextCursor: last?.cursor ?? beforeCursor, hasMore: rows.length > limit }
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     const first = this.ordered[0]
     const last = this.ordered.at(-1)

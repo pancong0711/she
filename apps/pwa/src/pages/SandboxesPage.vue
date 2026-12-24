@@ -155,6 +155,7 @@ const sandboxModelProxyAudit = ref<Record<string, readonly SandboxModelProxyAudi
 const sandboxModelProxyAuditOpen = ref<Record<string, boolean>>({})
 const sandboxLogs = ref<Record<string, SandboxLogView>>({})
 const sandboxLogsOpen = ref<Record<string, boolean>>({})
+const sandboxLogTail = ref<Record<string, number>>({})
 const sandboxDiagnostics = ref<Record<string, SandboxDiagnosticsView>>({})
 const sandboxDiagnosticsOpen = ref<Record<string, boolean>>({})
 const loadingSandboxDiagnostics = ref('')
@@ -1394,20 +1395,33 @@ async function repairSandboxFromCard(sandbox: SandboxView): Promise<void> {
   }
 }
 
-async function toggleSandboxLogs(sandbox: SandboxView): Promise<void> {
-  const open = sandboxLogsOpen.value[sandbox.name] === true
-  sandboxLogsOpen.value = { ...sandboxLogsOpen.value, [sandbox.name]: !open }
-  if (open || loadingSandboxLogs.value !== '') return
+async function fetchSandboxLogs(sandbox: SandboxView): Promise<void> {
+  if (loadingSandboxLogs.value !== '') return
   loadingSandboxLogs.value = sandbox.name
   sandboxError.value = ''
   try {
-    const logs = await loadSandboxLogs(sandbox.name, 200)
+    const tail = sandboxLogTail.value[sandbox.name] ?? 200
+    const logs = await loadSandboxLogs(sandbox.name, tail)
     sandboxLogs.value = { ...sandboxLogs.value, [sandbox.name]: logs }
   } catch (cause) {
     sandboxError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     loadingSandboxLogs.value = ''
   }
+}
+
+async function toggleSandboxLogs(sandbox: SandboxView): Promise<void> {
+  const open = sandboxLogsOpen.value[sandbox.name] === true
+  sandboxLogsOpen.value = { ...sandboxLogsOpen.value, [sandbox.name]: !open }
+  if (open) return
+  await fetchSandboxLogs(sandbox)
+}
+
+async function changeSandboxLogTail(sandbox: SandboxView, value: string): Promise<void> {
+  const tail = Number(value)
+  const claimed = Number.isInteger(tail) && tail >= 1 && tail <= 1_000 ? tail : 200
+  sandboxLogTail.value = { ...sandboxLogTail.value, [sandbox.name]: claimed }
+  if (sandboxLogsOpen.value[sandbox.name] === true) await fetchSandboxLogs(sandbox)
 }
 
 async function loadStats(name: string): Promise<void> {
@@ -1889,13 +1903,31 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="sandboxLogsOpen[sandbox.name]" class="sandbox-audit-panel">
                 <div class="section-head">
-                  <strong>容器日志（最近 200 行）</strong>
-                  <button class="secondary" :disabled="loadingSandboxLogs !== ''" @click="toggleSandboxLogs(sandbox)">
-                    {{ loadingSandboxLogs === sandbox.name ? '读取中…' : '刷新日志' }}
-                  </button>
+                  <strong>容器日志（最近 {{ sandboxLogTail[sandbox.name] ?? 200 }} 行）</strong>
+                  <div class="job-actions">
+                    <select
+                      :value="sandboxLogTail[sandbox.name] ?? 200"
+                      :disabled="loadingSandboxLogs !== ''"
+                      aria-label="容器日志 tail 行数"
+                      @change="changeSandboxLogTail(sandbox, ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option :value="200">200 行</option>
+                      <option :value="500">500 行</option>
+                      <option :value="1000">1000 行</option>
+                    </select>
+                    <button class="secondary" :disabled="loadingSandboxLogs !== ''" @click="fetchSandboxLogs(sandbox)">
+                      {{ loadingSandboxLogs === sandbox.name ? '读取中…' : '刷新日志' }}
+                    </button>
+                  </div>
                 </div>
-                <p class="muted small-note">日志仅在本机 PWA 显示，不写入 event、artifact 或 audit。</p>
-                <pre v-if="sandboxLogs[sandbox.name]" class="small-note"><code>{{ sandboxLogs[sandbox.name]?.lines.join('\n') || '(no logs)' }}</code></pre>
+                <p class="muted small-note">
+                  日志仅在本机 PWA 显示，不写入 event、artifact 或 audit。
+                  Docker CLI 仅支持 tail 上限 1000；更早历史需后续日志归档。
+                </p>
+                <p v-if="sandboxLogs[sandbox.name]?.truncated" class="warn-text small-note">
+                  容器输出超过当前 tail 上限，仅显示最近 {{ sandboxLogs[sandbox.name]?.lines.length }} 行。
+                </p>
+                <pre v-if="sandboxLogs[sandbox.name]" class="small-note sandbox-log-pre"><code>{{ sandboxLogs[sandbox.name]?.lines.join('\n') || '(no logs)' }}</code></pre>
               </div>
               <p v-if="sandboxModelProxyHealth[sandbox.name]" :class="sandboxModelProxyHealth[sandbox.name]?.ok ? 'success-text small-note' : 'warn-text small-note'">
                 Proxy health: <b>{{ sandboxModelProxyHealth[sandbox.name]?.ok ? 'ok' : 'failed' }}</b>
@@ -2149,3 +2181,7 @@ onBeforeUnmount(() => {
       </section>
 
 </template>
+
+<style scoped>
+.sandbox-log-pre { max-height: 300px; overflow: auto; }
+</style>

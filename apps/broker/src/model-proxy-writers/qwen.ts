@@ -56,18 +56,41 @@ export async function configureQwen(context: ModelProxyWriterContext): Promise<S
 
 /** Remove SHE-injected OpenAI-compatible providers from Qwen settings.json. */
 export function cleanupQwenConfig(value: JsonRecord, managedModels: ReadonlySet<string>): JsonRecord {
-  const modelProviders = record(value.modelProviders)
-  const openai = Array.isArray(modelProviders.openai)
-    ? modelProviders.openai.filter(route => !(isRecord(route) && route.envKey === 'SHE_MODEL_PROXY_API_KEY'))
-    : []
-  const next: JsonRecord = {
-    ...value,
-    modelProviders: { ...modelProviders, openai },
+  const next: JsonRecord = { ...value }
+  if (isRecord(value.modelProviders)) {
+    const nextProviders: JsonRecord = { ...value.modelProviders }
+    if (Array.isArray(value.modelProviders.openai)) {
+      const openai = value.modelProviders.openai
+        .filter(route => !(isRecord(route) && route.envKey === 'SHE_MODEL_PROXY_API_KEY'))
+      if (openai.length === 0) delete nextProviders.openai
+      else nextProviders.openai = openai
+    }
+    if (Object.keys(nextProviders).length === 0) delete next.modelProviders
+    else next.modelProviders = nextProviders
   }
   const model = record(value.model)
   if (typeof model.name === 'string' && managedModels.has(model.name)) {
     const { name: _managedName, ...rest } = model
-    next.model = rest
+    if (Object.keys(rest).length === 0) delete next.model
+    else next.model = rest
+  }
+  if (isRecord(value.security)) {
+    const nextSecurity: JsonRecord = { ...value.security }
+    if (isRecord(value.security.auth)) {
+      const nextAuth: JsonRecord = { ...value.security.auth }
+      const remainingOpenai = Array.isArray(next.modelProviders)
+        ? next.modelProviders
+        : isRecord(next.modelProviders) && Array.isArray(next.modelProviders.openai)
+          ? next.modelProviders.openai
+          : []
+      // SHE forces selectedType=openai to activate its injected provider. When
+      // no OpenAI-compatible provider remains, do not leave that override behind.
+      if (remainingOpenai.length === 0 && nextAuth.selectedType === 'openai') delete nextAuth.selectedType
+      if (Object.keys(nextAuth).length === 0) delete nextSecurity.auth
+      else nextSecurity.auth = nextAuth
+    }
+    if (Object.keys(nextSecurity).length === 0) delete next.security
+    else next.security = nextSecurity
   }
   return next
 }

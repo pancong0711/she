@@ -408,15 +408,19 @@ export class DockerCliRuntime implements DockerRuntime {
   }
 
   async logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }> {
+    if (!Number.isSafeInteger(tail) || tail < 1) throw new BrokerError('invalid_request', `invalid log tail: ${tail}`)
     try {
-      const { stdout, stderr } = await execFileAsync(this.dockerBin, ['logs', '--tail', String(tail), containerName], {
+      // Ask for one extra line so `truncated` truthfully reports that older
+      // container output exists beyond the requested tail window.
+      const { stdout, stderr } = await execFileAsync(this.dockerBin, ['logs', '--tail', String(tail + 1), containerName], {
         timeout: 15_000,
         maxBuffer: 2 * 1024 * 1024,
         encoding: 'utf8',
       })
       const text = `${String(stdout)}${String(stderr)}`.replace(/\r/g, '')
       const lines = text.split('\n').filter(line => line !== '')
-      return { lines: lines.slice(-tail), truncated: lines.length > tail }
+      const truncated = lines.length > tail
+      return { lines: truncated ? lines.slice(-tail) : lines, truncated }
     } catch (error) {
       throw new BrokerError('docker_failed', `docker logs failed: ${dockerErrorDetail(error)}`)
     }

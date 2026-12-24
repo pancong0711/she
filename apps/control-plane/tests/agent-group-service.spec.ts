@@ -425,4 +425,39 @@ describe('AgentGroupService', () => {
       .rejects.toMatchObject({ code: 'invalid_request' })
     await expect(service.updateGroup('missing', { name: 'x' })).rejects.toMatchObject({ code: 'not_found' })
   })
+
+  it('keyset-paginates AgentGroup audit newest-first and rejects malformed cursors', async () => {
+    const { service } = setup()
+    const team = await service.createGroup({
+      name: 'Audit Paging Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      capabilities: ['coordination.notice'],
+    }, 'owner')
+    await service.addMember(team.id, { agentId: 'secretary-a' }, 'owner')
+    await service.addMember(team.id, { agentId: 'worker-a' }, 'owner')
+    await service.addMember(team.id, { agentId: 'worker-b' }, 'owner')
+
+    const all = await service.listAudit(team.id, 100)
+    const paged: typeof all[number][] = []
+    let cursor: string | null = null
+    let pages = 0
+    while (true) {
+      const page = await service.listAuditPage(team.id, cursor, 2)
+      paged.push(...page.events)
+      pages += 1
+      if (!page.hasMore) break
+      expect(page.nextCursor).not.toBeNull()
+      cursor = page.nextCursor
+      if (pages > 10) throw new Error('audit pagination did not terminate')
+    }
+    expect(pages).toBeGreaterThan(1)
+    expect(paged.map(event => event.eventId)).toEqual(all.map(event => event.eventId))
+    await expect(service.listAuditPage(team.id, 'not-a-cursor', 10))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.listAuditPage(team.id, null, 0))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.listAuditPage('missing', null, 10))
+      .rejects.toMatchObject({ code: 'not_found' })
+  })
 })

@@ -140,6 +140,28 @@ export class SqliteEventStore implements EventStore {
     })
   }
 
+  async listByAggregatePageDesc(
+    aggregateType: string,
+    aggregateId: string,
+    beforeCursor: string | null,
+    limit = 200,
+  ): Promise<EventPage> {
+    return await this.executor.read(async () => {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+      const before = beforeCursor === null ? null : parseEventCursor(beforeCursor)
+      const rows = (before === null
+        ? this.db.prepare(
+            'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence DESC LIMIT ?',
+          ).all(aggregateType, aggregateId, limit + 1)
+        : this.db.prepare(
+            'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?',
+          ).all(aggregateType, aggregateId, before, limit + 1)) as unknown as EventRow[]
+      const page = rows.slice(0, limit).map(eventOf)
+      const last = page.at(-1)
+      return { events: page, nextCursor: last?.cursor ?? beforeCursor, hasMore: rows.length > limit }
+    })
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     return await this.executor.read(async () => {
     const row = this.db.prepare(`

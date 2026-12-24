@@ -14,6 +14,12 @@ describe('PWA layout smoke mock API', () => {
     const topics = mockPwaApiResponse('/v1/topics')
     expect(topics.body.value[0].title.length).toBeGreaterThan(100)
     expect(topics.body.value[0].id.length).toBeGreaterThan(60)
+    const communicationPage = mockPwaApiResponse('/v1/communications/page')
+    expect(communicationPage.body.value).toMatchObject({ hasMore: false, nextOffset: null })
+    expect(communicationPage.body.value.messages[0].id).toBeDefined()
+    const auditPage = mockPwaApiResponse('/v1/agent-groups/team-1/audit/page')
+    expect(auditPage.body.value).toMatchObject({ hasMore: false, nextCursor: null })
+    expect(auditPage.body.value.events[0].eventId).toBeDefined()
   })
 
   it('covers route-specific payloads and never returns non-JSON data for API paths', () => {
@@ -23,6 +29,8 @@ describe('PWA layout smoke mock API', () => {
       '/v1/tasks/task-1',
       '/v1/agent-groups/memberships',
       '/v1/agent-groups/team-1/members',
+      '/v1/agent-groups/team-1/audit/page',
+      '/v1/communications/page',
       '/v1/shared-workspaces',
       '/broker/v1/sandboxes',
       '/broker/v1/sandboxes/sandbox-1/logs?tail=100',

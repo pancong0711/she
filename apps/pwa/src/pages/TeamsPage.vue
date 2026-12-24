@@ -26,12 +26,12 @@ import {
   clearAgentGroupCoordinator,
   createAgentGroup,
   createTeamFederationLink,
-  loadAgentGroupAudit,
+  loadAgentGroupAuditPage,
   loadAgentGroupMembers,
   loadAgentGroups,
   loadAgentRegistry,
-  loadCommunications,
   loadCommunicationMetrics,
+  loadCommunicationPage,
   loadDeferredCommunicationStatus,
   loadTasks,
   loadTeamFederationLinks,
@@ -89,6 +89,21 @@ const lifecycleBusy = ref(false)
 const teamTopicId = ref('')
 const editTopicId = ref('')
 const topicBusy = ref(false)
+
+const TEAM_MESSAGES_PAGE_SIZE = 50
+const TEAM_AUDIT_PAGE_SIZE = 50
+const TEAM_TASKS_PAGE_SIZE = 50
+const messagesHasMore = ref(false)
+const messagesNextOffset = ref<number | null>(null)
+const messagesLoadingMore = ref(false)
+const auditHasMore = ref(false)
+const auditNextCursor = ref<string | null>(null)
+const auditLoadingMore = ref(false)
+const teamTasksHasMore = ref(false)
+const teamTasksNextOffset = ref<number | null>(null)
+const teamTasksLoadingMore = ref(false)
+let teamSelectionVersion = 0
+let teamDataGeneration = 0
 
 const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
 const teamActive = computed(() => selectedTeam.value?.enabled === true && selectedTeam.value?.archivedAt === undefined)
@@ -267,7 +282,28 @@ async function selectTeam(teamId: string): Promise<void> {
   await refreshSelected()
 }
 
+function resetTeamPagination(): void {
+  messagesHasMore.value = false
+  messagesNextOffset.value = null
+  auditHasMore.value = false
+  auditNextCursor.value = null
+  teamTasksHasMore.value = false
+  teamTasksNextOffset.value = null
+}
+
+function messageQuery(offset: number) {
+  return {
+    recipientGroupId: selectedId.value,
+    limit: TEAM_MESSAGES_PAGE_SIZE,
+    offset,
+    ...(messageStateFilter.value === '' ? {} : { state: messageStateFilter.value }),
+  }
+}
+
 async function refreshSelected(): Promise<void> {
+  const requestVersion = ++teamSelectionVersion
+  const generation = ++teamDataGeneration
+  resetTeamPagination()
   if (selectedId.value === '') {
     members.value = []
     messages.value = []
@@ -276,35 +312,115 @@ async function refreshSelected(): Promise<void> {
     groupModelCatalogs.value = []
     return
   }
+  const teamId = selectedId.value
   loading.value = true
   error.value = ''
   try {
-    const team = teams.value.find(item => item.id === selectedId.value)
-    const [memberRows, messageRows, auditRows, taskRows, modelRows] = await Promise.all([
-      loadAgentGroupMembers(selectedId.value),
-      loadCommunications({
-        recipientGroupId: selectedId.value,
-        limit: 100,
-        ...(messageStateFilter.value === '' ? {} : { state: messageStateFilter.value }),
-      }),
-      loadAgentGroupAudit(selectedId.value, 100),
-      team?.topicId === undefined ? Promise.resolve([]) : loadTasks({ topicId: team.topicId, limit: 200 }),
-      loadGroupAgentModels(selectedId.value),
+    const [memberRows, messagePage, auditPage, taskRows, modelRows] = await Promise.all([
+      loadAgentGroupMembers(teamId),
+      loadCommunicationPage(messageQuery(0)),
+      loadAgentGroupAuditPage(teamId, { limit: TEAM_AUDIT_PAGE_SIZE }),
+      // Server-side teamGroupId filtering avoids scanning an unrelated Topic's
+      // task history; the extra row detects whether another page exists.
+      loadTasks({ teamGroupId: teamId, limit: TEAM_TASKS_PAGE_SIZE + 1, offset: 0 }),
+      loadGroupAgentModels(teamId),
     ])
+    if (requestVersion !== teamSelectionVersion || generation !== teamDataGeneration || selectedId.value !== teamId) return
     members.value = memberRows
     groupModelCatalogs.value = modelRows
     if (groupModelSelection.value === '' && groupModelOptions.value.length > 0) {
       groupModelSelection.value = groupModelOptions.value[0]!.key
     }
-    messages.value = [...messageRows].sort((left, right) => right.createdAt - left.createdAt)
-    audit.value = auditRows
-    teamTasks.value = taskRows
-      .filter(task => task.teamGroupId === selectedId.value)
-      .sort((left, right) => right.createdAt - left.createdAt)
+    messages.value = messagePage.messages
+    messagesHasMore.value = messagePage.hasMore
+    messagesNextOffset.value = messagePage.nextOffset
+    audit.value = auditPage.events
+    auditHasMore.value = auditPage.hasMore
+    auditNextCursor.value = auditPage.nextCursor
+    const ownTasks = taskRows.filter(task => task.teamGroupId === teamId)
+    teamTasks.value = ownTasks.slice(0, TEAM_TASKS_PAGE_SIZE)
+    teamTasksHasMore.value = ownTasks.length > TEAM_TASKS_PAGE_SIZE
+    teamTasksNextOffset.value = teamTasksHasMore.value ? TEAM_TASKS_PAGE_SIZE : null
   } catch (cause) {
+    if (requestVersion !== teamSelectionVersion || selectedId.value !== teamId) return
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    loading.value = false
+    if (requestVersion === teamSelectionVersion) loading.value = false
+  }
+}
+
+async function loadMoreMessages(): Promise<void> {
+  if (selectedId.value === '' || messagesLoadingMore.value || loading.value || !messagesHasMore.value) return
+  const teamId = selectedId.value
+  const generation = teamDataGeneration
+  const offset = messagesNextOffset.value ?? messages.value.length
+  messagesLoadingMore.value = true
+  error.value = ''
+  try {
+    const page = await loadCommunicationPage(messageQuery(offset))
+    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    const seen = new Set(messages.value.map(message => message.id))
+    const older = page.messages.filter(message => !seen.has(message.id))
+    messages.value = [...messages.value, ...older].sort((left, right) => right.createdAt - left.createdAt)
+    messagesHasMore.value = page.hasMore
+    messagesNextOffset.value = page.nextOffset
+  } catch (cause) {
+    if (selectedId.value === teamId && generation === teamDataGeneration) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  } finally {
+    messagesLoadingMore.value = false
+  }
+}
+
+async function loadMoreAudit(): Promise<void> {
+  if (selectedId.value === '' || auditLoadingMore.value || loading.value || !auditHasMore.value) return
+  const teamId = selectedId.value
+  const generation = teamDataGeneration
+  auditLoadingMore.value = true
+  error.value = ''
+  try {
+    const page = await loadAgentGroupAuditPage(teamId, {
+      limit: TEAM_AUDIT_PAGE_SIZE,
+      ...(auditNextCursor.value === null ? {} : { cursor: auditNextCursor.value }),
+    })
+    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    const seen = new Set(audit.value.map(event => event.eventId))
+    audit.value = [...audit.value, ...page.events.filter(event => !seen.has(event.eventId))]
+    auditHasMore.value = page.hasMore
+    auditNextCursor.value = page.nextCursor
+  } catch (cause) {
+    if (selectedId.value === teamId && generation === teamDataGeneration) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  } finally {
+    auditLoadingMore.value = false
+  }
+}
+
+async function loadMoreTeamTasks(): Promise<void> {
+  if (selectedId.value === '' || teamTasksLoadingMore.value || loading.value || !teamTasksHasMore.value) return
+  const teamId = selectedId.value
+  const generation = teamDataGeneration
+  const offset = teamTasksNextOffset.value ?? teamTasks.value.length
+  teamTasksLoadingMore.value = true
+  error.value = ''
+  try {
+    const rows = await loadTasks({ teamGroupId: teamId, limit: TEAM_TASKS_PAGE_SIZE + 1, offset })
+    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    const ownRows = rows.filter(task => task.teamGroupId === teamId)
+    const pageRows = ownRows.slice(0, TEAM_TASKS_PAGE_SIZE)
+    const seen = new Set(teamTasks.value.map(task => task.taskId))
+    teamTasks.value = [...teamTasks.value, ...pageRows.filter(task => !seen.has(task.taskId))]
+      .sort((left, right) => right.createdAt - left.createdAt)
+    teamTasksHasMore.value = ownRows.length > TEAM_TASKS_PAGE_SIZE
+    teamTasksNextOffset.value = teamTasksHasMore.value ? offset + pageRows.length : null
+  } catch (cause) {
+    if (selectedId.value === teamId && generation === teamDataGeneration) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  } finally {
+    teamTasksLoadingMore.value = false
   }
 }
 
@@ -799,7 +915,7 @@ onMounted(async () => {
               <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置（未就绪）' : agentReference(activeCoordinatorId) }}</b></div>
               <div><span>Topic</span><b>{{ selectedTeam.topicId ?? '未关联' }}</b></div>
               <div><span>Federation</span><b>{{ selectedFederationLinks.length }}</b></div>
-              <div><span>Team Tasks</span><b>{{ teamTasks.length }}</b></div>
+              <div><span>Team Tasks</span><b>{{ teamTasks.length }}{{ teamTasksHasMore ? '+' : '' }}</b></div>
             </div>
           </article>
 
@@ -943,7 +1059,10 @@ onMounted(async () => {
             <div class="team-head">
               <div>
                 <h3>委派任务</h3>
-                <p class="muted small-note">显示当前 TeamGroup 关联 Topic 下的 child Task；delegation depth 第一版限制为 1。</p>
+                <p class="muted small-note">
+                  按 teamGroupId 分页读取当前 TeamGroup 的 Task；delegation depth 第一版限制为 1。
+                  已加载 {{ teamTasks.length }} 条。
+                </p>
               </div>
               <button class="secondary" :disabled="loading" @click="refreshSelected">刷新任务</button>
             </div>
@@ -962,6 +1081,11 @@ onMounted(async () => {
                 </small>
               </li>
             </ol>
+            <div v-if="teamTasksHasMore" class="job-actions">
+              <button class="secondary" :disabled="teamTasksLoadingMore || loading" @click="loadMoreTeamTasks">
+                {{ teamTasksLoadingMore ? '加载中…' : '加载更多任务' }}
+              </button>
+            </div>
           </article>
 
           <article v-if="teamTab === 'messages'" class="card">
@@ -1023,7 +1147,10 @@ onMounted(async () => {
             :messages="messages"
             :agents="agents"
             :loading="loading"
+            :has-more="messagesHasMore"
+            :loading-more="messagesLoadingMore"
             @refresh="refreshSelected"
+            @load-more="loadMoreMessages"
             @retried="handleMessageRetried"
           />
 
@@ -1031,7 +1158,9 @@ onMounted(async () => {
             <div class="team-head">
               <div>
                 <h3>Group 审计</h3>
-                <p class="muted small-note">创建、成员变化、归档/恢复与配置变更，最多显示最近 100 条。</p>
+                <p class="muted small-note">
+                  创建、成员变化、归档/恢复与配置变更按游标从新到旧分页读取；已加载 {{ audit.length }} 条。
+                </p>
               </div>
               <button class="secondary" :disabled="loading" @click="refreshSelected">刷新审计</button>
             </div>
@@ -1051,6 +1180,11 @@ onMounted(async () => {
                 <p v-if="event.error" class="error-text small-note">{{ event.error }}</p>
               </li>
             </ol>
+            <div v-if="auditHasMore" class="job-actions">
+              <button class="secondary" :disabled="auditLoadingMore || loading" @click="loadMoreAudit">
+                {{ auditLoadingMore ? '加载中…' : '加载更早审计' }}
+              </button>
+            </div>
           </article>
         </template>
         <article v-else class="card">

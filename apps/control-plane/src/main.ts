@@ -3194,6 +3194,7 @@ async function main(): Promise<void> {
     },
     restoreGroup: (groupId: string) => agentGroupService.restoreGroup(groupId, localActorId),
     listAudit: (groupId: string, limit: number) => agentGroupService.listAudit(groupId, limit),
+    listAuditPage: (groupId: string, cursor: string | null, limit: number) => agentGroupService.listAuditPage(groupId, cursor, limit),
     authorizationSummary: (groupId: string) => teamAuthorizationQueryService.get(groupId),
     listMembers: (groupId: string) => agentGroupService.listMembers(groupId),
     addMember: async (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => {
@@ -3413,6 +3414,7 @@ async function main(): Promise<void> {
       list: async query => {
         const rows = await communicationService.list({
           limit: query.limit,
+          ...(query.offset === undefined ? {} : { offset: query.offset }),
           ...(query.recipientAgentId === undefined ? {} : { recipientAgentId: query.recipientAgentId }),
           ...(query.recipientGroupId === undefined ? {} : { recipientGroupId: query.recipientGroupId }),
           ...(query.taskId === undefined ? {} : { taskId: query.taskId }),

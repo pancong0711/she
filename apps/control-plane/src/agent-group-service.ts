@@ -8,14 +8,17 @@ import type {
   EventStore,
   IdGenerator,
   SheDomainEvent,
+  StoredEvent,
   WorkerDataPolicy,
   WorkerGrant,
   WorkerGrantRepository,
 } from '@she/core'
+import { parseEventCursor } from '@she/core'
 import { TopicManagementError } from '@she/control'
 import type {
   AddAgentGroupMemberRequest,
   AgentGroupAuditEventView,
+  AgentGroupAuditPageView,
   AgentGroupMemberView,
   AgentGroupView,
   AgentGroupWithMembersView,
@@ -233,6 +236,50 @@ function grantView(grant: WorkerGrant): WorkerGrantView {
   }
 }
 
+function auditEventViewOf(item: StoredEvent<SheDomainEvent>): AgentGroupAuditEventView {
+  const event = item.event
+  const payload = typeof event.payload === 'object' && event.payload !== null
+    ? event.payload as unknown as Record<string, unknown>
+    : {}
+  const changedFields = Array.isArray(payload.changedFields)
+    ? payload.changedFields.filter((value): value is string => typeof value === 'string')
+    : undefined
+  return {
+    eventId: event.eventId,
+    type: event.type,
+    occurredAt: event.occurredAt,
+    ...(typeof payload.actorId !== 'string' ? {} : { actorId: payload.actorId }),
+    ...(changedFields === undefined ? {} : { changedFields }),
+    ...(typeof payload.agentId !== 'string' ? {} : { agentId: payload.agentId }),
+    ...(typeof payload.enabled !== 'boolean' ? {} : { enabled: payload.enabled }),
+    ...(typeof payload.reason !== 'string' ? {} : { reason: payload.reason }),
+    ...(typeof payload.toolName !== 'string' ? {} : { toolName: payload.toolName }),
+    ...(typeof payload.ok !== 'boolean' ? {} : { ok: payload.ok }),
+    ...(Array.isArray(payload.messageIds)
+      ? { messageIds: payload.messageIds.filter((value): value is string => typeof value === 'string') }
+      : {}),
+    ...(Array.isArray(payload.taskIds)
+      ? { taskIds: payload.taskIds.filter((value): value is string => typeof value === 'string') }
+      : {}),
+    ...(typeof payload.errorCode !== 'string' ? {} : { errorCode: payload.errorCode }),
+    ...(typeof payload.error !== 'string' ? {} : { error: payload.error }),
+    ...(Array.isArray(payload.pending)
+      ? {
+          pending: payload.pending.flatMap(item => {
+            if (typeof item !== 'object' || item === null) return []
+            const pending = item as Record<string, unknown>
+            if (typeof pending.agentId !== 'string' || typeof pending.status !== 'string') return []
+            return [{
+              agentId: pending.agentId,
+              status: pending.status,
+              ...(typeof pending.reason === 'string' ? { reason: pending.reason } : {}),
+            }]
+          }),
+        }
+      : {}),
+  }
+}
+
 export class AgentGroupService {
   constructor(private readonly deps: AgentGroupServiceDeps) {}
 
@@ -409,51 +456,47 @@ export class AgentGroupService {
     const events = this.deps.events.listLatestByAggregate === undefined
       ? (await this.deps.events.listByAggregate('agent_group', id, 500)).slice(-limit)
       : await this.deps.events.listLatestByAggregate('agent_group', id, limit)
-    return [...events]
-      .reverse()
-      .map(item => {
-        const event = item.event
-        const payload = typeof event.payload === 'object' && event.payload !== null
-          ? event.payload as unknown as Record<string, unknown>
-          : {}
-        const changedFields = Array.isArray(payload.changedFields)
-          ? payload.changedFields.filter((value): value is string => typeof value === 'string')
-          : undefined
-        return {
-          eventId: event.eventId,
-          type: event.type,
-          occurredAt: event.occurredAt,
-          ...(typeof payload.actorId !== 'string' ? {} : { actorId: payload.actorId }),
-          ...(changedFields === undefined ? {} : { changedFields }),
-          ...(typeof payload.agentId !== 'string' ? {} : { agentId: payload.agentId }),
-          ...(typeof payload.enabled !== 'boolean' ? {} : { enabled: payload.enabled }),
-          ...(typeof payload.reason !== 'string' ? {} : { reason: payload.reason }),
-          ...(typeof payload.toolName !== 'string' ? {} : { toolName: payload.toolName }),
-          ...(typeof payload.ok !== 'boolean' ? {} : { ok: payload.ok }),
-          ...(Array.isArray(payload.messageIds)
-            ? { messageIds: payload.messageIds.filter((value): value is string => typeof value === 'string') }
-            : {}),
-          ...(Array.isArray(payload.taskIds)
-            ? { taskIds: payload.taskIds.filter((value): value is string => typeof value === 'string') }
-            : {}),
-          ...(typeof payload.errorCode !== 'string' ? {} : { errorCode: payload.errorCode }),
-          ...(typeof payload.error !== 'string' ? {} : { error: payload.error }),
-          ...(Array.isArray(payload.pending)
-            ? {
-                pending: payload.pending.flatMap(item => {
-                  if (typeof item !== 'object' || item === null) return []
-                  const pending = item as Record<string, unknown>
-                  if (typeof pending.agentId !== 'string' || typeof pending.status !== 'string') return []
-                  return [{
-                    agentId: pending.agentId,
-                    status: pending.status,
-                    ...(typeof pending.reason === 'string' ? { reason: pending.reason } : {}),
-                  }]
-                }),
-              }
-            : {}),
-        }
-      })
+    return [...events].reverse().map(auditEventViewOf)
+  }
+
+  /**
+   * Keyset-paginated audit history, newest first. The cursor is an event-store
+   * cursor (for example `evt:42`) pointing at the oldest already-read event;
+   * the next page contains events strictly older than it.
+   */
+  async listAuditPage(id: string, cursor: string | null = null, limit = 100): Promise<AgentGroupAuditPageView> {
+    if (await this.deps.groups.get(id) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new TopicManagementError('invalid_request', 'audit limit must be between 1 and 500')
+    }
+    if (cursor !== null) {
+      try {
+        parseEventCursor(cursor)
+      } catch {
+        throw new TopicManagementError('invalid_request', 'audit cursor must have the form evt:<positive-sequence>')
+      }
+    }
+    if (this.deps.events.listByAggregatePageDesc !== undefined) {
+      const page = await this.deps.events.listByAggregatePageDesc('agent_group', id, cursor, limit)
+      return {
+        events: page.events.map(auditEventViewOf),
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+      }
+    }
+    // Compatibility path for stores without descending keyset pagination.
+    // It still supports paging within the bounded recent scan window.
+    const events = this.deps.events.listLatestByAggregate === undefined
+      ? (await this.deps.events.listByAggregate('agent_group', id, 500)).slice(-500)
+      : await this.deps.events.listLatestByAggregate('agent_group', id, 500)
+    const before = cursor === null ? Number.POSITIVE_INFINITY : parseEventCursor(cursor)
+    const older = [...events].reverse().filter(item => item.sequence < before)
+    const slice = older.slice(0, limit)
+    return {
+      events: slice.map(auditEventViewOf),
+      nextCursor: slice.at(-1)?.cursor ?? cursor,
+      hasMore: older.length > limit,
+    }
   }
 
   async listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> {

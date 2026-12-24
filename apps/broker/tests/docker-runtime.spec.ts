@@ -183,6 +183,26 @@ exit 0
     })
   })
 
+  it('reports truncated container logs when more than the requested tail exists', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-logs-truncated-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = logs ]; then
+  echo "line-1"
+  echo "line-2"
+  echo "line-3"
+  exit 0
+fi
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.logs('she-test', 2)).resolves.toEqual({
+      lines: ['line-2', 'line-3'], truncated: true,
+    })
+  })
+
   it('inspects image ID, repository digests and labels without starting a container', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-image-inspect-'))
     cleanup.push(root)

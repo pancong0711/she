@@ -106,7 +106,9 @@ export function cleanupClaudeConfig(value: JsonRecord, managedModels: ReadonlySe
   for (const key of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'] as const) {
     if (typeof nextEnv[key] === 'string' && managedModels.has(nextEnv[key] as string)) delete nextEnv[key]
   }
-  const next: JsonRecord = { ...value, env: nextEnv }
+  const next: JsonRecord = { ...value }
+  if (Object.keys(nextEnv).length === 0) delete next.env
+  else next.env = nextEnv
   if (typeof value.model === 'string' && managedModels.has(value.model)) delete next.model
   if (Array.isArray(value.availableModels)
     && value.availableModels.length > 0

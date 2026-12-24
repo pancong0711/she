@@ -4,6 +4,7 @@ import { sheError } from '@she/protocol'
 import type {
   AddAgentGroupMemberRequest,
   AgentGroupAuditEventView,
+  AgentGroupAuditPageView,
   AgentGroupMemberView,
   AgentGroupView,
   AgentGroupWithMembersView,
@@ -38,6 +39,8 @@ export interface AgentGroupRouteHandlers {
   archiveGroup(groupId: string, input: ArchiveAgentGroupRequest): Promise<AgentGroupView>
   restoreGroup(groupId: string): Promise<AgentGroupView>
   listAudit(groupId: string, limit: number): Promise<readonly AgentGroupAuditEventView[]> | readonly AgentGroupAuditEventView[]
+  /** Keyset-paginated audit history, newest first. */
+  listAuditPage?(groupId: string, cursor: string | null, limit: number): Promise<AgentGroupAuditPageView> | AgentGroupAuditPageView
   authorizationSummary(groupId: string): Promise<TeamAuthorizationSummaryView>
   listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> | readonly AgentGroupMemberView[]
   addMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView>
@@ -415,6 +418,32 @@ export async function handleAgentGroupRoutes(
     }
     try {
       jsonWrite(response, 200, resultOk(await handlers.authorizationSummary(decodeURIComponent(authorizationSummaryMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const auditPageMatch = /^\/v1\/agent-groups\/([^/]+)\/audit\/page$/.exec(url.pathname)
+  if (auditPageMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    if (request.method !== 'GET') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    const rawLimit = url.searchParams.get('limit')
+    const limit = rawLimit === null ? 50 : Number(rawLimit)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'audit limit must be between 1 and 500')))
+      return true
+    }
+    const cursor = url.searchParams.get('cursor')?.trim() || null
+    if (handlers.listAuditPage === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'agent group audit pagination is not configured')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.listAuditPage(decodeURIComponent(auditPageMatch[1] ?? ''), cursor, limit)))
     } catch (error) {
       writeError(error)
     }

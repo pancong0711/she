@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import { readJsonConfig, writeJsonConfig } from './config-io.js'
-import { record, type JsonRecord, type ModelProxyWriterContext, type ResolvedAgentModelRoute } from './types.js'
+import { isRecord, record, type JsonRecord, type ModelProxyWriterContext, type ResolvedAgentModelRoute } from './types.js'
 
 function piProvider(route: ResolvedAgentModelRoute): JsonRecord {
   return {
@@ -51,10 +51,13 @@ export async function configurePi(context: ModelProxyWriterContext): Promise<San
 
 /** Remove SHE-owned provider entries from Pi models.json while preserving others. */
 export function cleanupPiConfig(value: JsonRecord): JsonRecord {
-  const providers = record(value.providers)
-  const nextProviders: JsonRecord = { ...providers }
+  const next: JsonRecord = { ...value }
+  if (!isRecord(value.providers)) return next
+  const nextProviders: JsonRecord = { ...value.providers }
   for (const key of Object.keys(nextProviders)) {
     if (key === 'she-proxy' || key.startsWith('she-proxy-')) delete nextProviders[key]
   }
-  return { ...value, providers: nextProviders }
+  if (Object.keys(nextProviders).length === 0) delete next.providers
+  else next.providers = nextProviders
+  return next
 }

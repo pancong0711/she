@@ -1666,4 +1666,30 @@ describe('SQLite store', () => {
     expect(await store.userAgentGrants.listAll()).toEqual([])
     store.close()
   })
+
+  it('keyset-paginates aggregate events newest-first without gaps', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    await store.events.append(Array.from({ length: 5 }, (_, index) => ({
+      eventId: `event-page-${String(index + 1)}`,
+      aggregateType: 'topic' as const,
+      aggregateId: 'topic-page',
+      type: 'topic.created' as const,
+      occurredAt: 1_000 + index,
+      payload: { topicId: 'topic-page', index },
+    })))
+    const first = await store.events.listByAggregatePageDesc('topic', 'topic-page', null, 2)
+    expect(first.events.map(item => item.event.eventId)).toEqual(['event-page-5', 'event-page-4'])
+    expect(first.hasMore).toBe(true)
+    expect(first.nextCursor).toBe(first.events[1]?.cursor)
+    const second = await store.events.listByAggregatePageDesc('topic', 'topic-page', first.nextCursor, 2)
+    expect(second.events.map(item => item.event.eventId)).toEqual(['event-page-3', 'event-page-2'])
+    expect(second.hasMore).toBe(true)
+    const third = await store.events.listByAggregatePageDesc('topic', 'topic-page', second.nextCursor, 2)
+    expect(third.events.map(item => item.event.eventId)).toEqual(['event-page-1'])
+    expect(third.hasMore).toBe(false)
+    expect(await store.events.listByAggregatePageDesc('topic', 'topic-page', third.nextCursor, 2))
+      .toMatchObject({ events: [], hasMore: false })
+    store.close()
+  })
 })

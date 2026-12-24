@@ -13,10 +13,13 @@ const props = defineProps<{
   readonly messages: readonly CommunicationMessageView[]
   readonly agents: readonly AgentInstanceView[]
   readonly loading: boolean
+  readonly hasMore?: boolean
+  readonly loadingMore?: boolean
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  loadMore: []
   retried: []
 }>()
 
@@ -83,7 +86,7 @@ async function retryMessage(messageId: string): Promise<void> {
     <div class="team-head">
       <div>
         <h3>协作消息时间线</h3>
-        <p class="muted small-note">按 recipientGroupId 读取；最多显示最近 100 条。</p>
+        <p class="muted small-note">按 recipientGroupId 分页读取；当前已加载 {{ props.messages.length }} 条。</p>
       </div>
       <div class="message-actions">
         <select v-model="stateFilter">
@@ -162,6 +165,11 @@ async function retryMessage(messageId: string): Promise<void> {
         </ol>
       </section>
     </div>
+    <div v-if="hasMore" class="message-actions load-more">
+      <button class="secondary" :disabled="loading || loadingMore === true" @click="emit('loadMore')">
+        {{ loadingMore === true ? '加载更早消息中…' : '加载更早消息' }}
+      </button>
+    </div>
   </article>
 </template>
 
@@ -169,6 +177,7 @@ async function retryMessage(messageId: string): Promise<void> {
 .team-head, .message-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .message-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .thread-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.load-more { margin-top: 12px; }
 .thread-card { padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; min-width: 0; }
 .thread-id { margin-left: 8px; color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; }
 .message-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }

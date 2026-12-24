@@ -8,6 +8,7 @@ import type {
   GroupAgentModelUpdateRequest,
   GroupAgentModelUpdateResultView,
   AgentGroupAuditEventView,
+  AgentGroupAuditPageView,
   AgentGroupMemberView,
   AgentGroupView,
   AgentGroupWithMembersView,
@@ -51,6 +52,7 @@ import type {
   CommunicationDeliveryStatusView,
   CommunicationMessageDetailView,
   CommunicationMessageView,
+  CommunicationPageView,
   CommunicationMetricsView,
   DeferredCommunicationStatusView,
   SubmitTaskResponse,
@@ -71,8 +73,10 @@ export type {
   CommunicationDeliveryStatusView,
   CommunicationMessageDetailView,
   CommunicationMessageView,
+  CommunicationPageView,
   CommunicationMetricsView,
   DeferredCommunicationStatusView,
+  AgentGroupAuditPageView,
 } from '@she/protocol'
 
 export interface SnapshotResult {
@@ -356,9 +360,10 @@ export interface CommunicationListQuery {
   readonly topicId?: string
   readonly state?: string
   readonly limit?: number
+  readonly offset?: number
 }
 
-export async function loadCommunications(query: CommunicationListQuery = {}, signal?: AbortSignal): Promise<readonly CommunicationMessageView[]> {
+function communicationListParams(query: CommunicationListQuery): URLSearchParams {
   const params = new URLSearchParams()
   if (query.recipientAgentId !== undefined) params.set('recipientAgentId', query.recipientAgentId)
   if (query.recipientGroupId !== undefined) params.set('recipientGroupId', query.recipientGroupId)
@@ -366,7 +371,19 @@ export async function loadCommunications(query: CommunicationListQuery = {}, sig
   if (query.topicId !== undefined) params.set('topicId', query.topicId)
   if (query.state !== undefined) params.set('state', query.state)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
+  if (query.offset !== undefined) params.set('offset', String(query.offset))
+  return params
+}
+
+export async function loadCommunications(query: CommunicationListQuery = {}, signal?: AbortSignal): Promise<readonly CommunicationMessageView[]> {
+  const params = communicationListParams(query)
   return await getResult<readonly CommunicationMessageView[]>(`/v1/communications${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+/** Offset-paginated Communication Log read with explicit continuation metadata. */
+export async function loadCommunicationPage(query: CommunicationListQuery = {}, signal?: AbortSignal): Promise<CommunicationPageView> {
+  const params = communicationListParams(query)
+  return await getResult<CommunicationPageView>(`/v1/communications/page${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
 }
 
 export async function loadCommunication(communicationId: string, signal?: AbortSignal): Promise<CommunicationMessageDetailView> {
@@ -416,6 +433,20 @@ export async function restoreAgentGroup(groupId: string): Promise<AgentGroupView
 
 export async function loadAgentGroupAudit(groupId: string, limit = 100, signal?: AbortSignal): Promise<readonly AgentGroupAuditEventView[]> {
   return await getResult<readonly AgentGroupAuditEventView[]>(`/v1/agent-groups/${encodeURIComponent(groupId)}/audit?limit=${String(limit)}`, signal)
+}
+
+/** Keyset-paginated AgentGroup audit history, newest first. */
+export async function loadAgentGroupAuditPage(groupId: string, query: {
+  readonly limit?: number
+  readonly cursor?: string | null
+} = {}, signal?: AbortSignal): Promise<AgentGroupAuditPageView> {
+  const params = new URLSearchParams()
+  if (query.limit !== undefined) params.set('limit', String(query.limit))
+  if (query.cursor !== undefined && query.cursor !== null && query.cursor !== '') params.set('cursor', query.cursor)
+  return await getResult<AgentGroupAuditPageView>(
+    `/v1/agent-groups/${encodeURIComponent(groupId)}/audit/page${params.size === 0 ? '' : `?${params.toString()}`}`,
+    signal,
+  )
 }
 
 export async function loadAgentGroupMembers(groupId: string, signal?: AbortSignal): Promise<readonly AgentGroupMemberView[]> {

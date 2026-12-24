@@ -315,6 +315,7 @@ export function mockPwaApiResponse(pathname) {
   else if (pathname === '/v1/tasks') body = wrapped([task])
   else if (pathname.startsWith('/v1/tasks/')) body = wrapped(taskDetail)
   else if (pathname === '/v1/communications') body = wrapped(messages)
+  else if (pathname === '/v1/communications/page') body = wrapped({ messages, hasMore: false, nextOffset: null })
   else if (pathname === '/v1/communications/deferred/status') body = wrapped({ state: 'running', activatedTotal: 1, expiredTotal: 0, waitingCount: 2, lastError: LONG })
   else if (pathname.startsWith('/v1/communications/')) body = wrapped({
     ...messages[0], schema: 1, idempotencyKey: LONG_ID, senderRole: 'worker', recipientRole: 'worker',
@@ -335,6 +336,14 @@ export function mockPwaApiResponse(pathname) {
   else if (pathname === '/v1/agent-groups') body = wrapped(agentGroups)
   else if (pathname === '/v1/agent-groups/memberships') body = wrapped(agentGroups.map(group => ({ group, members: groupMembers.filter(member => member.groupId === group.id) })))
   else if (/^\/v1\/agent-groups\/[^/]+\/members$/.test(pathname)) body = wrapped(groupMembers)
+  else if (/^\/v1\/agent-groups\/[^/]+\/audit\/page$/.test(pathname)) body = wrapped({
+    events: [{
+      eventId: `audit-${LONG_ID}`, type: 'team_tool.invoked', occurredAt: NOW, actorId: agentId,
+      toolName: LONG, ok: true, messageIds: [messages[0].id], taskIds: [taskId], error: LONG,
+    }],
+    nextCursor: null,
+    hasMore: false,
+  })
   else if (/^\/v1\/agent-groups\/[^/]+\/audit$/.test(pathname)) body = wrapped([{
     eventId: `audit-${LONG_ID}`, type: 'team_tool.invoked', occurredAt: NOW, actorId: agentId,
     toolName: LONG, ok: true, messageIds: [messages[0].id], taskIds: [taskId], error: LONG,

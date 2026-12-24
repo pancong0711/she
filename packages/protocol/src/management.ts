@@ -601,6 +601,14 @@ export interface CommunicationMessageView {
   readonly batchable?: boolean
 }
 
+/** Offset-paginated Communication Log read model for full history browsing. */
+export interface CommunicationPageView {
+  readonly messages: readonly CommunicationMessageView[]
+  readonly hasMore: boolean
+  /** Offset for the next (older) page, or null when no more rows remain. */
+  readonly nextOffset: number | null
+}
+
 /** Full Communication Log item for inbox / coordination message inspection. */
 export interface CommunicationMessageDetailView extends CommunicationMessageView {
   readonly schema: 1
@@ -907,6 +915,14 @@ export interface AgentGroupAuditEventView {
   readonly error?: string
   /** Per-Agent results for automatic shared-folder rebind reconciliation. */
   readonly pending?: readonly AgentGroupSharedFolderPendingView[]
+}
+
+/** Keyset-paginated AgentGroup audit history, newest first. */
+export interface AgentGroupAuditPageView {
+  readonly events: readonly AgentGroupAuditEventView[]
+  /** Cursor for the next (older) page, or null when no more events remain. */
+  readonly nextCursor: string | null
+  readonly hasMore: boolean
 }
 
 export interface AgentGroupSharedFolderPendingView {

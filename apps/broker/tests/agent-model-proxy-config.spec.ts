@@ -1111,4 +1111,38 @@ env_key = "OPENAI_API_KEY"
     expect(parsed.defaultModel).toBe('minimax/MiniMax-M4')
     expect(parsed.agents.default.features.delegation).toBe(false)
   })
+
+  it('removes empty SHE-managed containers when exiting proxy mode from a minimal user config', async () => {
+    const routeInput = {
+      endpoint: 'http://she-sandbox-model-proxy:8080/__she/routes/default/v1',
+      routes: [{
+        id: 'default',
+        provider: 'openai',
+        endpoint: 'http://she-sandbox-model-proxy:8080/__she/routes/default/v1',
+        allowedModels: ['gpt-test'],
+        apiProtocols: ['anthropic-messages', 'openai-responses', 'openai-chat'] as const,
+      }],
+    }
+    const proxy = {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      allowedModels: ['gpt-test'],
+    }
+    const cases: Array<{ readonly kind: string; readonly relativePath: string }> = [
+      { kind: 'qwen', relativePath: '.qwen/settings.json' },
+      { kind: 'pi', relativePath: '.pi/agent/models.json' },
+      { kind: 'claude-code', relativePath: '.claude/settings.json' },
+    ]
+    for (const item of cases) {
+      const root = await home()
+      const path = join(root, item.relativePath)
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, JSON.stringify({ theme: 'dark' }), 'utf8')
+      await configureAgentForModelProxy({ homeRoot: root, agentKind: item.kind, ...routeInput })
+      await cleanupAgentForModelProxy({ homeRoot: root, agentKind: item.kind, modelProxy: proxy })
+      const parsed = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+      expect(parsed, item.kind).toEqual({ theme: 'dark' })
+    }
+  })
 })

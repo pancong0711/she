@@ -6,6 +6,7 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   CommunicationMetricsView,
+  CommunicationPageView,
   DeferredCommunicationStatusView,
 } from '@she/protocol'
 import type { CommunicationMessage } from '@she/core'
@@ -20,6 +21,7 @@ export interface CommunicationListQueryView {
   readonly topicId?: string
   readonly state?: string
   readonly limit: number
+  readonly offset?: number
 }
 
 export interface CommunicationRouteHandlers {
@@ -53,24 +55,64 @@ export async function handleCommunicationRoutes(
     return true
   }
 
+  const offsetParam = url.searchParams.get('offset')
+  let offset = 0
+  if (offsetParam !== null) {
+    const parsed = Number(offsetParam)
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100_000) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'offset must be between 0 and 100000')))
+      return true
+    }
+    offset = parsed
+  }
+  const communicationFilters = (): Omit<CommunicationListQueryView, 'limit' | 'offset'> => {
+    const recipientAgentId = url.searchParams.get('recipientAgentId')?.trim() || undefined
+    const recipientGroupId = url.searchParams.get('recipientGroupId')?.trim() || undefined
+    const taskId = url.searchParams.get('taskId')?.trim() || undefined
+    const topicId = url.searchParams.get('topicId')?.trim() || undefined
+    const state = url.searchParams.get('state')?.trim() || undefined
+    return {
+      ...(recipientAgentId === undefined ? {} : { recipientAgentId }),
+      ...(recipientGroupId === undefined ? {} : { recipientGroupId }),
+      ...(taskId === undefined ? {} : { taskId }),
+      ...(topicId === undefined ? {} : { topicId }),
+      ...(state === undefined ? {} : { state }),
+    }
+  }
+
+  if (url.pathname === '/v1/communications/page') {
+    if (request.method !== 'GET') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    const limit = boundedLimit(url.searchParams.get('limit'), 100)
+    if (limit === undefined) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'limit must be between 1 and 500')))
+      return true
+    }
+    // Request one extra row to distinguish a full page from the final page
+    // without a separate COUNT query.
+    const rows = await handlers.list({ ...communicationFilters(), limit: limit + 1, offset })
+    const hasMore = rows.length > limit
+    const messages = hasMore ? rows.slice(0, limit) : rows
+    jsonWrite(response, 200, resultOk({
+      messages,
+      hasMore,
+      nextOffset: hasMore ? offset + limit : null,
+    } satisfies CommunicationPageView))
+    return true
+  }
+
   if (url.pathname === '/v1/communications' && request.method === 'GET') {
     const limit = boundedLimit(url.searchParams.get('limit'), 100)
     if (limit === undefined) {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', 'limit must be between 1 and 500')))
       return true
     }
-    const recipientAgentId = url.searchParams.get('recipientAgentId')?.trim() || undefined
-    const recipientGroupId = url.searchParams.get('recipientGroupId')?.trim() || undefined
-    const taskId = url.searchParams.get('taskId')?.trim() || undefined
-    const topicId = url.searchParams.get('topicId')?.trim() || undefined
-    const state = url.searchParams.get('state')?.trim() || undefined
     jsonWrite(response, 200, resultOk(await handlers.list({
+      ...communicationFilters(),
       limit,
-      ...(recipientAgentId === undefined ? {} : { recipientAgentId }),
-      ...(recipientGroupId === undefined ? {} : { recipientGroupId }),
-      ...(taskId === undefined ? {} : { taskId }),
-      ...(topicId === undefined ? {} : { topicId }),
-      ...(state === undefined ? {} : { state }),
+      offset,
     })))
     return true
   }

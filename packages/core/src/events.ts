@@ -614,6 +614,12 @@ export interface EventStore {
   listLatestByAggregate?(aggregateType: string, aggregateId: string, limit?: number): Promise<readonly StoredEvent<SheDomainEvent>[]>
   /** Keyset pagination for one aggregate, in sequence order. */
   listByAggregatePage?(aggregateType: string, aggregateId: string, cursor: string | null, limit?: number): Promise<EventPage>
+  /**
+   * Keyset pagination for one aggregate, newest first. `beforeCursor` is the
+   * oldest cursor already seen; the returned page contains events strictly
+   * older than it and `nextCursor` advances further into history.
+   */
+  listByAggregatePageDesc?(aggregateType: string, aggregateId: string, beforeCursor: string | null, limit?: number): Promise<EventPage>
   bounds(): Promise<EventStoreBounds>
   /** Remove events with sequence below the given sequence. Returns deleted count. */
   pruneBefore(sequence: number): Promise<number>
