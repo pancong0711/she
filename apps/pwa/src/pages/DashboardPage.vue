@@ -66,25 +66,49 @@ const readinessChecks = computed(() => readiness.value.checks.map(item => ({
 })))
 const readinessSource = computed(() => unifiedHealth.value === null ? 'local fallback' : `unified API · ${relativeTime(unifiedHealth.value.generatedAt)}`)
 
+function requestAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true
+}
+
 async function refreshOperationalSignals(signal?: AbortSignal): Promise<void> {
   if (operationsLoading.value) return
   operationsLoading.value = true
   operationsError.value = ''
-  const [healthResult, statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
-    loadOperationalHealth(signal),
-    loadModelProxyStatus(signal),
-    loadHostCredentials(signal),
-    loadModelProxyCapabilities(signal),
-  ])
-  unifiedHealth.value = healthResult.status === 'fulfilled' ? healthResult.value : null
-  modelProxyStatus.value = statusResult.status === 'fulfilled' ? statusResult.value : null
-  credentialCount.value = credentialResult.status === 'fulfilled' ? credentialResult.value.credentials.length : null
-  capabilityCount.value = capabilityResult.status === 'fulfilled' ? capabilityResult.value.length : null
-  const errors = [healthResult, statusResult, credentialResult, capabilityResult]
-    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-    .map(result => result.reason instanceof Error ? result.reason.message : String(result.reason))
-  if (errors.length > 0) operationsError.value = errors.join(' · ')
-  operationsLoading.value = false
+  try {
+    // The companion operational-health endpoint already aggregates control
+    // plane, broker, model proxy, credentials, capabilities, sandboxes,
+    // agents and tasks. Use it as the single poll; only fall back to the
+    // individual reads when that aggregate endpoint is unavailable.
+    try {
+      const health = await loadOperationalHealth(signal)
+      if (requestAborted(signal)) return
+      unifiedHealth.value = health
+      credentialCount.value = health.components.credentials.count
+      capabilityCount.value = health.components.capabilities.count
+      return
+    } catch (healthError) {
+      if (requestAborted(signal)) return
+      unifiedHealth.value = null
+      const [statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
+        loadModelProxyStatus(signal),
+        loadHostCredentials(signal),
+        loadModelProxyCapabilities(signal),
+      ])
+      if (requestAborted(signal)) return
+      modelProxyStatus.value = statusResult.status === 'fulfilled' ? statusResult.value : null
+      credentialCount.value = credentialResult.status === 'fulfilled' ? credentialResult.value.credentials.length : null
+      capabilityCount.value = capabilityResult.status === 'fulfilled' ? capabilityResult.value.length : null
+      const errors = [
+        healthError,
+        ...(statusResult.status === 'rejected' ? [statusResult.reason] : []),
+        ...(credentialResult.status === 'rejected' ? [credentialResult.reason] : []),
+        ...(capabilityResult.status === 'rejected' ? [capabilityResult.reason] : []),
+      ].map(error => error instanceof Error ? error.message : String(error))
+      operationsError.value = errors.join(' · ')
+    }
+  } finally {
+    operationsLoading.value = false
+  }
 }
 
 function openReadinessTarget(target: ReadinessTarget | undefined): void {

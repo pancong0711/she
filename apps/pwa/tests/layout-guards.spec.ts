@@ -117,6 +117,19 @@ describe('PWA layout guards', () => {
     expect(gateway).not.toContain('setInterval(')
   })
 
+  it('polls the unified operational-health aggregate and only fans out as an explicit fallback', () => {
+    const page = readFileSync(join(SRC, 'pages/DashboardPage.vue'), 'utf8')
+    const unified = page.indexOf('loadOperationalHealth(signal)')
+    const fallback = page.indexOf('unifiedHealth.value = null')
+    const proxyStatus = page.indexOf('loadModelProxyStatus(signal)')
+    expect(unified).toBeGreaterThan(-1)
+    expect(fallback).toBeGreaterThan(unified)
+    expect(proxyStatus).toBeGreaterThan(fallback)
+    expect(page).toContain('health.components.credentials.count')
+    expect(page).toContain('health.components.capabilities.count')
+    expect(page).toContain('createLivePoller({ task: refreshOperationalSignals, intervalMs: 30_000 })')
+  })
+
   it('loads Agents Team membership through one aggregate endpoint instead of group x member fan-out', () => {
     const page = readFileSync(join(SRC, 'pages/AgentsPage.vue'), 'utf8')
     expect(page).toContain('loadAgentGroupMemberships')
