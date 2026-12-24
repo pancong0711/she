@@ -1,4 +1,4 @@
-import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,14 +32,16 @@ async function setup(sharedTopology?: SharedTopologyRouteHandlers): Promise<stri
   return socketPath
 }
 
-async function jsonRequest(
+async function rawRequest(
   socketPath: string,
   method: 'GET' | 'POST',
   path: string,
   body?: unknown,
+  extraHeaders: Readonly<Record<string, string>> = {},
 ): Promise<{
   readonly status: number
-  readonly json: Record<string, unknown>
+  readonly headers: IncomingHttpHeaders
+  readonly text: string
 }> {
   const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
   const response = await new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
@@ -50,6 +52,7 @@ async function jsonRequest(
       headers: {
         accept: 'application/json',
         ...(payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(payload.byteLength) }),
+        ...extraHeaders,
       },
     }, resolvePromise)
     req.on('error', rejectPromise)
@@ -60,7 +63,24 @@ async function jsonRequest(
   for await (const chunk of response) chunks.push(Buffer.from(chunk))
   return {
     status: response.statusCode ?? 0,
-    json: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+    headers: response.headers,
+    text: Buffer.concat(chunks).toString('utf8'),
+  }
+}
+
+async function jsonRequest(
+  socketPath: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+): Promise<{
+  readonly status: number
+  readonly json: Record<string, unknown>
+}> {
+  const response = await rawRequest(socketPath, method, path, body)
+  return {
+    status: response.status,
+    json: JSON.parse(response.text) as Record<string, unknown>,
   }
 }
 
@@ -84,6 +104,46 @@ describe('shared topology route', () => {
     const response = await jsonRequest(socketPath, 'GET', '/v1/shared-topology')
     expect(response.status).toBe(200)
     expect(response.json).toEqual({ ok: true, value: topology })
+  })
+
+  it('revalidates stable GET reads with ETag and returns 304 on If-None-Match', async () => {
+    const socketPath = await setup({ get: async () => topology })
+    const first = await rawRequest(socketPath, 'GET', '/v1/shared-topology')
+    expect(first.status).toBe(200)
+    const etag = first.headers.etag
+    expect(typeof etag).toBe('string')
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]{20,}"$/)
+    expect(first.headers['cache-control']).toBe('private, no-cache')
+
+    const revalidated = await rawRequest(
+      socketPath,
+      'GET',
+      '/v1/shared-topology',
+      undefined,
+      { 'if-none-match': etag as string },
+    )
+    expect(revalidated.status).toBe(304)
+    expect(revalidated.text).toBe('')
+    expect(revalidated.headers.etag).toBe(etag)
+
+    const weak = await rawRequest(
+      socketPath,
+      'GET',
+      '/v1/shared-topology',
+      undefined,
+      { 'if-none-match': `W/${etag as string}` },
+    )
+    expect(weak.status).toBe(304)
+
+    const changed = await rawRequest(
+      socketPath,
+      'GET',
+      '/v1/shared-topology',
+      undefined,
+      { 'if-none-match': '"different-etag"' },
+    )
+    expect(changed.status).toBe(200)
+    expect(changed.text).toBe(first.text)
   })
 
   it('forwards cross-Team Coordinator share and revoke requests', async () => {

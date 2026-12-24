@@ -66,13 +66,14 @@ describe('companion cross-origin API', () => {
       headers: {
         origin: 'https://pancong0711.github.io',
         'access-control-request-method': 'GET',
-        'access-control-request-headers': 'accept,cache-control',
+        'access-control-request-headers': 'accept,cache-control,if-none-match',
         'access-control-request-private-network': 'true',
       },
     })
     expect(response.status).toBe(204)
     expect(response.headers.get('access-control-allow-origin')).toBe('https://pancong0711.github.io')
     expect(response.headers.get('access-control-allow-headers')).toContain('cache-control')
+    expect(response.headers.get('access-control-allow-headers')).toContain('if-none-match')
     expect(response.headers.get('access-control-allow-private-network')).toBe('true')
 
     for (const path of ['/v1/health', '/broker/v1/health']) {

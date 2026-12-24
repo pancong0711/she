@@ -15,6 +15,29 @@ describe('QueryCoordinator', () => {
     expect(coordinator.getStale('snapshot')).toBeUndefined()
   })
 
+  it('keeps an ETag validator across TTL expiry for conditional revalidation', () => {
+    let now = 1_000
+    const coordinator = new QueryCoordinator({ now: () => now })
+    coordinator.set('groups', [{ id: 'team-a' }], '"etag-v1"')
+    expect(coordinator.getEntry('groups')).toEqual({
+      value: [{ id: 'team-a' }],
+      etag: '"etag-v1"',
+    })
+    now = 6_001
+    expect(coordinator.getEntry('groups')).toBeUndefined()
+    expect(coordinator.getStaleEntry('groups')).toEqual({
+      value: [{ id: 'team-a' }],
+      etag: '"etag-v1"',
+    })
+    coordinator.set('groups', [{ id: 'team-a' }, { id: 'team-b' }], '"etag-v2"')
+    expect(coordinator.getStaleEntry('groups')).toEqual({
+      value: [{ id: 'team-a' }, { id: 'team-b' }],
+      etag: '"etag-v2"',
+    })
+    coordinator.invalidateAll()
+    expect(coordinator.getStaleEntry('groups')).toBeUndefined()
+  })
+
   it('evicts the oldest cache entries to keep browser memory bounded', () => {
     const coordinator = new QueryCoordinator({ ttlMs: 10_000, maxEntries: 2, now: () => 1_000 })
     coordinator.set('a', 1)

@@ -44,37 +44,84 @@ function companionNetworkError(error: unknown): Error {
   )
 }
 
-async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+interface FetchJsonResult<T> {
+  readonly notModified: boolean
+  readonly value?: T
+  readonly etag?: string
+}
+
+async function fetchJson<T>(path: string, signal?: AbortSignal, etag?: string): Promise<FetchJsonResult<T>> {
   let response: Response
   try {
     response = await fetch(`${apiBase()}${path}`, {
-      // `cache-control` is not a CORS-safelisted request header. Omitting it
-      // prevents an unnecessary cross-origin preflight on every read.
-      headers: { accept: 'application/json' },
+      // Only the validator is conditionally attached. `cache: no-store` keeps
+      // the browser out of the way so this module owns TTL and revalidation;
+      // companion CORS explicitly allows `if-none-match` and exposes `etag`.
+      headers: {
+        accept: 'application/json',
+        ...(etag === undefined || etag === '' ? {} : { 'if-none-match': etag }),
+      },
       cache: 'no-store',
       ...(signal === undefined ? {} : { signal }),
     })
   } catch (cause) {
     throw companionNetworkError(cause)
   }
+  if (response.status === 304) {
+    const responseEtag = response.headers.get('etag')?.trim()
+    return {
+      notModified: true,
+      ...(responseEtag !== undefined && responseEtag !== '' ? { etag: responseEtag } : etag === undefined ? {} : { etag }),
+    }
+  }
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`)
-  return await response.json() as T
+  const value = await response.json() as T
+  const responseEtag = response.headers.get('etag')?.trim()
+  return {
+    notModified: false,
+    value,
+    ...(responseEtag === undefined || responseEtag === '' ? {} : { etag: responseEtag }),
+  }
 }
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   // Signals are caller-specific, so they bypass shared in-flight requests.
-  if (signal !== undefined) return await fetchJson<T>(path, signal)
+  if (signal !== undefined) {
+    const fetched = await fetchJson<T>(path, signal)
+    if (fetched.notModified || fetched.value === undefined) {
+      throw new Error('HTTP 304 returned for an unconditional SHE read')
+    }
+    return fetched.value
+  }
   const base = apiBase()
   const key = `${base}${path}`
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await queryCoordinator.waitForMutations()
-    const cached = queryCoordinator.get<T>(key)
-    if (cached !== undefined) return cached
+    const fresh = queryCoordinator.getEntry<T>(key)
+    if (fresh !== undefined) return fresh.value
     const generation = queryCoordinator.version
+    const revalidate = queryCoordinator.getStaleEntry<T>(key)
     try {
-      const value = await getRequestDeduper.runAbortable(key, async requestSignal => await fetchJson<T>(path, requestSignal))
-      queryCoordinator.set(key, value)
-      return value
+      const fetched = await getRequestDeduper.runAbortable(
+        key,
+        async requestSignal => await fetchJson<T>(path, requestSignal, revalidate?.etag),
+      )
+      if (fetched.notModified) {
+        if (revalidate === undefined) throw new Error('HTTP 304 returned without a cached SHE response')
+        if (queryCoordinator.version !== generation) {
+          if (attempt === 0) continue
+          return revalidate.value
+        }
+        queryCoordinator.set(key, revalidate.value, fetched.etag ?? revalidate.etag)
+        return revalidate.value
+      }
+      if (fetched.value === undefined) throw new Error('SHE read returned an empty JSON response')
+      if (queryCoordinator.version !== generation) {
+        if (attempt === 0) continue
+        return fetched.value
+      }
+      queryCoordinator.set(key, fetched.value, fetched.etag)
+      return fetched.value
     } catch (error) {
       // A mutation invalidated/aborted this read. Wait for the mutation
       // barrier and retry once so callers receive post-mutation state.

@@ -9,6 +9,12 @@ interface CacheEntry {
   readonly value: unknown
   readonly generation: number
   readonly expiresAt: number
+  readonly etag?: string
+}
+
+export interface QueryCacheEntry<T> {
+  readonly value: T
+  readonly etag?: string
 }
 
 export interface QueryCacheOptions {
@@ -31,11 +37,11 @@ export class QueryCoordinator {
   constructor(options: QueryCacheOptions = {}) {
     this.ttlMs = Math.max(0, Math.trunc(options.ttlMs ?? 5_000))
     this.maxEntries = Math.max(1, Math.trunc(options.maxEntries ?? 300))
-    this.now = options.now ?? Date.now
+    this.now = options.now ?? (() => Date.now())
   }
 
-  /** Return a fresh cached value, or undefined when a network read is needed. */
-  get<T>(key: string): T | undefined {
+  /** Return a fresh cached value with its validator, or undefined when a network read is needed. */
+  getEntry<T>(key: string): QueryCacheEntry<T> | undefined {
     if (this.ttlMs === 0) return undefined
     const entry = this.cache.get(key)
     if (entry === undefined) return undefined
@@ -44,22 +50,37 @@ export class QueryCoordinator {
       return undefined
     }
     if (entry.expiresAt <= this.now()) return undefined
-    return entry.value as T
+    return {
+      value: entry.value as T,
+      ...(entry.etag === undefined ? {} : { etag: entry.etag }),
+    }
+  }
+
+  /** Return a fresh cached value, or undefined when a network read is needed. */
+  get<T>(key: string): T | undefined {
+    return this.getEntry<T>(key)?.value
   }
 
   /**
    * Return an expired value only when the cache generation is still current.
-   * Callers use this as a network-failure fallback; mutations clear the
-   * generation so stale pre-mutation data can never leak back.
+   * Callers use it for explicit ETag revalidation or as a network-failure
+   * fallback; mutations clear the generation so pre-mutation data cannot leak.
    */
-  getStale<T>(key: string): T | undefined {
+  getStaleEntry<T>(key: string): QueryCacheEntry<T> | undefined {
     if (this.ttlMs === 0) return undefined
     const entry = this.cache.get(key)
     if (entry === undefined || entry.generation !== this.generation) return undefined
-    return entry.value as T
+    return {
+      value: entry.value as T,
+      ...(entry.etag === undefined ? {} : { etag: entry.etag }),
+    }
   }
 
-  set<T>(key: string, value: T): void {
+  getStale<T>(key: string): T | undefined {
+    return this.getStaleEntry<T>(key)?.value
+  }
+
+  set<T>(key: string, value: T, etag?: string): void {
     if (this.ttlMs === 0) return
     // Refresh insertion order so eviction is approximate LRU for repeated keys.
     this.cache.delete(key)
@@ -67,6 +88,7 @@ export class QueryCoordinator {
       value,
       generation: this.generation,
       expiresAt: this.now() + this.ttlMs,
+      ...(etag === undefined || etag === '' ? {} : { etag }),
     })
     while (this.cache.size > this.maxEntries) {
       const oldest = this.cache.keys().next()

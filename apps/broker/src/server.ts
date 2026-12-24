@@ -1,6 +1,6 @@
 /** HTTP/JSON-over-Unix-socket server for the SHE sandbox broker. */
 
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -57,8 +57,65 @@ function resultErr(message: string, code: 'invalid_request' | 'not_found' | 'for
   }
 }
 
+/** Revalidatable broker reads; mutations, logs/exec and health stay no-store where volatile. */
+const CACHEABLE_GET_PREFIXES = [
+  '/v1/sandboxes',
+  '/v1/shared-resources',
+  '/v1/model-proxy/audit',
+] as const
+
+function requestPathname(request: IncomingMessage): string {
+  try {
+    return new URL(request.url ?? '/', 'http://broker.local').pathname
+  } catch {
+    return ''
+  }
+}
+
+function cacheableGet(request: IncomingMessage | undefined, status: number): boolean {
+  if (request === undefined || request.method !== 'GET' || status !== 200) return false
+  const pathname = requestPathname(request)
+  return CACHEABLE_GET_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))
+}
+
+function etagFor(body: string): string {
+  return `"${createHash('sha256').update(body).digest('base64url').slice(0, 32)}"`
+}
+
+function ifNoneMatchMatches(header: string | string[] | undefined, etag: string): boolean {
+  if (header === undefined) return false
+  const normalize = (value: string): string => value.trim().replace(/^W\//, '')
+  const target = normalize(etag)
+  return (Array.isArray(header) ? header : [header])
+    .flatMap(value => value.split(','))
+    .some(value => {
+      const token = value.trim()
+      return token === '*' || normalize(token) === target
+    })
+}
+
 function jsonWrite(response: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload)
+  const request = (response as ServerResponse & { readonly req?: IncomingMessage }).req
+  if (cacheableGet(request, status)) {
+    const etag = etagFor(body)
+    if (ifNoneMatchMatches(request?.headers['if-none-match'], etag)) {
+      response.writeHead(304, {
+        etag,
+        'cache-control': 'private, no-cache',
+      })
+      response.end()
+      return
+    }
+    response.writeHead(status, {
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+      'cache-control': 'private, no-cache',
+      etag,
+    })
+    response.end(body)
+    return
+  }
   response.writeHead(status, {
     'content-type': 'application/json',
     'content-length': Buffer.byteLength(body),

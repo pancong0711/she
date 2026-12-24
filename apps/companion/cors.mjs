@@ -5,6 +5,7 @@ export const CORS_ALLOWED_REQUEST_HEADERS = [
   'content-type',
   'accept',
   'cache-control',
+  'if-none-match',
   'pragma',
   'x-she-local-action',
   'x-she-pairing-token',
@@ -14,6 +15,7 @@ export const CORS_EXPOSED_RESPONSE_HEADERS = [
   'content-type',
   'content-length',
   'content-disposition',
+  'etag',
 ].join(', ')
 
 /**

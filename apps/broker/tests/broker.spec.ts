@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -359,6 +360,31 @@ async function listenModelProxySocket(path: string): Promise<void> {
     server.listen(path, () => resolve())
   })
   cleanup.push(async () => new Promise<void>(resolve => server.close(() => resolve())))
+}
+
+
+async function rawBrokerGet(
+  socketPath: string,
+  path: string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<{ readonly status: number; readonly headers: IncomingHttpHeaders; readonly text: string }> {
+  const response = await new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
+    const req = httpRequest({
+      socketPath,
+      path,
+      method: 'GET',
+      headers: { accept: 'application/json', ...headers },
+    }, resolvePromise)
+    req.on('error', rejectPromise)
+    req.end()
+  })
+  const chunks: Buffer[] = []
+  for await (const chunk of response) chunks.push(Buffer.from(chunk))
+  return {
+    status: response.statusCode ?? 0,
+    headers: response.headers,
+    text: Buffer.concat(chunks).toString('utf8'),
+  }
 }
 
 afterEach(async () => {
@@ -1773,6 +1799,40 @@ describe('sandbox broker service', () => {
     await expect(service.create(sandboxSpec('sbx-offline', {
       agentRuntime: { kind: 'opencode', containerPort: 4096 },
     }))).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('serves broker lists with ETag/If-None-Match revalidation', async () => {
+    const { dir, service } = await harness()
+    await service.create(sandboxSpec('sbx-etag'))
+    const socketPath = join(dir, 'broker-etag.sock')
+    const server = new BrokerServer({ socketPath, service, brokerVersion: '0.1.0' })
+    await server.start()
+    cleanup.push(async () => server.close())
+
+    const first = await rawBrokerGet(socketPath, '/v1/sandboxes')
+    expect(first.status).toBe(200)
+    const etag = first.headers.etag
+    expect(typeof etag).toBe('string')
+    expect(first.headers['cache-control']).toBe('private, no-cache')
+    expect(JSON.parse(first.text)).toMatchObject({ ok: true, value: [{ name: 'sbx-etag' }] })
+
+    const revalidated = await rawBrokerGet(socketPath, '/v1/sandboxes', {
+      'if-none-match': etag as string,
+    })
+    expect(revalidated.status).toBe(304)
+    expect(revalidated.text).toBe('')
+    expect(revalidated.headers.etag).toBe(etag)
+
+    await service.create(sandboxSpec('sbx-etag-2'))
+    const changed = await rawBrokerGet(socketPath, '/v1/sandboxes', {
+      'if-none-match': etag as string,
+    })
+    expect(changed.status).toBe(200)
+    expect(changed.headers.etag).not.toBe(etag)
+    expect(JSON.parse(changed.text)).toMatchObject({
+      ok: true,
+      value: [{ name: 'sbx-etag' }, { name: 'sbx-etag-2' }],
+    })
   })
 
   it('routes allowed messages through inbox/outbox and rejects escapes', async () => {
