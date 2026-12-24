@@ -119,6 +119,12 @@ const sandboxRecreateDraft = ref({
   memoryMb: '',
   pids: '',
   teamToolsPolicy: '' as '' | 'none' | 'worker' | 'coordinator',
+  modelProxyEnabled: false,
+  modelProxyCredentialIds: [] as string[],
+  modelProxyMaxRequests: 0,
+  modelProxyMaxTotalTokens: 0,
+  modelProxyMaxEstimatedCostUsd: 0,
+  modelProxyAutoConfigureAgent: true,
   refreshSharedMounts: false,
   startAfterApply: true,
   busyPolicy: 'skip' as 'skip' | 'wait' | 'force',
@@ -226,6 +232,10 @@ const selectedSandboxConvertCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxConvertDraft.value.credentialId))
 const selectedSandboxConvertCredentials = computed(() =>
   sandboxConvertDraft.value.credentialIds
+    .map(id => sandboxHostCredentials.value.find(item => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined))
+const selectedSandboxRecreateCredentials = computed(() =>
+  sandboxRecreateDraft.value.modelProxyCredentialIds
     .map(id => sandboxHostCredentials.value.find(item => item.id === id))
     .filter((item): item is NonNullable<typeof item> => item !== undefined))
 
@@ -391,6 +401,8 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
 function openSandboxRecreate(sandbox: SandboxView): void {
   if (sandboxBatchRunning.value) return
   const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  const currentProxyCredentialIds = sandbox.modelProxy?.routes?.map(route => route.credentialId)
+    ?? (sandbox.modelProxy?.credentialId === undefined ? [] : [sandbox.modelProxy.credentialId])
   sandboxRecreateTarget.value = sandbox.name
   sandboxRecreateError.value = ''
   sandboxRecreateDraft.value = {
@@ -401,6 +413,13 @@ function openSandboxRecreate(sandbox: SandboxView): void {
     memoryMb: '',
     pids: '',
     teamToolsPolicy: sandbox.agentRuntime?.teamToolsPolicy ?? '',
+    modelProxyEnabled: false,
+    modelProxyCredentialIds: currentProxyCredentialIds.filter(id =>
+      sandboxHostCredentials.value.some(credential => credential.id === id)),
+    modelProxyMaxRequests: 0,
+    modelProxyMaxTotalTokens: 0,
+    modelProxyMaxEstimatedCostUsd: 0,
+    modelProxyAutoConfigureAgent: true,
     refreshSharedMounts: false,
     startAfterApply: true,
     busyPolicy: 'skip',
@@ -418,6 +437,29 @@ function parseOptionalResource(value: string, label: string, integer: boolean): 
   return number
 }
 
+function toggleSandboxRecreateModelProxyCredential(id: string, checked: boolean): void {
+  const current = sandboxRecreateDraft.value.modelProxyCredentialIds
+  sandboxRecreateDraft.value.modelProxyCredentialIds = checked
+    ? [...new Set([...current, id])]
+    : current.filter(item => item !== id)
+}
+
+function buildSandboxRecreateModelProxySpec(sandbox: SandboxView): NonNullable<SandboxSpec['modelProxy']> {
+  const form = sandboxRecreateDraft.value
+  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  const compatibility = recipeModelProxyCompatibility(recipe)
+  return buildCreateModelProxySpec({
+    credentials: selectedSandboxRecreateCredentials.value,
+    legacyCredentialId: '',
+    hostCredentials: sandboxHostCredentials.value,
+    maxRequests: form.modelProxyMaxRequests,
+    maxTotalTokens: form.modelProxyMaxTotalTokens,
+    maxEstimatedCostUsd: form.modelProxyMaxEstimatedCostUsd,
+    autoConfigureAgent: form.modelProxyAutoConfigureAgent,
+    ...(compatibility === undefined ? {} : { compatibility }),
+  })
+}
+
 async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
   if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value || sandboxRecreating.value) return
   const draft = sandboxRecreateDraft.value
@@ -430,7 +472,24 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
     sandboxRecreateError.value = 'busyPolicy=force 需要勾选强制中断确认。'
     return
   }
-  const warning = `应用设置并重建 ${sandbox.name} 的容器？home/cache/inbox/outbox/workspace 与 capability/credential 分配都会保留；运行中的容器会先停止，失败时按 M1 事务回滚。`
+  let nextModelProxy: NonNullable<SandboxSpec['modelProxy']> | undefined
+  if (draft.modelProxyEnabled) {
+    if (sandbox.networkMode !== 'model-proxy' && sandbox.networkMode !== 'egress-proxy') {
+      sandboxRecreateError.value = '当前 sandbox 不在 model-proxy / egress-proxy 网络模式族，不能在此更新 Model Proxy；请先走网络迁移。'
+      return
+    }
+    try {
+      nextModelProxy = buildSandboxRecreateModelProxySpec(sandbox)
+    } catch (cause) {
+      sandboxRecreateError.value = cause instanceof Error ? cause.message : String(cause)
+      return
+    }
+  }
+  const warning = `应用设置并重建 ${sandbox.name} 的容器？home/cache/inbox/outbox/workspace 保留；`
+    + `运行中的容器会先停止，失败时按 M1 事务回滚。`
+    + (nextModelProxy === undefined
+      ? 'model-proxy 配置保持不变。'
+      : 'Model Proxy 路由会先签发新 capability 并更新 Agent 非 secret 配置，仅在新容器启动成功后撤销旧 capability；失败会恢复旧配置与旧 capability。')
   if (!window.confirm(warning)) return
   sandboxRecreating.value = true
   sandboxLifecycleBusy.value = `recreate:${sandbox.name}`
@@ -455,6 +514,7 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
         ...(expectedBinary === '' ? {} : { expectedBinary }),
         ...(Object.keys(resources).length === 0 ? {} : { resources }),
         ...(draft.teamToolsPolicy === '' ? {} : { agentRuntime: { teamToolsPolicy: draft.teamToolsPolicy } }),
+        ...(nextModelProxy === undefined ? {} : { modelProxy: nextModelProxy }),
         ...(expectedImageId === '' ? {} : {
           agentImage: {
             expectedImageId,
@@ -1916,6 +1976,53 @@ onBeforeUnmount(() => {
                       <option value="force">force · 强制中断（需确认）</option>
                     </select>
                   </label>
+                </div>
+                <div
+                  v-if="sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy'"
+                  class="wide-label"
+                >
+                  <strong>Model Proxy 配置（同网络模式族）</strong>
+                  <p class="muted small-note">
+                    仅更新 provider / credential / upstream / route / quota，不切换 networkMode。
+                    保存时先签发新 capability，再更新 sidecar 文件与 Agent 非 secret 配置；仅在新容器启动成功后撤销旧 capability，失败自动回滚。
+                  </p>
+                  <p v-if="sandbox.modelProxy?.routes?.length" class="muted small-note">
+                    当前路由：
+                    {{ sandbox.modelProxy.routes.map(route => `${route.id} · ${route.provider}/${route.credentialId}`).join('；') }}
+                  </p>
+                  <label class="check-row">
+                    <input v-model="sandboxRecreateDraft.modelProxyEnabled" type="checkbox" />
+                    更新 Model Proxy Provider Routes（不勾选保持当前配置）
+                  </label>
+                  <template v-if="sandboxRecreateDraft.modelProxyEnabled">
+                    <p v-if="sandboxHostCredentials.length === 0" class="muted small-note">
+                      没有宿主 credential，请先到 Model Access 保存 API Key 与 Base URL / 模型目录。
+                    </p>
+                    <label v-for="credential in sandboxHostCredentials" :key="credential.id" class="check-row">
+                      <input
+                        type="checkbox"
+                        :checked="sandboxRecreateDraft.modelProxyCredentialIds.includes(credential.id)"
+                        @change="toggleSandboxRecreateModelProxyCredential(credential.id, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span>
+                        <b>{{ credential.id }}</b> — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
+                        <small class="muted small-note">
+                          {{ credential.modelRoute?.models?.length ?? 0 }} catalog models ·
+                          {{ credential.modelRoute?.allowedModels?.length ?? 0 }} allowed
+                          <template v-if="!credential.modelRoute?.baseUrl"> · 缺少 Base URL</template>
+                        </small>
+                      </span>
+                    </label>
+                    <div class="settings-grid">
+                      <label>Max requests（0 = 不限制）<input v-model.number="sandboxRecreateDraft.modelProxyMaxRequests" type="number" min="0" /></label>
+                      <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxRecreateDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
+                      <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxRecreateDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
+                    </div>
+                    <label class="check-row">
+                      <input v-model="sandboxRecreateDraft.modelProxyAutoConfigureAgent" type="checkbox" />
+                      自动写入 Agent 非 secret provider 配置（失败/不改写时保留旧配置）
+                    </label>
+                  </template>
                 </div>
                 <label class="check-row"><input v-model="sandboxRecreateDraft.refreshSharedMounts" type="checkbox" /> 按 Team/Workspace 当前关系重算共享挂载</label>
                 <label class="check-row"><input v-model="sandboxRecreateDraft.startAfterApply" type="checkbox" /> 应用成功后启动 sandbox</label>
