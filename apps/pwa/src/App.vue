@@ -28,6 +28,7 @@ const SetupPage = defineAsyncComponent(() => import('./pages/SetupPage.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./pages/SettingsPage.vue'))
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
 import { NAV_GROUPS, ROUTE_TABS, TAB_LABELS, type Tab } from './navigation'
+import { createLivePoller, type LivePoller } from './live-poll'
 import type {
   AgentInstanceView,
   CoreStatus,
@@ -50,6 +51,7 @@ import {
   loadAgentRegistry,
   loadCompanionHealth,
   loadCoreStatus,
+  loadGatewayHealth,
   loadSandboxes,
   loadSnapshot,
   loadTopics,
@@ -91,7 +93,9 @@ const jobEvents = ref<JobEvent[]>([])
 const jobRunning = ref(false)
 const jobError = ref('')
 const jobKind = ref('')
-let timer: ReturnType<typeof setInterval> | undefined
+let globalPoller: LivePoller | undefined
+let dashboardPoller: LivePoller | undefined
+let schedulesPoller: LivePoller | undefined
 
 const iconUrl = `${import.meta.env.BASE_URL}icons/she.svg`
 const online = computed(() => health.value?.status === 'ok')
@@ -102,68 +106,125 @@ const remoteConnectionIssue = computed(() => remoteMode && !companionOnline.valu
   ? (companionError.value || 'companion 尚未连接。请确认本机 companion 正在运行，并允许浏览器访问本地网络。')
   : '')
 
-async function refreshLive(): Promise<void> {
-  if (loading.value) return
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-  const jobs: Promise<void>[] = [
-    loadSnapshot().then(result => {
-      health.value = result.health
-      snapshot.value = result.snapshot
-      error.value = ''
-    }).catch(cause => {
-      health.value = null
-      snapshot.value = null
-      error.value = cause instanceof Error ? cause.message : String(cause)
-    }),
-  ]
-  if (['dashboard', 'topics', 'tasks', 'schedules'].includes(active.value)) {
-    jobs.push(loadTopics().then(result => {
-      topics.value = result
-      topicsError.value = ''
-    }).catch(cause => {
-      topics.value = []
-      topicsError.value = cause instanceof Error ? cause.message : String(cause)
-    }))
+async function refreshGlobalHealth(signal?: AbortSignal): Promise<void> {
+  const [healthResult, companionResult] = await Promise.allSettled([
+    loadGatewayHealth(signal),
+    remoteMode ? loadCompanionHealth(signal) : Promise.resolve(undefined),
+  ])
+  if (healthResult.status === 'fulfilled') {
+    health.value = healthResult.value
+    error.value = ''
+  } else {
+    health.value = null
+    error.value = healthResult.reason instanceof Error ? healthResult.reason.message : String(healthResult.reason)
   }
-  if (active.value === 'dashboard') {
-    jobs.push(loadSandboxes().then(result => {
-      brokerHealth.value = result.health
-      sandboxes.value = result.sandboxes
-    }).catch(() => {
-      brokerHealth.value = null
-      sandboxes.value = []
-    }))
+  if (companionResult.status === 'fulfilled' && companionResult.value !== undefined) {
+    companion.value = companionResult.value
+    companionError.value = ''
+  } else if (companionResult.status === 'rejected') {
+    companion.value = null
+    companionError.value = companionResult.reason instanceof Error ? companionResult.reason.message : String(companionResult.reason)
   }
-  if (active.value === 'schedules') {
-    jobs.push(loadAgentRegistry().then(result => { agentRegistry.value = result }).catch(() => { agentRegistry.value = [] }))
-  }
-  await Promise.allSettled(jobs)
 }
 
-async function refresh(): Promise<void> {
-  loading.value = true
-  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, agentRegistryResult] = await Promise.allSettled([
-    loadSnapshot(),
-    loadTopics(),
-    loadSandboxes(),
-    loadCompanionHealth(),
-    loadCoreStatus(),
-    loadAgentRegistry(),
+async function refreshDashboardData(signal?: AbortSignal): Promise<void> {
+  if (active.value !== 'dashboard') return
+  const [snapshotResult, topicsResult, sandboxResult, agentResult] = await Promise.allSettled([
+    loadSnapshot(signal),
+    loadTopics(signal),
+    loadSandboxes(signal),
+    loadAgentRegistry(signal),
   ])
+  // A route switch while these reads were in flight must never overwrite the
+  // new page's data surface.
+  if (active.value !== 'dashboard') return
   if (snapshotResult.status === 'fulfilled') {
     health.value = snapshotResult.value.health
     snapshot.value = snapshotResult.value.snapshot
     error.value = ''
   } else {
-    health.value = null
-    snapshot.value = null
     error.value = snapshotResult.reason instanceof Error ? snapshotResult.reason.message : String(snapshotResult.reason)
   }
   if (topicsResult.status === 'fulfilled') {
     topics.value = topicsResult.value
     topicsError.value = ''
   } else {
-    topics.value = []
+    topicsError.value = topicsResult.reason instanceof Error ? topicsResult.reason.message : String(topicsResult.reason)
+  }
+  if (sandboxResult.status === 'fulfilled') {
+    brokerHealth.value = sandboxResult.value.health
+    sandboxes.value = sandboxResult.value.sandboxes
+  } else {
+    brokerHealth.value = null
+    sandboxes.value = []
+  }
+  if (agentResult.status === 'fulfilled') agentRegistry.value = agentResult.value
+}
+
+async function refreshScheduleReferences(signal?: AbortSignal): Promise<void> {
+  if (active.value !== 'schedules') return
+  const [topicsResult, agentResult] = await Promise.allSettled([
+    loadTopics(signal),
+    loadAgentRegistry(signal),
+  ])
+  if (active.value !== 'schedules') return
+  if (topicsResult.status === 'fulfilled') {
+    topics.value = topicsResult.value
+    topicsError.value = ''
+  } else {
+    topicsError.value = topicsResult.reason instanceof Error ? topicsResult.reason.message : String(topicsResult.reason)
+  }
+  if (agentResult.status === 'fulfilled') agentRegistry.value = agentResult.value
+}
+
+function syncPagePollers(tab: Tab, refreshImmediately: boolean): void {
+  if (tab === 'dashboard') {
+    dashboardPoller ??= createLivePoller({ task: refreshDashboardData, intervalMs: 15_000 })
+    if (!dashboardPoller.running) dashboardPoller.start()
+    if (refreshImmediately) void dashboardPoller.refreshNow()
+  } else {
+    dashboardPoller?.stop()
+  }
+  if (tab === 'schedules') {
+    schedulesPoller ??= createLivePoller({ task: refreshScheduleReferences, intervalMs: 20_000 })
+    if (!schedulesPoller.running) schedulesPoller.start()
+    if (refreshImmediately) void schedulesPoller.refreshNow()
+  } else {
+    schedulesPoller?.stop()
+  }
+}
+
+async function refresh(): Promise<void> {
+  loading.value = true
+  const wantsSnapshot = active.value === 'dashboard'
+  const wantsReferences = active.value === 'dashboard' || active.value === 'schedules'
+  const [healthResult, snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, agentRegistryResult] = await Promise.allSettled([
+    loadGatewayHealth(),
+    wantsSnapshot ? loadSnapshot() : Promise.resolve(undefined),
+    wantsReferences ? loadTopics() : Promise.resolve(undefined),
+    loadSandboxes(),
+    loadCompanionHealth(),
+    loadCoreStatus(),
+    wantsReferences ? loadAgentRegistry() : Promise.resolve(undefined),
+  ])
+  if (healthResult.status === 'fulfilled') {
+    health.value = healthResult.value
+    error.value = ''
+  } else {
+    health.value = null
+    error.value = healthResult.reason instanceof Error ? healthResult.reason.message : String(healthResult.reason)
+  }
+  if (snapshotResult.status === 'fulfilled' && snapshotResult.value !== undefined) {
+    snapshot.value = snapshotResult.value.snapshot
+    health.value = snapshotResult.value.health
+  } else if (snapshotResult.status === 'rejected') {
+    snapshot.value = null
+    error.value = snapshotResult.reason instanceof Error ? snapshotResult.reason.message : String(snapshotResult.reason)
+  }
+  if (topicsResult.status === 'fulfilled' && topicsResult.value !== undefined) {
+    topics.value = topicsResult.value
+    topicsError.value = ''
+  } else if (topicsResult.status === 'rejected') {
     topicsError.value = topicsResult.reason instanceof Error ? topicsResult.reason.message : String(topicsResult.reason)
   }
   if (sandboxResult.status === 'fulfilled') {
@@ -185,9 +246,9 @@ async function refresh(): Promise<void> {
   } else {
     coreStatus.value = null
   }
-  if (agentRegistryResult.status === 'fulfilled') {
+  if (agentRegistryResult.status === 'fulfilled' && agentRegistryResult.value !== undefined) {
     agentRegistry.value = agentRegistryResult.value
-  } else {
+  } else if (agentRegistryResult.status === 'rejected') {
     agentRegistry.value = []
   }
   loading.value = false
@@ -261,10 +322,6 @@ function navigateTo(tab: Tab, id?: string): void {
   setRouteHash(tab, id)
 }
 
-function handleVisibilityChange(): void {
-  if (document.visibilityState === 'visible') void refreshLive()
-}
-
 function handleHistoryNavigation(): void {
   applyHashRoute()
 }
@@ -289,6 +346,7 @@ function applyHashRoute(): void {
 watch(active, tab => {
   const route = parseHashRoute()
   if (route?.tab !== tab) setRouteHash(tab)
+  syncPagePollers(tab, true)
 })
 
 function closeTaskDetail(): void {
@@ -397,14 +455,18 @@ onMounted(() => {
   // Deep links must select the target page before slow status panels load.
   applyHashRoute()
   void refresh()
-  timer = setInterval(() => void refreshLive(), 5000)
-  document.addEventListener('visibilitychange', handleVisibilityChange)
+  // Global poll is health-only. The 500-row snapshot is fetched exclusively
+  // by the Dashboard poller, never by every tab.
+  globalPoller = createLivePoller({ task: refreshGlobalHealth, intervalMs: 20_000 })
+  globalPoller.start()
+  syncPagePollers(active.value, false)
   window.addEventListener('popstate', handleHistoryNavigation)
   window.addEventListener('hashchange', handleHistoryNavigation)
 })
 onBeforeUnmount(() => {
-  if (timer !== undefined) clearInterval(timer)
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  globalPoller?.stop()
+  dashboardPoller?.stop()
+  schedulesPoller?.stop()
   window.removeEventListener('popstate', handleHistoryNavigation)
   window.removeEventListener('hashchange', handleHistoryNavigation)
 })

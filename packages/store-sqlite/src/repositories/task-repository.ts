@@ -209,6 +209,30 @@ export class SqliteTaskRepository implements TaskRepository {
   
     })}
 
+  async summarizeStatusCounts(): Promise<{
+    readonly total: number
+    readonly running: number
+    readonly failed: number
+    readonly needsAttention: number
+  }> {
+    return await this.executor.read(async () => {
+      const row = this.db.prepare(`
+        SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN status IN ('dispatching', 'submitted', 'running') THEN 1 ELSE 0 END), 0) AS running,
+          COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+          COALESCE(SUM(CASE WHEN status = 'needs_attention' THEN 1 ELSE 0 END), 0) AS needs_attention
+        FROM tasks
+      `).get() as { total: number; running: number; failed: number; needs_attention: number } | undefined
+      return {
+        total: Number(row?.total ?? 0),
+        running: Number(row?.running ?? 0),
+        failed: Number(row?.failed ?? 0),
+        needsAttention: Number(row?.needs_attention ?? 0),
+      }
+    })
+  }
+
   async summarizeByTopic(): Promise<readonly { topicId: string; total: number; running: number }[]> {
     return await this.executor.read(async () => {
     const rows = this.db.prepare(`

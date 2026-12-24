@@ -659,6 +659,23 @@ export class InMemoryTaskRepository implements TaskRepository {
       .slice(query.offset, query.offset + query.limit)
   }
 
+  async summarizeStatusCounts(): Promise<{
+    readonly total: number
+    readonly running: number
+    readonly failed: number
+    readonly needsAttention: number
+  }> {
+    let running = 0
+    let failed = 0
+    let needsAttention = 0
+    for (const task of this.tasks.values()) {
+      if (task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running') running += 1
+      else if (task.status === 'failed') failed += 1
+      else if (task.status === 'needs_attention') needsAttention += 1
+    }
+    return { total: this.tasks.size, running, failed, needsAttention }
+  }
+
   async summarizeByTopic(): Promise<readonly { topicId: string; total: number; running: number }[]> {
     const running = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
     const grouped = new Map<string, { total: number; running: number }>()

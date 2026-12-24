@@ -79,6 +79,10 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
       // A mutation invalidated/aborted this read. Wait for the mutation
       // barrier and retry once so callers receive post-mutation state.
       if (attempt === 0 && queryCoordinator.version !== generation) continue
+      // Keep the page usable during transient control-plane/companion blips:
+      // fall back to the last same-generation read instead of blanking the UI.
+      const stale = queryCoordinator.getStale<T>(key)
+      if (stale !== undefined) return stale
       throw error
     }
   }

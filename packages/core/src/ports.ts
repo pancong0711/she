@@ -220,6 +220,13 @@ export interface TaskRepository {
   listAll(): Promise<readonly Task[]>
   /** Bounded newest-first task query used by API/page read models. */
   listPage(query: TaskListQuery): Promise<readonly Task[]>
+  /** Optional aggregate for bounded dashboard snapshots. */
+  summarizeStatusCounts?(): Promise<{
+    readonly total: number
+    readonly running: number
+    readonly failed: number
+    readonly needsAttention: number
+  }>
   summarizeByTopic(): Promise<readonly TopicTaskSummary[]>
   summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
   /** Number of dispatching/submitted/running tasks for one Agent. */

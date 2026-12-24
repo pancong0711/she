@@ -13,6 +13,7 @@ import {
   updateAgentRegistration,
 } from '../api'
 import { relativeTime } from '../format'
+import { createLivePoller, type LivePoller } from '../live-poll'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
 import AgentCapabilityMatrix from '../components/AgentCapabilityMatrix.vue'
 
@@ -63,6 +64,7 @@ async function refresh(): Promise<void> {
     registry.value = []
     registryError.value = registryResult.reason instanceof Error ? registryResult.reason.message : String(registryResult.reason)
   }
+  await refreshTeamMembership()
   busy.value = ''
 }
 
@@ -89,11 +91,12 @@ async function refreshTeamMembership(): Promise<void> {
   }
 }
 
-async function refreshRegistry(): Promise<void> {
+async function refreshRegistry(signal?: AbortSignal): Promise<void> {
   try {
-    registry.value = await loadAgentRegistry()
+    // Poll only the registry; Team membership is refreshed on manual refresh
+    // to avoid a group x member N+1 fan-out on every background tick.
+    registry.value = await loadAgentRegistry(signal)
     registryError.value = ''
-    await refreshTeamMembership()
   } catch (cause) {
     registryError.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -231,7 +234,7 @@ function closeDiagnostics(): void {
   emit('closeAgent')
 }
 
-let registryTimer: ReturnType<typeof setInterval> | undefined
+let registryPoller: LivePoller | undefined
 
 onMounted(() => {
   void refresh().then(() => {
@@ -240,12 +243,16 @@ onMounted(() => {
       if (agent !== undefined) void openDiagnostics(agent)
     }
   })
-  registryTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && busy.value === '') void refreshRegistry()
-  }, 30_000)
+  registryPoller = createLivePoller({
+    intervalMs: 45_000,
+    task: async signal => {
+      if (busy.value === '') await refreshRegistry(signal)
+    },
+  })
+  registryPoller.start()
 })
 onBeforeUnmount(() => {
-  if (registryTimer !== undefined) clearInterval(registryTimer)
+  registryPoller?.stop()
 })
 
 watch(() => props.initialAgentId, agentId => {

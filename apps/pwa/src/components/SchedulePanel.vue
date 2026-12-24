@@ -12,6 +12,7 @@ import {
   runScheduleNow,
 } from '../api'
 import { agentReferenceForId } from '../agent-identity'
+import { createLivePoller, type LivePoller } from '../live-poll'
 
 const props = defineProps<{
   readonly topics: readonly TopicSummaryView[]
@@ -35,7 +36,7 @@ const busy = ref('')
 const error = ref('')
 const message = ref('')
 const formOpen = ref(false)
-let liveTimer: ReturnType<typeof setInterval> | undefined
+let livePoller: LivePoller | undefined
 
 const draft = ref({
   workspaceId: '',
@@ -79,15 +80,15 @@ async function refresh(): Promise<void> {
   }
 }
 
-async function refreshLive(): Promise<void> {
-  if (document.visibilityState === 'hidden' || busy.value !== '') return
+async function refreshLive(signal?: AbortSignal): Promise<void> {
+  if (busy.value !== '') return
   try {
     schedules.value = await loadSchedules({
       ...(filterWorkspaceId.value === '' ? {} : { workspaceId: filterWorkspaceId.value }),
       ...(filterTeamGroupId.value === '' ? {} : { teamGroupId: filterTeamGroupId.value }),
       limit: 200,
-    })
-    if (selected.value !== null) selected.value = await loadSchedule(selected.value.schedule.id)
+    }, signal)
+    if (selected.value !== null) selected.value = await loadSchedule(selected.value.schedule.id, signal)
   } catch {
     // Keep the last successful snapshot; the manual refresh path reports errors.
   }
@@ -217,11 +218,12 @@ onMounted(() => {
     await refresh()
     if (props.initialScheduleId !== undefined && props.initialScheduleId !== '') await openDetail(props.initialScheduleId)
   })()
-  liveTimer = setInterval(() => void refreshLive(), 5_000)
+  livePoller = createLivePoller({ task: refreshLive, intervalMs: 15_000 })
+  livePoller.start()
 })
 
 onBeforeUnmount(() => {
-  if (liveTimer !== undefined) clearInterval(liveTimer)
+  livePoller?.stop()
 })
 
 watch([filterWorkspaceId, filterTeamGroupId], () => { void refresh() })

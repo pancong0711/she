@@ -82,6 +82,48 @@ describe('PWA layout guards', () => {
     expect(css).toMatch(/\.support-table\s*\{[^}]*min-width:/)
   })
 
+  it('keeps the shell responsive by avoiding global blur and overlapping snapshot polling', () => {
+    const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    expect(css).not.toContain('backdrop-filter: blur(')
+    const app = readFileSync(join(SRC, 'App.vue'), 'utf8')
+    expect(app).not.toMatch(/setInterval\(/)
+    expect(app).not.toContain('refreshLive')
+    // The snapshot is gated to the dashboard poller, not the global health loop.
+    expect(app).toContain('wantsSnapshot = active.value === \'dashboard\'')
+    expect(app).toContain('createLivePoller')
+  })
+
+  it('bounds Chat streaming work and uses direct message references with throttled deltas', () => {
+    const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
+    expect(chat).toContain('new Map<string, ChatMessage>()')
+    expect(chat).toContain('DELTA_FLUSH_MS = 50')
+    expect(chat).toContain('MAX_SEEN_EVENTS = 10_000')
+    expect(chat).toContain('MAX_CHAT_MESSAGES = 1_000')
+    expect(chat).not.toContain('messages.value.find(item => item.id === id)')
+    expect(chat).not.toContain('messages.value.map(message =>')
+  })
+
+  it('stops automatic N+1 sandbox health fan-out and uses recursive pollers', () => {
+    const sandboxes = readFileSync(join(SRC, 'pages/SandboxesPage.vue'), 'utf8')
+    expect(sandboxes).not.toContain('modelProxyHealthTimer = setInterval')
+    expect(sandboxes).toContain('刷新 Proxy 健康')
+    const tasks = readFileSync(join(SRC, 'pages/TasksPage.vue'), 'utf8')
+    expect(tasks).toContain('createLivePoller')
+    expect(tasks).toContain('TASK_PAGE_SIZE = 50')
+    expect(tasks).not.toContain('setInterval(')
+    const gateway = readFileSync(join(SRC, 'components/GatewayPanel.vue'), 'utf8')
+    expect(gateway).toContain('createLivePoller')
+    expect(gateway).not.toContain('setInterval(')
+  })
+
+  it('collapses large shared-workspace agent checkbox matrices behind an explicit picker', () => {
+    const panel = readFileSync(join(SRC, 'components/SharedWorkspacePanel.vue'), 'utf8')
+    expect(panel).toContain('agent-picker-shell')
+    expect(panel).toContain('visibleAvailableAgents(workspace)')
+    expect(panel).toContain('agentPickerOpen[workspace.id]')
+    expect(panel).not.toContain('v-for="agent in availableAgents(workspace)"')
+  })
+
   it('supports Ctrl+Enter and Cmd+Enter for Chat submission', () => {
     const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
     expect(chat).toContain('@keydown.ctrl.enter.prevent="submit"')

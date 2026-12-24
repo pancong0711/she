@@ -11,6 +11,7 @@ import type {
 } from '../api'
 import { loadHostCredentials, loadModelProxyCapabilities, loadModelProxyStatus, loadOperationalHealth } from '../api'
 import { relativeTime } from '../format'
+import { createLivePoller, type LivePoller } from '../live-poll'
 import { buildOperationalReadiness, type ReadinessTarget } from '../readiness'
 
 type Tab = 'setup' | 'tasks' | 'topics' | 'sandboxes' | 'agents' | 'schedules' | 'model-access'
@@ -31,9 +32,13 @@ const emit = defineEmits<{
   openTask: [taskId: string]
 }>()
 
-const tasks = computed(() => [...(props.snapshot?.tasks ?? [])].reverse())
-const runningTasks = computed(() => tasks.value.filter(task => ['dispatching', 'submitted', 'running'].includes(task.status)).length)
-const failedTasks = computed(() => tasks.value.filter(task => ['failed', 'needs_attention'].includes(task.status)).length)
+const tasks = computed(() => props.snapshot?.tasks ?? [])
+const taskTotal = computed(() => props.snapshot?.taskSummary?.total ?? tasks.value.length)
+const runningTasks = computed(() => props.snapshot?.taskSummary?.running
+  ?? tasks.value.filter(task => ['dispatching', 'submitted', 'running'].includes(task.status)).length)
+const failedTasks = computed(() => props.snapshot?.taskSummary === undefined
+  ? tasks.value.filter(task => ['failed', 'needs_attention'].includes(task.status)).length
+  : props.snapshot.taskSummary.failed + props.snapshot.taskSummary.needsAttention)
 const activeTopics = computed(() => props.topics.filter(topic => topic.status === 'active').length)
 const modelProxyStatus = ref<ModelProxyStatusView | null>(null)
 const credentialCount = ref<number | null>(null)
@@ -41,7 +46,7 @@ const capabilityCount = ref<number | null>(null)
 const unifiedHealth = ref<OperationalHealthReport | null>(null)
 const operationsLoading = ref(false)
 const operationsError = ref('')
-let operationsTimer: ReturnType<typeof setInterval> | undefined
+let operationsPoller: LivePoller | undefined
 
 const localReadiness = computed(() => buildOperationalReadiness({
   companionOnline: props.companionOnline,
@@ -61,15 +66,15 @@ const readinessChecks = computed(() => readiness.value.checks.map(item => ({
 })))
 const readinessSource = computed(() => unifiedHealth.value === null ? 'local fallback' : `unified API · ${relativeTime(unifiedHealth.value.generatedAt)}`)
 
-async function refreshOperationalSignals(): Promise<void> {
+async function refreshOperationalSignals(signal?: AbortSignal): Promise<void> {
   if (operationsLoading.value) return
   operationsLoading.value = true
   operationsError.value = ''
   const [healthResult, statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
-    loadOperationalHealth(),
-    loadModelProxyStatus(),
-    loadHostCredentials(),
-    loadModelProxyCapabilities(),
+    loadOperationalHealth(signal),
+    loadModelProxyStatus(signal),
+    loadHostCredentials(signal),
+    loadModelProxyCapabilities(signal),
   ])
   unifiedHealth.value = healthResult.status === 'fulfilled' ? healthResult.value : null
   modelProxyStatus.value = statusResult.status === 'fulfilled' ? statusResult.value : null
@@ -88,12 +93,11 @@ function openReadinessTarget(target: ReadinessTarget | undefined): void {
 
 onMounted(() => {
   void refreshOperationalSignals()
-  operationsTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') void refreshOperationalSignals()
-  }, 30_000)
+  operationsPoller = createLivePoller({ task: refreshOperationalSignals, intervalMs: 30_000 })
+  operationsPoller.start()
 })
 onBeforeUnmount(() => {
-  if (operationsTimer !== undefined) clearInterval(operationsTimer)
+  operationsPoller?.stop()
 })
 </script>
 
@@ -112,7 +116,7 @@ onBeforeUnmount(() => {
       </button>
       <button class="card metric" @click="emit('openTab', 'tasks')">
         <span>Tasks</span>
-        <strong>{{ tasks.length }}</strong>
+        <strong>{{ taskTotal }}</strong>
         <small>{{ runningTasks }} running · {{ failedTasks }} attention</small>
       </button>
       <button class="card metric" @click="emit('openTab', 'sandboxes')">
@@ -144,7 +148,7 @@ onBeforeUnmount(() => {
           <div class="job-actions">
             <span :class="['pill', readiness.status]">{{ readiness.status }} · {{ readiness.ok }} ok / {{ readiness.warn }} warn / {{ readiness.fail }} fail</span>
             <small class="muted">{{ readinessSource }}</small>
-            <button class="secondary" :disabled="operationsLoading" @click="refreshOperationalSignals">{{ operationsLoading ? '检查中…' : '重新检查' }}</button>
+            <button class="secondary" :disabled="operationsLoading" @click="() => refreshOperationalSignals()">{{ operationsLoading ? '检查中…' : '重新检查' }}</button>
           </div>
         </div>
         <p v-if="operationsError" class="warn-text small-note">{{ operationsError }}</p>
@@ -167,6 +171,7 @@ onBeforeUnmount(() => {
       <article class="card wide">
         <h2>Recent tasks</h2>
         <p v-if="tasks.length === 0" class="muted">No tasks yet. Submit via Chat, CLI or a Schedule.</p>
+        <p v-if="tasks.length > 0" class="muted small-note">Showing latest {{ Math.min(tasks.length, 8) }} of {{ taskTotal }} task(s).</p>
         <ul v-else class="task-list">
           <li v-for="task in tasks.slice(0, 8)" :key="task.taskId">
             <span :class="['pill', task.status]">{{ task.status }}</span>

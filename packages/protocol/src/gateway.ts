@@ -620,9 +620,19 @@ export interface ArtifactListItem extends ArtifactRef {
   readonly downloadPath: string
 }
 
+export interface GatewaySnapshotTaskSummary {
+  readonly total: number
+  readonly running: number
+  readonly failed: number
+  readonly needsAttention: number
+}
+
 export interface GatewaySnapshot {
   readonly protocolVersion: GatewayProtocolVersion
   readonly generatedAt: number
   readonly cursor: string | null
+  /** Bounded newest-first task window (not the whole task history). */
   readonly tasks: readonly GatewayTaskSnapshot[]
+  /** Unbounded status counts so dashboards do not fill the window just to count. */
+  readonly taskSummary?: GatewaySnapshotTaskSummary
 }

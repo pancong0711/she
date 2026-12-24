@@ -6,13 +6,14 @@ import {
   cancelTaskRequest,
   clarifyTaskRequest,
   loadCommunications,
-  loadGatewayHealth,
   loadRuntimeActivity,
   loadTaskDetail,
   loadTasks,
   retryTaskRequest,
+  subscribeGatewayEvents,
 } from '../api'
 import { formatBytes, jsonPreview, relativeTime } from '../format'
+import { createLivePoller, type LivePoller } from '../live-poll'
 
 const props = defineProps<{
   readonly initialTaskId?: string | undefined
@@ -35,7 +36,12 @@ const busy = ref('')
 const communications = ref<readonly CommunicationMessageView[]>([])
 const clarificationText = ref('')
 const clarificationBusy = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
+const TASK_PAGE_SIZE = 50
+const MAX_TASK_LIMIT = 500
+const taskLimit = ref(TASK_PAGE_SIZE)
+let poller: LivePoller | undefined
+let eventAbort: AbortController | undefined
+let eventRefreshTimer: ReturnType<typeof setTimeout> | undefined
 
 const activeLanes = computed(() => {
   const groups = new Map<string, { topicId?: string; laneKey: string; statuses: string[]; tasks: string[] }>()
@@ -67,16 +73,17 @@ function canRetry(status: string): boolean {
   return RETRY_STATUSES.has(status)
 }
 
-async function refresh(silent = false): Promise<void> {
+async function refresh(silent = false, signal?: AbortSignal): Promise<void> {
   if (!silent) loading.value = true
   if (!silent) error.value = ''
   try {
-    const [health, items, runtime] = await Promise.all([
-      loadGatewayHealth(),
-      loadTasks({ limit: 200 }),
-      loadRuntimeActivity().catch(() => null),
+    // The task endpoint itself proves control-plane reachability; avoid a
+    // second health request on every Tasks page poll.
+    const [items, runtime] = await Promise.all([
+      loadTasks({ limit: taskLimit.value }, signal),
+      loadRuntimeActivity(signal).catch(() => null),
     ])
-    online.value = health.status === 'ok'
+    online.value = true
     tasks.value = items
     runtimeActivity.value = runtime
     error.value = ''
@@ -87,6 +94,12 @@ async function refresh(silent = false): Promise<void> {
   } finally {
     if (!silent) loading.value = false
   }
+}
+
+function loadMoreTasks(): void {
+  if (loading.value || taskLimit.value >= MAX_TASK_LIMIT) return
+  taskLimit.value = Math.min(MAX_TASK_LIMIT, taskLimit.value + TASK_PAGE_SIZE)
+  void refresh()
 }
 
 async function openTask(taskId: string): Promise<void> {
@@ -159,23 +172,46 @@ async function clarifyTask(taskId: string): Promise<void> {
   }
 }
 
-function handleVisibility(): void {
-  if (document.visibilityState === 'visible') void refresh(true)
+function scheduleEventRefresh(): void {
+  if (document.visibilityState === 'hidden' || eventRefreshTimer !== undefined) return
+  eventRefreshTimer = setTimeout(() => {
+    eventRefreshTimer = undefined
+    void refresh(true)
+  }, 300)
+}
+
+async function eventLoop(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      for await (const event of subscribeGatewayEvents(signal, { tail: 'latest' })) {
+        if (event.type === 'task') scheduleEventRefresh()
+      }
+    } catch {
+      if (signal.aborted) return
+      await new Promise<void>(resolve => setTimeout(resolve, 2_000))
+    }
+  }
 }
 
 onMounted(() => {
   void refresh().then(() => {
     if (props.initialTaskId !== undefined && props.initialTaskId !== '') void openTask(props.initialTaskId)
   })
-  timer = setInterval(() => {
-    if (document.visibilityState !== 'hidden') void refresh(true)
-  }, 5_000)
-  document.addEventListener('visibilitychange', handleVisibility)
+  // Task lifecycle SSE drives incremental refreshes; the recursive poller is a
+  // low-frequency safety net rather than the primary update path.
+  eventAbort = new AbortController()
+  void eventLoop(eventAbort.signal)
+  poller = createLivePoller({
+    intervalMs: 30_000,
+    task: async signal => { await refresh(true, signal) },
+  })
+  poller.start()
 })
 
 onBeforeUnmount(() => {
-  if (timer !== undefined) clearInterval(timer)
-  document.removeEventListener('visibilitychange', handleVisibility)
+  eventAbort?.abort()
+  if (eventRefreshTimer !== undefined) clearTimeout(eventRefreshTimer)
+  poller?.stop()
 })
 
 watch(() => props.initialTaskId, taskId => {
@@ -280,6 +316,11 @@ watch(() => props.initialTaskId, taskId => {
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="tasks.length >= taskLimit && taskLimit < MAX_TASK_LIMIT" class="job-actions">
+        <button class="secondary" :disabled="loading" @click="loadMoreTasks">
+          {{ loading ? '加载中…' : `加载更多（当前显示 ${tasks.length} 条）` }}
+        </button>
       </div>
       <p v-if="detailError" class="error-text">{{ detailError }}</p>
       <div v-if="selected" class="topic-detail">

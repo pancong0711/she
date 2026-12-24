@@ -355,10 +355,21 @@ describe('SheCommandService', () => {
     const snapshot = await service.snapshot()
     expect(snapshot.tasks).toHaveLength(1)
     expect(snapshot.cursor).toBe('evt:1')
+    expect(snapshot.taskSummary).toEqual({ total: 1, running: 0, failed: 0, needsAttention: 0 })
 
     const cancelled = await service.command(createCommand(`/she cancel ${taskId}`, 'req-cancel'))
     expect(cancelled.accepted).toBe(true)
     expect((await tasks.get(taskId))?.status).toBe('cancelled')
+  })
+
+  it('bounds /snapshot to the newest 50 tasks while keeping full status counts', async () => {
+    const { service, commands } = createService()
+    for (let index = 0; index < 55; index += 1) {
+      await commands.submit({ workspaceId: 'workspace-1', request: `snapshot task ${String(index)}` })
+    }
+    const snapshot = await service.snapshot()
+    expect(snapshot.tasks).toHaveLength(50)
+    expect(snapshot.taskSummary).toEqual({ total: 55, running: 0, failed: 0, needsAttention: 0 })
   })
 
   it('routes owner /update commands through the companion update bridge and denies users/agents', async () => {

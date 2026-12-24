@@ -98,11 +98,23 @@ const finalizedTaskId = ref<string | null>(null)
 const finalizingTaskId = ref<string | null>(null)
 const textDeltaTaskIds = new Set<string>()
 const lastFailure = ref<{ taskId: string; message: string } | null>(null)
+const MAX_SEEN_EVENTS = 10_000
+const MAX_CHAT_MESSAGES = 1_000
+const DELTA_FLUSH_MS = 50
 const seenEvents = new Set<string>()
 const transcriptLoading = ref(false)
 const unreadBySession = ref<Record<string, number>>({})
 const taskSessionIds = new Map<string, string>()
-const streamMessageByTask = new Map<string, string>()
+/** Direct message references keep streaming delta updates O(1). */
+const streamMessageByTask = new Map<string, ChatMessage>()
+interface PendingDelta {
+  readonly key: string
+  readonly taskId?: string
+  text: string
+}
+const pendingDeltas = new Map<string, PendingDelta>()
+let deltaFlushTimer: ReturnType<typeof setTimeout> | undefined
+let scrollScheduled = false
 const messagesEl = ref<HTMLElement | null>(null)
 const stickToBottom = ref(true)
 const showJumpToLatest = ref(false)
@@ -128,29 +140,100 @@ const canOverrideAgentPreset = computed(() => {
 })
 const agentDefaultPresetLabel = computed(() => selectedAgent.value?.agentPreset ?? '运行时默认')
 
+function taskDeltaKey(task: string): string {
+  return `task:${task}`
+}
+
+function resetStreamState(): void {
+  if (deltaFlushTimer !== undefined) {
+    clearTimeout(deltaFlushTimer)
+    deltaFlushTimer = undefined
+  }
+  pendingDeltas.clear()
+  streamMessageByTask.clear()
+  streamMessageId.value = null
+  textDeltaTaskIds.clear()
+}
+
+function trimMessagesIfNeeded(): void {
+  if (messages.value.length <= MAX_CHAT_MESSAGES) return
+  messages.value.splice(0, messages.value.length - MAX_CHAT_MESSAGES)
+}
+
+function appendMessage(
+  role: ChatMessage['role'],
+  text: string,
+  extra: Partial<ChatMessage> = {},
+): ChatMessage {
+  messages.value.push({ id: crypto.randomUUID(), role, text, at: Date.now(), ...extra })
+  trimMessagesIfNeeded()
+  const message = messages.value[messages.value.length - 1]!
+  scheduleScroll()
+  return message
+}
+
 function append(role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}): string {
-  const id = crypto.randomUUID()
-  messages.value.push({ id, role, text, at: Date.now(), ...extra })
-  return id
+  return appendMessage(role, text, extra).id
+}
+
+function pendingDeltaKey(task?: string): string {
+  return task === undefined || task === '' ? 'stream:default' : taskDeltaKey(task)
 }
 
 function appendDelta(text: string, task?: string): void {
   if (text === '') return
-  const key = task ?? streamMessageId.value ?? 'default'
-  let id = streamMessageByTask.get(key) ?? (task === undefined ? streamMessageId.value : null)
-  if (id === null) {
-    id = append('assistant', text, task === undefined ? {} : { taskId: task, status: 'running' })
-    streamMessageByTask.set(key, id)
-    if (task === undefined) streamMessageId.value = id
+  const key = pendingDeltaKey(task)
+  const existing = pendingDeltas.get(key)
+  if (existing !== undefined) {
+    existing.text += text
     return
   }
-  const message = messages.value.find(item => item.id === id)
-  if (message === undefined) {
-    id = append('assistant', text, task === undefined ? {} : { taskId: task, status: 'running' })
-    streamMessageByTask.set(key, id)
-    return
+  pendingDeltas.set(key, {
+    key,
+    ...(task === undefined || task === '' ? {} : { taskId: task }),
+    text,
+  })
+  if (deltaFlushTimer === undefined) {
+    deltaFlushTimer = setTimeout(flushDeltas, DELTA_FLUSH_MS)
   }
-  message.text += text
+}
+
+/** Apply buffered text deltas once per animation-ish tick, O(batch) not O(messages). */
+function flushDeltas(): void {
+  if (deltaFlushTimer !== undefined) {
+    clearTimeout(deltaFlushTimer)
+    deltaFlushTimer = undefined
+  }
+  if (pendingDeltas.size === 0) return
+  const batch = [...pendingDeltas.values()]
+  pendingDeltas.clear()
+  for (const delta of batch) {
+    const existing = streamMessageByTask.get(delta.key)
+    if (existing !== undefined) {
+      existing.text += delta.text
+      continue
+    }
+    const created = appendMessage(
+      'assistant',
+      delta.text,
+      delta.taskId === undefined ? {} : { taskId: delta.taskId, status: 'running' },
+    )
+    streamMessageByTask.set(delta.key, created)
+    if (delta.taskId === undefined) streamMessageId.value = created.id
+  }
+  scheduleScroll()
+}
+
+function scheduleScroll(force = false): void {
+  if (!force && !stickToBottom.value) return
+  if (scrollScheduled) return
+  scrollScheduled = true
+  const run = (): void => {
+    scrollScheduled = false
+    void scrollToLatest(force)
+  }
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
+  else setTimeout(run, 32)
 }
 
 async function scrollToLatest(force = false): Promise<void> {
@@ -161,6 +244,16 @@ async function scrollToLatest(force = false): Promise<void> {
   element.scrollTop = element.scrollHeight
   stickToBottom.value = true
   showJumpToLatest.value = false
+}
+
+function markSeenEvent(key: string): boolean {
+  if (seenEvents.has(key)) return false
+  seenEvents.add(key)
+  if (seenEvents.size > MAX_SEEN_EVENTS) {
+    const oldest = seenEvents.values().next().value
+    if (oldest !== undefined) seenEvents.delete(oldest)
+  }
+  return true
 }
 
 function onMessagesScroll(): void {
@@ -235,9 +328,7 @@ async function loadTranscript(sessionId: string): Promise<void> {
       }
       return mapped
     })
-    streamMessageByTask.clear()
-    streamMessageId.value = null
-    textDeltaTaskIds.clear()
+    resetStreamState()
     for (const task of transcript.tasks) {
       taskSessionIds.set(task.taskId, sessionId)
     }
@@ -252,7 +343,7 @@ async function loadTranscript(sessionId: string): Promise<void> {
     showJumpToLatest.value = false
     await scrollToLatest(true)
   } catch (cause) {
-    messages.value = []
+    messages.value = []; resetStreamState()
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     transcriptLoading.value = false
@@ -328,7 +419,7 @@ async function changeWorkspace(): Promise<void> {
   selectedSessionId.value = ''
   sessionMode.value = 'new'
   sessionAgentPreset.value = ''
-  messages.value = []
+  messages.value = []; resetStreamState()
   artifacts.value = []
   taskId.value = null
   emit('workspaceChanged', activeWorkspaceId.value)
@@ -342,7 +433,7 @@ async function changeTag(): Promise<void> {
   if (activeWorkspaceId.value === '') {
     autoSelectSession = true
     selectedSessionId.value = ''
-    messages.value = []
+    messages.value = []; resetStreamState()
     artifacts.value = []
     taskId.value = null
     await loadSessions()
@@ -366,7 +457,7 @@ async function createWorkspaceAction(): Promise<void> {
     autoSelectSession = true
     selectedSessionId.value = ''
     sessionMode.value = 'new'
-    messages.value = []
+    messages.value = []; resetStreamState()
     artifacts.value = []
     taskId.value = null
     await loadSessions()
@@ -400,7 +491,7 @@ async function selectSession(sessionId: string | undefined, reload = true): Prom
   }
   emit('sessionChanged', selectedSessionId.value === '' ? undefined : selectedSessionId.value)
   if (selectedSessionId.value === '') {
-    messages.value = []
+    messages.value = []; resetStreamState()
     artifacts.value = []
     taskId.value = null
     return
@@ -443,7 +534,7 @@ async function loadSessions(autoSelect = autoSelectSession): Promise<void> {
       }
     }
     if (selectedSessionId.value === '' && autoSelect === false) {
-      messages.value = []
+      messages.value = []; resetStreamState()
       artifacts.value = []
       taskId.value = null
     }
@@ -462,7 +553,7 @@ function changeAgent(): void {
   sessionAgentPreset.value = ''
   diagnostics.value = null
   diagnosticsError.value = ''
-  messages.value = []
+  messages.value = []; resetStreamState()
   artifacts.value = []
   taskId.value = null
   emit('sessionChanged', undefined)
@@ -509,7 +600,8 @@ async function refreshArtifacts(task: string): Promise<void> {
 async function finalizeTask(task: string, terminal?: TaskTerminalEnvelope): Promise<void> {
   if (finalizedTaskId.value === task || finalizingTaskId.value === task) return
   finalizingTaskId.value = task
-  streamMessageByTask.delete(task)
+  flushDeltas()
+  streamMessageByTask.delete(taskDeltaKey(task))
   const envelope = terminal ?? buildTaskTerminalEnvelope({ taskId: task, status: 'succeeded' })
   let list: readonly ArtifactListItem[] = []
   try {
@@ -603,16 +695,14 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
   if (event.type === 'render') {
     const key = `render:${event.render.renderId}:${String(event.render.sequence)}`
-    if (seenEvents.has(key)) return
-    seenEvents.add(key)
+    if (!markSeenEvent(key)) return
     const text = renderIntentText([event.render])
     if (text !== '') appendDelta(text)
     return
   }
   if (event.type !== 'task') return
   const taskEvent = event.event
-  if (seenEvents.has(`event:${taskEvent.eventId}`)) return
-  seenEvents.add(`event:${taskEvent.eventId}`)
+  if (!markSeenEvent(`event:${taskEvent.eventId}`)) return
   const mappedSessionId = taskEvent.agentSessionId ?? taskSessionIds.get(taskEvent.taskId)
   if (mappedSessionId !== undefined) taskSessionIds.set(taskEvent.taskId, mappedSessionId)
   if (mappedSessionId !== undefined && selectedSessionId.value !== '' && mappedSessionId !== selectedSessionId.value) {
@@ -682,7 +772,8 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
     const envelope = terminalEnvelopeForTaskEventFields(taskEvent, status)
     const nonTerminal = taskEvent.terminal === false || status === 'needs_attention'
     if (!nonTerminal) {
-      streamMessageByTask.delete(taskEvent.taskId)
+      flushDeltas()
+      streamMessageByTask.delete(taskDeltaKey(taskEvent.taskId))
       finalizedTaskId.value = taskEvent.taskId
       for (const message of messages.value) {
         if (message.taskId === taskEvent.taskId && message.role === 'assistant') {
@@ -768,7 +859,8 @@ async function submit(): Promise<void> {
   lastFailure.value = null
   input.value = ''
   const localUserId = append('user', text)
-  streamMessageId.value = null
+  flushDeltas()
+  resetStreamState()
   taskId.value = null
   finalizedTaskId.value = null
   finalizingTaskId.value = null
@@ -857,7 +949,7 @@ watch(() => props.initialWorkspaceId, async workspaceId => {
   selectedSessionId.value = ''
   sessionMode.value = 'new'
   autoSelectSession = true
-  messages.value = []
+  messages.value = []; resetStreamState()
   artifacts.value = []
   taskId.value = null
   await loadSessions()
@@ -870,7 +962,7 @@ watch(() => props.initialTopicId, async topicId => {
     selectedSessionId.value = ''
     sessionMode.value = 'new'
     autoSelectSession = true
-    messages.value = []
+    messages.value = []; resetStreamState()
     artifacts.value = []
     taskId.value = null
     await loadSessions()
@@ -885,11 +977,6 @@ watch(() => props.initialSessionId, sessionId => {
 })
 watch(() => props.initialPrompt, applyInitialPrompt)
 
-watch(
-  () => messages.value.map(message => `${message.id}:${message.text.length}:${message.status ?? ''}`).join('|'),
-  () => { void scrollToLatest() },
-)
-
 onMounted(() => {
   eventAbortController = new AbortController()
   void (async () => {
@@ -899,7 +986,13 @@ onMounted(() => {
   })()
   void eventLoop(eventAbortController.signal)
 })
-onBeforeUnmount(() => eventAbortController?.abort())
+onBeforeUnmount(() => {
+  eventAbortController?.abort()
+  if (deltaFlushTimer !== undefined) {
+    clearTimeout(deltaFlushTimer)
+    deltaFlushTimer = undefined
+  }
+})
 </script>
 
 <template>

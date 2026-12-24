@@ -141,7 +141,6 @@ const sandboxRepairActions = ref<Record<string, readonly string[]>>({})
 const loadingSandboxLogs = ref('')
 const loadingModelProxyAudit = ref('')
 const loadingStats = ref('')
-let modelProxyHealthTimer: ReturnType<typeof setInterval> | undefined
 const sandboxRecipeCopied = ref(false)
 const agentImageBuilding = ref(false)
 const agentImageBuildMessage = ref('')
@@ -1176,29 +1175,37 @@ async function toggleModelProxyAudit(sandbox: SandboxView): Promise<void> {
   if (!open) await loadModelProxyAudit(sandbox)
 }
 
+const modelProxyHealthChecking = ref(false)
+
 async function refreshAllModelProxyHealth(): Promise<void> {
+  if (modelProxyHealthChecking.value) return
   const targets = sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined)
   if (targets.length === 0) return
-  const results = await Promise.allSettled(targets.map(async sandbox => ({
-    name: sandbox.name,
-    health: await checkSandboxModelProxyHealth(sandbox.name),
-  })))
-  const next = { ...sandboxModelProxyHealth.value }
-  for (const result of results) {
-    if (result.status === 'fulfilled') next[result.value.name] = result.value.health
-    else {
-      const target = targets[results.indexOf(result)]
-      if (target !== undefined) {
-        next[target.name] = {
-          ok: false,
-          sidecarName: `she-${target.name}-model-proxy`,
-          checkedAt: Date.now(),
-          detail: result.reason instanceof Error ? result.reason.message : String(result.reason),
+  modelProxyHealthChecking.value = true
+  try {
+    const results = await Promise.allSettled(targets.map(async sandbox => ({
+      name: sandbox.name,
+      health: await checkSandboxModelProxyHealth(sandbox.name),
+    })))
+    const next = { ...sandboxModelProxyHealth.value }
+    for (const result of results) {
+      if (result.status === 'fulfilled') next[result.value.name] = result.value.health
+      else {
+        const target = targets[results.indexOf(result)]
+        if (target !== undefined) {
+          next[target.name] = {
+            ok: false,
+            sidecarName: `she-${target.name}-model-proxy`,
+            checkedAt: Date.now(),
+            detail: result.reason instanceof Error ? result.reason.message : String(result.reason),
+          }
         }
       }
     }
+    sandboxModelProxyHealth.value = next
+  } finally {
+    modelProxyHealthChecking.value = false
   }
-  sandboxModelProxyHealth.value = next
 }
 
 async function toggleSandboxDiagnostics(sandbox: SandboxView): Promise<void> {
@@ -1279,19 +1286,12 @@ function useSandboxAgentInChat(sandbox: SandboxView): void {
 }
 
 onMounted(() => {
-  void (async () => {
-    await refresh()
-    await refreshAllModelProxyHealth()
-  })()
+  void refresh()
   void loadRecipes()
   void loadCreateContext()
-  modelProxyHealthTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') void refreshAllModelProxyHealth()
-  }, 30_000)
 })
 onBeforeUnmount(() => {
   if (sandboxPullTimer !== undefined) clearInterval(sandboxPullTimer)
-  if (modelProxyHealthTimer !== undefined) clearInterval(modelProxyHealthTimer)
 })
 </script>
 
@@ -1327,6 +1327,9 @@ onBeforeUnmount(() => {
               <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('recreate')">重建全部</button>
               <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('stop')">停止全部</button>
               <button class="secondary" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
+              <button class="secondary" :disabled="modelProxyHealthChecking" @click="refreshAllModelProxyHealth">
+                {{ modelProxyHealthChecking ? '检查 Proxy…' : '刷新 Proxy 健康' }}
+              </button>
             </div>
           </div>
           <div v-if="sandboxBatchOpen" class="sandbox-delete-panel">

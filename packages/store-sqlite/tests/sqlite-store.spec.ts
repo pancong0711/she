@@ -746,6 +746,12 @@ describe('SQLite store', () => {
     expect(firstPage).toHaveLength(2)
     expect(secondPage).toHaveLength(2)
     expect(firstPage.map(task => task.id)).not.toEqual(secondPage.map(task => task.id))
+    expect(await store.tasks.summarizeStatusCounts()).toEqual({
+      total: 5,
+      running: 0,
+      failed: 0,
+      needsAttention: 0,
+    })
     const now = clock.now()
     await store.schedules.save({
       id: 'schedule-page', topicId: firstPage[0]!.topicId, title: 'Page schedule', request: 'work',

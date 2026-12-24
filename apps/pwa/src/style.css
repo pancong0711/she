@@ -18,7 +18,7 @@ html, body, #app { max-width: 100%; }
 body { margin: 0; min-width: 320px; min-height: 100vh; overflow-x: hidden; background: radial-gradient(circle at 80% 0%, #0c4a6e55, transparent 35%), var(--bg); }
 button { font: inherit; }
 .shell { min-height: 100vh; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
-.sidebar { position: sticky; top: 0; min-width: 0; height: 100vh; overflow: hidden; border-right: 1px solid #1e293b; padding: 24px 16px; display: flex; flex-direction: column; gap: 20px; background: #0f172acc; backdrop-filter: blur(12px); }
+.sidebar { position: sticky; top: 0; min-width: 0; height: 100vh; overflow: hidden; border-right: 1px solid #1e293b; padding: 24px 16px; display: flex; flex-direction: column; gap: 20px; background: #0f172a; }
 .brand { display: flex; gap: 12px; align-items: center; }
 .brand img { width: 44px; height: 44px; }
 .brand strong { display: block; font-size: 20px; letter-spacing: .08em; }

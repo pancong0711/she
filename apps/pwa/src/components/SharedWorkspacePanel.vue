@@ -45,6 +45,31 @@ const rebind = ref<Record<string, boolean>>({})
 const uploadPath = ref<Record<string, string>>({})
 const uploadFile = ref<Record<string, File | undefined>>({})
 const deletionPlans = ref<Record<string, SharedWorkspaceDeletionView | undefined>>({})
+const agentPickerOpen = ref<Record<string, boolean>>({})
+const agentPickerQuery = ref<Record<string, string>>({})
+
+const agentNameById = computed(() => new Map(agents.value.map(agent => [agent.id, `${agent.displayName} · ${agent.id}`])))
+const sandboxAgents = computed(() => agents.value.filter(agent => agent.sandboxName !== undefined))
+const availableAgentsByWorkspace = computed(() => {
+  const result = new Map<string, readonly AgentInstanceView[]>()
+  for (const workspace of workspaces.value) {
+    const bound = new Set(workspace.bindings.map(binding => binding.agentId))
+    result.set(workspace.id, agents.value.filter(agent =>
+      !bound.has(agent.id)
+      && agent.sandboxName !== undefined
+      && !(isPersonalFolder(workspace) && agent.id === workspace.ownerAgentId)))
+  }
+  return result
+})
+const bindingSelections = computed(() => {
+  const result = new Map<string, { readonly set: ReadonlySet<string>; readonly count: number }>()
+  for (const workspace of workspaces.value) {
+    const available = new Set((availableAgentsByWorkspace.value.get(workspace.id) ?? []).map(agent => agent.id))
+    const selected = (bindAgents.value[workspace.id] ?? []).filter(agentId => available.has(agentId))
+    result.set(workspace.id, { set: new Set(selected), count: selected.length })
+  }
+  return result
+})
 
 const mountedCount = computed(() => workspaces.value.reduce((sum, item) => sum + item.bindings.length, 0))
 const rwCount = computed(() => workspaces.value.reduce(
@@ -143,16 +168,26 @@ function isPersonalFolder(workspace: SharedWorkspaceView): boolean {
 }
 
 function availableAgents(workspace: SharedWorkspaceView): readonly AgentInstanceView[] {
-  const bound = new Set(workspace.bindings.map(binding => binding.agentId))
-  return agents.value.filter(agent =>
-    !bound.has(agent.id)
-    && agent.sandboxName !== undefined
-    && !(isPersonalFolder(workspace) && agent.id === workspace.ownerAgentId))
+  return availableAgentsByWorkspace.value.get(workspace.id) ?? []
+}
+
+function visibleAvailableAgents(workspace: SharedWorkspaceView): readonly AgentInstanceView[] {
+  const query = (agentPickerQuery.value[workspace.id] ?? '').trim().toLowerCase()
+  if (query === '') return availableAgents(workspace)
+  return availableAgents(workspace).filter(agent =>
+    agent.id.toLowerCase().includes(query) || agent.displayName.toLowerCase().includes(query))
+}
+
+function toggleAgentPicker(workspaceId: string): void {
+  agentPickerOpen.value = { ...agentPickerOpen.value, [workspaceId]: !agentPickerOpen.value[workspaceId] }
 }
 
 function agentName(agentId: string): string {
-  const agent = agents.value.find(item => item.id === agentId)
-  return agent === undefined ? agentId : `${agent.displayName} · ${agentId}`
+  return agentNameById.value.get(agentId) ?? agentId
+}
+
+function selectedCount(workspace: SharedWorkspaceView): number {
+  return bindingSelections.value.get(workspace.id)?.count ?? 0
 }
 
 function expiryText(workspace: SharedWorkspaceView): string {
@@ -508,7 +543,7 @@ onMounted(refresh)
         Owner Agent（可选，仅 owner 可写）
         <select v-model="newOwnerAgentId">
           <option value="">不指定 owner</option>
-          <option v-for="agent in agents.filter(item => item.sandboxName !== undefined)" :key="agent.id" :value="agent.id">
+          <option v-for="agent in sandboxAgents" :key="agent.id" :value="agent.id">
             {{ agent.displayName }} · {{ agent.id }}
           </option>
         </select>
@@ -563,16 +598,29 @@ onMounted(refresh)
               {{ isPersonalFolder(workspace) ? '共享给 Agent（share2x · 只读，可多选）' : '绑定 Agent（可多选；rw 仅 1 个）' }}
             </span>
             <p v-if="availableAgents(workspace).length === 0" class="muted small-note">无可用 sandbox Agent</p>
-            <div v-else class="agent-picker">
-              <label v-for="agent in availableAgents(workspace)" :key="agent.id" class="agent-option">
+            <div v-else class="agent-picker-shell">
+              <button class="secondary small" :disabled="busy === workspace.id" @click="toggleAgentPicker(workspace.id)">
+                {{ agentPickerOpen[workspace.id] ? '收起 Agent 选择' : `选择 Agent（${availableAgents(workspace).length} 可用）` }}
+              </button>
+              <template v-if="agentPickerOpen[workspace.id]">
                 <input
-                  type="checkbox"
-                  :checked="selectedAgents(workspace).includes(agent.id)"
-                  :disabled="busy === workspace.id"
-                  @change="toggleAgent(workspace.id, agent.id, $event)"
+                  class="agent-picker-search"
+                  :value="agentPickerQuery[workspace.id] ?? ''"
+                  placeholder="搜索 Agent 名称或 ID"
+                  @input="agentPickerQuery = { ...agentPickerQuery, [workspace.id]: ($event.target as HTMLInputElement).value }"
                 />
-                <span>{{ agent.displayName }} · {{ agent.id }}</span>
-              </label>
+                <div class="agent-picker">
+                  <label v-for="agent in visibleAvailableAgents(workspace)" :key="agent.id" class="agent-option">
+                    <input
+                      type="checkbox"
+                      :checked="bindingSelections.get(workspace.id)?.set.has(agent.id) === true"
+                      :disabled="busy === workspace.id"
+                      @change="toggleAgent(workspace.id, agent.id, $event)"
+                    />
+                    <span>{{ agent.displayName }} · {{ agent.id }}</span>
+                  </label>
+                </div>
+              </template>
             </div>
           </div>
           <label v-if="!isPersonalFolder(workspace)">
@@ -588,15 +636,15 @@ onMounted(refresh)
           </label>
           <button
             class="primary"
-            :disabled="busy === workspace.id || selectedAgents(workspace).length === 0"
+            :disabled="busy === workspace.id || selectedCount(workspace) === 0"
             @click="isPersonalFolder(workspace) ? sharePersonal(workspace) : bind(workspace)"
           >
             {{
               busy === workspace.id
                 ? '处理中…'
                 : isPersonalFolder(workspace)
-                  ? `共享（只读${selectedAgents(workspace).length > 0 ? ` · ${String(selectedAgents(workspace).length)}` : ''}）`
-                  : `绑定${selectedAgents(workspace).length > 0 ? ` · ${String(selectedAgents(workspace).length)}` : ''}`
+                  ? `共享（只读${selectedCount(workspace) > 0 ? ` · ${String(selectedCount(workspace))}` : ''}）`
+                  : `绑定${selectedCount(workspace) > 0 ? ` · ${String(selectedCount(workspace))}` : ''}`
             }}
           </button>
         </div>
@@ -670,6 +718,8 @@ onMounted(refresh)
 .shared-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: end; padding-top: 10px; border-top: 1px dashed #1e293b; }
 .agent-picker-field { display: grid; gap: 6px; grid-column: 1 / -1; min-width: 0; }
 .field-label { font-size: 13px; color: #cbd5e1; }
+.agent-picker-shell { display: grid; gap: 8px; min-width: 0; }
+.agent-picker-search { width: 100%; min-width: 0; }
 .agent-picker { display: flex; flex-wrap: wrap; gap: 8px; max-height: 128px; overflow: auto; padding: 8px; border: 1px solid #1e293b; border-radius: 10px; background: #02061788; }
 .agent-option { display: inline-flex !important; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px; border: 1px solid #1e293b; border-radius: 999px; font-size: 12px; color: #cbd5e1; cursor: pointer; }
 .agent-option span { overflow-wrap: anywhere; }

@@ -49,6 +49,7 @@ import {
   withEnvStatus as withConnectorEnvStatus,
   type EditableConnector,
 } from '../connector-form'
+import { createLivePoller, type LivePoller } from '../live-poll'
 
 
 
@@ -74,7 +75,7 @@ const connectorActionBusy = ref('')
 const connectorsError = ref('')
 const connectorsMessage = ref('')
 const loading = ref(false)
-let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
+let livePoller: LivePoller | undefined
 
 const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilities.values ?? [])
 
@@ -232,15 +233,12 @@ async function refresh(): Promise<void> {
   loading.value = false
 }
 
-async function refreshLiveStatuses(): Promise<void> {
-  if (loading.value || document.hidden) return
-  const [statusesResult, envStatuses] = await Promise.all([
-    loadConnectorStatuses().catch(() => undefined),
-    hydrateEnvStatuses(editableConnectors.value),
-  ])
+async function refreshLiveStatuses(signal?: AbortSignal): Promise<void> {
+  if (loading.value) return
+  // Connector env files change only on configuration actions; the live poll
+  // reads the lightweight status endpoint and avoids the N+1 env fan-out.
+  const statusesResult = await loadConnectorStatuses(signal).catch(() => undefined)
   if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
-  connectorEnvStatuses.value = envStatuses
-  editableConnectors.value = editableConnectors.value.map(row => withConnectorEnvStatus(row, envStatuses[row.id]))
 }
 
 function feishu4dshBinaryState() {
@@ -620,11 +618,12 @@ async function stopConnectorProcess(id: string): Promise<void> {
 
 onMounted(() => {
   void refresh()
-  liveRefreshTimer = setInterval(() => { void refreshLiveStatuses() }, 4_000)
+  livePoller = createLivePoller({ task: refreshLiveStatuses, intervalMs: 15_000 })
+  livePoller.start()
 })
 
 onBeforeUnmount(() => {
-  if (liveRefreshTimer !== undefined) clearInterval(liveRefreshTimer)
+  livePoller?.stop()
 })
 </script>
 
