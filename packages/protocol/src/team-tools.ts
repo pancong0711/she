@@ -20,6 +20,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_list_messages',
   'team_delegate_task',
   'team_read_result',
+  'team_wait_for_task',
   'team_cancel_child_task',
   'team_send_federated_message',
   'team_backup_preview',
@@ -56,6 +57,7 @@ export const SHE_COORDINATOR_TEAM_TOOL_NAMES = [
   'team_list_messages',
   'team_delegate_task',
   'team_read_result',
+  'team_wait_for_task',
   'team_cancel_child_task',
   'team_send_federated_message',
   'team_backup_preview',
@@ -327,6 +329,21 @@ export interface TeamToolTaskResultView {
   readonly artifacts: TaskDetailView['artifacts']
   readonly reports: readonly CommunicationMessageView[]
   readonly activity?: TaskToolActivitySummary
+}
+
+export interface TeamToolWaitTaskInput {
+  readonly taskId: string
+  /** Bounded wait timeout. Defaults to 120000ms, max 600000ms. */
+  readonly timeoutMs?: number
+}
+
+export interface TeamToolWaitTaskResultView {
+  readonly task: TaskDetailView['task']
+  readonly timedOut: boolean
+  readonly waitId?: string
+  readonly resultPath?: string
+  /** Compact pointer from the latest task.report, when one exists. */
+  readonly reportSummary?: string
 }
 
 export interface TeamToolCancelChildTaskInput extends TeamToolTaskInput {

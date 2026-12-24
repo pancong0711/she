@@ -118,7 +118,7 @@ export async function buildTaskTeamPromptContext(
     if (isCoordinator) {
       lines.push('- You are the current Team Coordinator.')
       lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Workers' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
-      lines.push('- Delegation contract: write brief.md/input files to your shared folder first, then call team_delegate_task with title plus briefPath/inputPaths (shared-folder paths). Omit resultPath: SHE generates and persists the Worker child-task result path and returns it. Never use your own task id as the Worker folder, and never paste your conversation history or file contents into the task request. Worker completion returns a compact task.report pointer; read result.md only when needed.')
+      lines.push('- Delegation contract: write brief.md/input files to your shared folder first, then call team_delegate_task with title plus briefPath/inputPaths (shared-folder paths). Omit resultPath: SHE generates and persists the Worker child-task result path and returns it. Never use your own task id as the Worker folder, and never paste your conversation history or file contents into the task request. Worker completion returns a compact task.report pointer; read result.md only when needed. To wait for a delegated child task, call team_wait_for_task with a bounded timeout; never use exec_command sleep plus repeated team_read_result polling.')
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {

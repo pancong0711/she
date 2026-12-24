@@ -10,6 +10,7 @@ import {
   InMemoryLeaseRepository,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
+  InMemoryTaskWaitRepository,
   InMemoryTeamFederationLinkRepository,
   InMemoryTeamLeadGrantRepository,
   InMemoryTopicRepository,
@@ -25,6 +26,7 @@ import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { TaskWaitService } from '../src/task-wait-service.js'
 import { TeamToolService, type TeamToolSharedWorkspaceAccess } from '../src/team-tool-service.js'
 import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 import { personalSharedMountPath, personalTaskDirAtMountPath } from '../src/agent-shared-folder-service.js'
@@ -174,6 +176,14 @@ async function setup(
     ids,
     clock: { now: () => now },
   })
+  const taskWaitService = new TaskWaitService({
+    waits: new InMemoryTaskWaitRepository(),
+    tasks,
+    commands,
+    events,
+    ids,
+    clock: { now: () => now },
+  })
   const publishedArtifacts: Array<{
     readonly taskId: string
     readonly agentId: string
@@ -198,6 +208,7 @@ async function setup(
     tasks,
     taskSubmission,
     taskLifecycle,
+    taskWaits: taskWaitService,
     teamLeadGrants: teamLeadGrantService,
     events,
     getAgent: async agentId => agents.get(agentId),
@@ -238,7 +249,7 @@ async function setup(
     },
   })
   return {
-    service, groups, communications, events, tasks, requests, taskSubmission, federation, federationLinks, sessions, topics,
+    service, groups, communications, events, tasks, requests, taskSubmission, taskWaitService, federation, federationLinks, sessions, topics,
     teamLeadGrantService, approvals, approvalGrants, publishedArtifacts,
     artifacts, leases, ids,
     repliedPermission: () => repliedPermission,
@@ -1173,6 +1184,50 @@ describe('TeamToolService', () => {
       reason: 'no longer needed',
     }) as { taskId: string; status: string }
     expect(cancelled).toMatchObject({ taskId: child.task.taskId, status: 'cancelled' })
+  })
+
+  it('blocks on team_wait_for_task using a durable wait and returns the terminal child snapshot/pointer', async () => {
+    const { service, tasks, taskSubmission, taskWaitService } = await setup()
+    const parent = await taskSubmission.submit({
+      request: 'root task waits for child',
+      topicId: 'topic-alpha',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    const parentTask = await tasks.get(parent.task.taskId)
+    await tasks.save({ ...parentTask!, teamGroupId: 'team-alpha', delegationDepth: 0 })
+    const child = await service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-wait-delegate', { taskId: parent.task.taskId }),
+      { teamId: 'team-alpha', workerAgentId: workerA.id, request: 'child result work' },
+    ) as { task: { taskId: string; resultPath?: string } }
+    const pending = service.execute(
+      'team_wait_for_task',
+      actor(secretary.id, 'tool-wait', { taskId: parent.task.taskId }),
+      { taskId: child.task.taskId, timeoutMs: 5_000 },
+    )
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 10))
+    const childTask = await tasks.get(child.task.taskId)
+    expect(childTask?.status).not.toBe('succeeded')
+    await tasks.save({
+      ...childTask!,
+      status: 'succeeded',
+      resultPath: child.task.resultPath ?? '/shared/worker-a/tasks/child/result.md',
+      finishedAt: 2_000,
+    })
+    await taskWaitService.resolveChildWait(child.task.taskId, 'succeeded')
+    const result = await pending as {
+      task: { taskId: string; status: string; title?: string }
+      timedOut: boolean
+      waitId?: string
+      resultPath?: string
+    }
+    expect(result).toMatchObject({
+      timedOut: false,
+      resultPath: child.task.resultPath ?? '/shared/worker-a/tasks/child/result.md',
+      task: { taskId: child.task.taskId, status: 'succeeded', title: 'child result work' },
+    })
+    expect(result.waitId).toBeTruthy()
   })
 
   it('supports Secretary federation send and automatic federated reply routing', async () => {

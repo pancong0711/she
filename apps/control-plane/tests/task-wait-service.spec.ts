@@ -203,6 +203,70 @@ describe('TaskWaitService', () => {
     expect(await ctx.waits.findActiveByRef('reply', 'comm-still-running')).toBeDefined()
   })
 
+  it('waits durably for a delegated child task and resolves by child terminal state', async () => {
+    const ctx = await setup()
+    const child = await ctx.commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'delegated child work',
+      agentId: 'worker-1',
+      parentTaskId: ctx.taskId,
+    })
+    const pending = ctx.service.waitForChildTask({
+      childTaskId: child.task.id,
+      parentTaskId: ctx.taskId,
+      timeoutMs: 5_000,
+    })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 10))
+    const active = await ctx.waits.findActiveByRef('job', `team-wait:${child.task.id}`)
+    expect(active).toMatchObject({
+      taskId: ctx.taskId,
+      kind: 'job',
+      refId: `team-wait:${child.task.id}`,
+      sessionOccupied: false,
+    })
+    // Blocking tool waits must not transition the active parent prompt.
+    expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'running' })
+    await ctx.tasks.save({ ...child.task, status: 'succeeded', resultPath: '/shared/worker/tasks/child/result.md' })
+    await ctx.service.resolveChildWait(child.task.id, 'succeeded')
+    const outcome = await pending
+    expect(outcome.timedOut).toBe(false)
+    expect(outcome.task).toMatchObject({
+      id: child.task.id,
+      status: 'succeeded',
+      resultPath: '/shared/worker/tasks/child/result.md',
+    })
+    expect(outcome.wait).toMatchObject({ status: 'resolved', reason: 'child_task_succeeded' })
+
+    // Already-terminal child returns immediately without creating a wait.
+    const immediate = await ctx.service.waitForChildTask({
+      childTaskId: child.task.id,
+      parentTaskId: ctx.taskId,
+      timeoutMs: 5_000,
+    })
+    expect(immediate).toMatchObject({ timedOut: false, task: { status: 'succeeded' } })
+    expect(immediate.wait).toBeUndefined()
+  })
+
+  it('cancels a blocking child wait when the parent task wait is cancelled', async () => {
+    const ctx = await setup()
+    const child = await ctx.commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'delegated child work',
+      agentId: 'worker-1',
+      parentTaskId: ctx.taskId,
+    })
+    const pending = ctx.service.waitForChildTask({
+      childTaskId: child.task.id,
+      parentTaskId: ctx.taskId,
+      timeoutMs: 5_000,
+    })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 10))
+    await ctx.service.cancelForTask(ctx.taskId, 'parent cancelled')
+    const outcome = await pending
+    expect(outcome.timedOut).toBe(false)
+    expect(outcome.wait).toMatchObject({ status: 'cancelled' })
+  })
+
   it('expires overdue reply waits into needs_attention and records the timeout', async () => {
     const ctx = await setup()
     await ctx.service.beginReply({ taskId: ctx.taskId, messageId: 'comm-expire', deadlineAt: 1_100 })

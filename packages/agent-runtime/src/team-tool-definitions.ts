@@ -206,6 +206,19 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
   {
+    name: 'team_wait_for_task',
+    description: 'Wait (host-side durable wait, bounded) for a delegated child task to finish and return its final task snapshot, status, resultPath and compact task.report pointer. Use this instead of exec_command sleep plus repeated team_read_result polling. The tool returns immediately when the task is already terminal; timeout is explicit and cancellable.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 600000, description: 'Optional wait timeout in milliseconds. Defaults to 120000.' },
+      },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'team_cancel_child_task',
     description: 'Cancel a child task delegated by the current secretary.',
     inputSchema: {

@@ -169,7 +169,7 @@ describe('PromptConcurrencyLimiter', () => {
 describe('Team MCP role-based tool surface', () => {
   it('defines coordinator, worker and publish-only surfaces', () => {
     const surfaces = sheTeamToolNamesForSurface
-    expect(surfaces('coordinator')).toHaveLength(16)
+    expect(surfaces('coordinator')).toHaveLength(17)
     expect(surfaces('worker')).toHaveLength(6)
     expect(surfaces('worker')).toEqual(expect.arrayContaining([
       'team_context',
@@ -222,7 +222,7 @@ describe('Team MCP role-based tool surface', () => {
 
     const legacy = await rpc(endpoint, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
     const legacyPayload = await legacy.json() as { readonly result: { readonly tools: readonly unknown[] } }
-    expect(legacyPayload.result.tools).toHaveLength(17)
+    expect(legacyPayload.result.tools).toHaveLength(18)
   })
 })
 

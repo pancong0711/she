@@ -124,6 +124,10 @@ export async function createQoderTeamToolServer(
     tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task; result files are read directly from the shared folder paths named in the task/report.', {
       taskId: z.string(),
     }, async input => await invoke('team_read_result', input)),
+    tool('team_wait_for_task', 'Wait for a delegated child task to finish and return its final task snapshot and result pointer.', {
+      taskId: z.string(),
+      timeoutMs: z.number().int().min(100).max(600000).optional(),
+    }, async input => await invoke('team_wait_for_task', input)),
     tool('team_cancel_child_task', 'Cancel a child task delegated by the current secretary.', {
       taskId: z.string(),
       reason: z.string().optional(),

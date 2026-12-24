@@ -1051,6 +1051,7 @@ async function main(): Promise<void> {
           })
         },
         onTaskTerminal: async task => {
+          await taskWaitService.resolveChildWait(task.id, task.status).catch(() => undefined)
           await workerDataLifecycle.onTaskTerminal(task)
           if (task.workTaskId === undefined) return
           try {
@@ -2499,6 +2500,7 @@ async function main(): Promise<void> {
     tasks: store.tasks,
     taskSubmission,
     taskLifecycle,
+    taskWaits: taskWaitService,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
     agentAliasMap: () => agentRuntime.agentAliasMap(),

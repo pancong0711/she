@@ -74,9 +74,13 @@ function waitEventType(status: TaskWaitStatus): 'task.waiting' | 'task.wait_reso
  * first, then move the Task to waiting_* and release execution resources. This
  * prevents a fast control event from arriving before the waiter exists.
  */
+const CHILD_TASK_WAIT_REF_PREFIX = 'team-wait:'
+const CHILD_TASK_WAIT_POLL_MS = 200
+
 export class TaskWaitService {
   private readonly maxWaitingPerAgent: number
   private readonly defaultReplyTimeoutMs: number
+  private readonly waitResolutionListeners = new Map<string, Set<(wait: TaskWait) => void>>()
 
   constructor(private readonly deps: TaskWaitServiceDeps) {
     const max = deps.maxWaitingPerAgent ?? 50
@@ -271,6 +275,140 @@ export class TaskWaitService {
     })
   }
 
+  /** Notify in-process blocking waiters after a durable wait settles. */
+  private notifyResolution(wait: TaskWait): void {
+    const listeners = this.waitResolutionListeners.get(wait.id)
+    if (listeners === undefined) return
+    this.waitResolutionListeners.delete(wait.id)
+    for (const listener of [...listeners]) listener(wait)
+  }
+
+  /** Resolve a child-task wait when its task reaches a terminal status. */
+  async resolveChildWait(childTaskId: string, childStatus?: TaskStatus): Promise<TaskWait | undefined> {
+    const wait = await this.deps.waits.findActiveByRef('job', `${CHILD_TASK_WAIT_REF_PREFIX}${childTaskId}`)
+    if (wait === undefined) return undefined
+    return await this.settle(wait, {
+      status: 'resolved',
+      reason: childStatus === undefined ? 'child_task_terminal' : `child_task_${childStatus}`,
+    })
+  }
+
+  /**
+   * Block the calling host tool turn until a delegated child task reaches a
+   * terminal state, the wait is cancelled (for example parent task cancel),
+   * or the bounded deadline expires. A DurableWait row is persisted for
+   * observability/cancellation while an event-driven listener plus a small
+   * task-state fallback replaces Agent-side sleep/read_result polling.
+   */
+  async waitForChildTask(input: {
+    readonly childTaskId: string
+    readonly parentTaskId: string
+    readonly timeoutMs?: number
+    readonly signal?: AbortSignal
+  }): Promise<{ readonly wait?: TaskWait; readonly task: Task; readonly timedOut: boolean }> {
+    const child = await this.deps.tasks.get(input.childTaskId)
+    if (child === undefined) throw new Error(`task not found: ${input.childTaskId}`)
+    if (TASK_TERMINAL_STATUSES.has(child.status)) {
+      return { task: child, timedOut: false }
+    }
+    const parent = await this.deps.tasks.get(input.parentTaskId)
+    if (parent === undefined) throw new Error(`parent task not found: ${input.parentTaskId}`)
+    if (TASK_TERMINAL_STATUSES.has(parent.status)) {
+      throw new Error(`cannot wait from terminal parent task ${parent.id} (${parent.status})`)
+    }
+    const requested = input.timeoutMs ?? 120_000
+    const timeoutMs = Number.isFinite(requested)
+      ? Math.max(100, Math.min(600_000, Math.floor(requested)))
+      : 120_000
+    const deadlineAt = this.deps.clock.now() + timeoutMs
+    const wait = await this.begin({
+      taskId: parent.id,
+      kind: 'job',
+      refId: `${CHILD_TASK_WAIT_REF_PREFIX}${child.id}`,
+      deadlineAt,
+      reason: 'waiting_for_child_task',
+      sessionOccupied: false,
+      // The parent prompt is still active inside the blocking tool call.
+      transitionTask: false,
+    })
+
+    let stopped = false
+    let pollTimer: NodeJS.Timeout | undefined
+    const schedulePoll = (): void => {
+      pollTimer = setTimeout(() => {
+        void (async () => {
+          if (stopped) return
+          const latest = await this.deps.tasks.get(child.id).catch(() => undefined)
+          if (latest !== undefined && TASK_TERMINAL_STATUSES.has(latest.status)) {
+            await this.resolveChildWait(child.id, latest.status).catch(() => undefined)
+            return
+          }
+          if (!stopped) schedulePoll()
+        })()
+      }, CHILD_TASK_WAIT_POLL_MS)
+      pollTimer.unref?.()
+    }
+    schedulePoll()
+    try {
+      const resolved = await this.awaitResolution(wait.id, input.signal)
+      stopped = true
+      if (pollTimer !== undefined) clearTimeout(pollTimer)
+      const latest = await this.deps.tasks.get(child.id) ?? child
+      return {
+        wait: resolved ?? wait,
+        task: latest,
+        timedOut: resolved?.status === 'expired',
+      }
+    } finally {
+      stopped = true
+      if (pollTimer !== undefined) clearTimeout(pollTimer)
+    }
+  }
+
+  /** Await an already-persisted wait's settlement (event-driven, bounded). */
+  async awaitResolution(waitId: string, signal?: AbortSignal): Promise<TaskWait | undefined> {
+    const current = await this.deps.waits.get(waitId)
+    if (current === undefined || current.status !== 'active') return current
+    if (signal?.aborted === true) {
+      await this.settle(current, { status: 'cancelled', reason: 'wait_aborted' })
+      return await this.deps.waits.get(waitId)
+    }
+    return await new Promise<TaskWait | undefined>(resolve => {
+      let finished = false
+      let timer: NodeJS.Timeout | undefined
+      const finish = (wait: TaskWait | undefined): void => {
+        if (finished) return
+        finished = true
+        if (timer !== undefined) clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        this.waitResolutionListeners.get(waitId)?.delete(onSettled)
+        resolve(wait)
+      }
+      const onSettled = (wait: TaskWait): void => finish(wait)
+      const onAbort = (): void => {
+        void this.settle(current, { status: 'cancelled', reason: 'wait_aborted' })
+          .then(wait => finish(wait))
+          .catch(() => finish(undefined))
+      }
+      const listeners = this.waitResolutionListeners.get(waitId) ?? new Set<(wait: TaskWait) => void>()
+      listeners.add(onSettled)
+      this.waitResolutionListeners.set(waitId, listeners)
+      if (current.deadlineAt !== undefined) {
+        timer = setTimeout(() => {
+          void this.settle(current, { status: 'expired', reason: 'wait_timeout' })
+            .then(wait => finish(wait))
+            .catch(() => finish(undefined))
+        }, Math.max(1, current.deadlineAt - this.deps.clock.now()))
+        timer.unref?.()
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      // Close the race between the first read and listener registration.
+      void this.deps.waits.get(waitId).then(latest => {
+        if (latest?.status !== 'active') finish(latest)
+      })
+    })
+  }
+
   /** Return the latest reply resume prompt for a task promoted to ready. */
   async resumePromptForTask(taskId: string): Promise<string | undefined> {
     const waits = await this.deps.waits.list({ taskId, kind: 'reply', status: 'resolved', limit: 20 })
@@ -393,6 +531,7 @@ export class TaskWaitService {
       }
     }
     await this.appendWaitEvent(settled, waitEventType(settled.status), now - settled.createdAt, input.reason)
+    this.notifyResolution(settled)
     return settled
   }
 

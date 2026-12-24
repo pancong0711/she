@@ -59,6 +59,8 @@ import type {
   TaskPublishArtifactResult,
   TeamToolTaskInput,
   TeamToolTaskResultView,
+  TeamToolWaitTaskInput,
+  TeamToolWaitTaskResultView,
   TeamToolBackupPreviewInput,
   TeamToolBackupRunInput,
   TeamToolBackupJobInput,
@@ -77,6 +79,7 @@ import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
 import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 import { topicTaskView } from './topic-query-service.js'
+import type { TaskWaitService } from './task-wait-service.js'
 import { personalSharedMountPath, personalTaskDirAtMountPath } from './agent-shared-folder-service.js'
 import { pickTeamSession, stampTeamSessionGroup, teamSessionGroupId } from './team-session-scope.js'
 import { teamSessionEpochMetadata } from './team-session-rotation.js'
@@ -130,6 +133,8 @@ export interface TeamToolServiceDeps {
   }) => Promise<import('@she/protocol').AnyApprovalView>
   readonly limits?: TeamToolLimits
   readonly groupBackup?: TeamToolGroupBackupHandlers
+  /** Durable wait engine used by team_wait_for_task. */
+  readonly taskWaits?: TaskWaitService
   /** Host-mediated user-facing artifact publisher bound to the actor's current task. */
   readonly publishTaskArtifact?: (input: {
     readonly taskId: string
@@ -272,6 +277,7 @@ export class TeamToolService {
     if (name === 'team_delegate_task') return await this.delegateTask(actor, this.parseDelegateTask(input))
     if (name === 'team_get_task') return await this.getTask(actor, this.parseTaskInput(input))
     if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
+    if (name === 'team_wait_for_task') return await this.waitTask(actor, this.parseWaitTaskInput(input))
     if (name === 'team_cancel_child_task') return await this.cancelChildTask(actor, this.parseCancelTask(input))
     if (name === 'team_send_federated_message') return await this.sendFederatedMessage(actor, this.parseFederatedSend(input))
     if (name === 'team_backup_preview') return await this.previewBackup(actor, this.parseBackupPreview(input))
@@ -642,6 +648,21 @@ export class TeamToolService {
       ...(raw.activityLimit === undefined || raw.activityLimit === null
         ? {}
         : { activityLimit: raw.activityLimit }),
+    }
+  }
+
+  private parseWaitTaskInput(input: unknown): TeamToolWaitTaskInput {
+    const raw = record(input, 'input')
+    const taskId = text(raw.taskId, 'taskId')
+    if (raw.timeoutMs !== undefined && raw.timeoutMs !== null) {
+      if (typeof raw.timeoutMs !== 'number' || !Number.isInteger(raw.timeoutMs)
+        || raw.timeoutMs < 100 || raw.timeoutMs > 600_000) {
+        throw new TopicManagementError('invalid_request', 'timeoutMs must be an integer between 100 and 600000')
+      }
+    }
+    return {
+      taskId,
+      ...(raw.timeoutMs === undefined || raw.timeoutMs === null ? {} : { timeoutMs: raw.timeoutMs }),
     }
   }
 
@@ -1364,6 +1385,40 @@ export class TeamToolService {
       ...(input.activityLimit === undefined ? {} : { limit: input.activityLimit }),
     })
     return { task: detail.task, artifacts: detail.artifacts, reports, activity }
+  }
+
+  async waitTask(actor: TeamToolActorContext, input: TeamToolWaitTaskInput): Promise<TeamToolWaitTaskResultView> {
+    const taskServices = this.requireTaskServices()
+    const child = await this.requireTaskForActor(actor, input.taskId)
+    if (child.parentTaskId === undefined) {
+      throw new TopicManagementError('conflict', 'team_wait_for_task only waits on a delegated child task')
+    }
+    if (this.deps.taskWaits === undefined) {
+      throw new TopicManagementError('conflict', 'task wait service is not configured')
+    }
+    const parentTaskId = actor.taskId?.trim() || child.parentTaskId
+    if (parentTaskId === child.id) {
+      throw new TopicManagementError('conflict', 'a task cannot wait on itself')
+    }
+    const outcome = await this.deps.taskWaits.waitForChildTask({
+      childTaskId: child.id,
+      parentTaskId,
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+    })
+    const latest = outcome.task
+    const reports = await this.deps.communications.list({ taskId: child.id, limit: 20 })
+    const reportSummary = [...reports]
+      .reverse()
+      .find(message => message.kind === 'task.report' && message.payload.type === 'task-report')
+    return {
+      task: topicTaskView(latest),
+      timedOut: outcome.timedOut,
+      ...(outcome.wait === undefined ? {} : { waitId: outcome.wait.id }),
+      ...(latest.resultPath === undefined ? {} : { resultPath: latest.resultPath }),
+      ...(reportSummary?.payload.type === 'task-report'
+        ? { reportSummary: reportSummary.payload.summary }
+        : {}),
+    }
   }
 
   async cancelChildTask(actor: TeamToolActorContext, input: TeamToolCancelChildTaskInput): Promise<TeamToolTaskResultView['task']> {
