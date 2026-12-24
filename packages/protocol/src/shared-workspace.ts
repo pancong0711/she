@@ -59,6 +59,9 @@ export interface SyncTeamSharedFoldersRequest {
   readonly rebind?: boolean
 }
 
+/** One-click Team shared-space creation alias with the same idempotent contract. */
+export type EnsureTeamSharedSpaceRequest = SyncTeamSharedFoldersRequest
+
 export interface AgentSharedFolderMountResultView {
   readonly agentId: string
   readonly resourceId: string

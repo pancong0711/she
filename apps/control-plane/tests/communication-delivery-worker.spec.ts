@@ -23,6 +23,7 @@ class FakeAgent implements AgentAdapter {
   readonly resumed: string[] = []
   readonly resumedSpecs: Array<Parameters<AgentAdapter['resumeSession']>[1]> = []
   readonly created: AgentSessionSpec[] = []
+  readonly disposed: string[] = []
 
   async health(): Promise<AgentHealth> { return { adapterId: 'fake', ok: true, checkedAt: 1 } }
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
@@ -41,7 +42,7 @@ class FakeAgent implements AgentAdapter {
   }
   async cancel(): Promise<void> {}
   async status(sessionId: string): Promise<AgentSessionStatus> { return { sessionId, state: 'idle' } }
-  async dispose(): Promise<void> {}
+  async dispose(sessionId: string): Promise<void> { this.disposed.push(sessionId) }
 }
 
 function message(id: string, overrides: Partial<CommunicationMessage> = {}): CommunicationMessage {
@@ -131,6 +132,61 @@ describe('CommunicationDeliveryWorker', () => {
         'communication.agent_event',
         'communication.acked',
       ]))
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('delivers a task.report in a fresh runtime session instead of resuming the interactive chat session', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-interactive', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-fresh', {
+      payload: {
+        type: 'task-report',
+        reportKind: 'completed',
+        summary: '[task task-1 · 标题]\nstatus: completed\nresult: /shared/worker/tasks/task-1/result.md',
+      },
+    }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      freshSessionForMessage: item => item.kind === 'task.report',
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('comm-fresh')).toMatchObject({ state: 'acked' })
+        expect(agent.disposed).toEqual(['session-new'])
+      })
+      expect(agent.resumed).toEqual([])
+      expect(agent.created).toHaveLength(1)
+      expect(agent.created[0]).toMatchObject({
+        sessionKey: 'she-session-1:mailbox:comm-fresh',
+        metadata: { agentSessionId: 'she-session-1', mailboxMessageId: 'comm-fresh', mailboxMode: 'fresh' },
+      })
+      expect(agent.prompts[0]?.text).toContain('[task task-1 · 标题]')
+      expect(agent.prompts[0]?.text).toContain('result.md')
+      const emittedTexts = (await events.readAfter(null)).events
+        .filter(item => item.event.type === 'communication.agent_event')
+        .map(item => (item.event.payload as { readonly event?: { readonly text?: unknown } }).event?.text)
+        .filter((text): text is string => typeof text === 'string')
+      expect(emittedTexts[0]).toBe('[task task-1 · 标题]\nacknowledged')
+      // The durable interactive session keeps its original runtime session.
+      expect(await sessions.get('she-session-1')).toMatchObject({
+        externalSessionId: 'external-interactive',
+        state: 'idle',
+      })
     } finally {
       await worker.stop()
     }

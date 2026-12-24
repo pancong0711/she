@@ -6,7 +6,7 @@ import {
   deleteSharedWorkspace,
   loadSharedWorkspaces,
   sharePersonalSharedWorkspace,
-  syncTeamSharedFolders,
+  ensureTeamSharedSpace,
   unbindSharedWorkspace,
   uploadSharedWorkspaceFile,
   type SharedWorkspaceBindingView,
@@ -119,7 +119,7 @@ async function runTeamSync(): Promise<void> {
   syncMessage.value = ''
   syncResult.value = null
   try {
-    const result = await syncTeamSharedFolders({ teamGroupId, rebind: teamSyncRebind.value })
+    const result = await ensureTeamSharedSpace({ teamGroupId, rebind: teamSyncRebind.value })
     syncResult.value = result
     const ok = result.results.filter(item => item.status === 'ok').length
     const skipped = result.results.filter(item => item.status === 'skipped').length
@@ -380,12 +380,12 @@ onMounted(refresh)
   </div>
 
   <div class="card">
-    <h2>一键准备 / 同步 Team 个人共享区</h2>
+    <h2>一键创建 / 同步 Team 共享空间</h2>
     <p class="muted small-note">
-      为 Team 内每个已启用 Agent 创建或复用唯一的 personal shared folder：本人 <strong>rw</strong>，
-      Team 其他成员（含当前 Coordinator）<strong>ro</strong>。重复执行只补缺失挂载，不删除、不重建已有目录和文件；
-      更换 Coordinator 后无需重建共享区，若成员变化再点一次同步即可。
-      忙碌 sandbox 会跳过并写 <code>agent_group.shared_folders_pending_rebind</code> 审计；每 sandbox 最多 16 个 shared mount，超限 fail-closed。
+      为 Team 内每个已启用 Agent 创建或复用唯一的 personal shared folder，并按星型权限绑定：
+      Agent 本人 <strong>rw</strong>；Coordinator 对每个 Worker 的目录 <strong>ro</strong>；所有 Worker 对 Coordinator 的目录 <strong>ro</strong>；
+      Worker 之间默认不互相挂载。这样 Worker 始终只需要「自己的 rw + Coordinator 的 ro」两个挂载，Agent 增多时不会线性放大。
+      重复执行幂等；忙碌 sandbox 会跳过并写 <code>agent_group.shared_folders_pending_rebind</code> 审计；Coordinator 超过 16 个 shared mount 时仅该项 fail-closed。
     </p>
     <div class="shared-controls">
       <label>
@@ -400,7 +400,7 @@ onMounted(refresh)
         允许对空闲运行中 sandbox stop/recreate/start
       </label>
       <button class="primary" :disabled="syncBusy || busy !== '' || teamSyncId === ''" @click="runTeamSync">
-        {{ syncBusy ? '处理中…' : '一键准备 / 同步个人共享区' }}
+        {{ syncBusy ? '处理中…' : '一键创建 / 同步 Team 共享空间' }}
       </button>
     </div>
     <p v-if="syncError" class="error-text">{{ syncError }}</p>

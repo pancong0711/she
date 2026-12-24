@@ -215,6 +215,28 @@ describe('@she/client', () => {
     await client.close()
   })
 
+  it('sends one-click Team shared-space creation to the alias endpoint', async () => {
+    let received: unknown
+    const socketPath = await startServer((request, response, body) => {
+      expect(request.url).toBe('/v1/shared-workspaces/team-shared-space')
+      expect(request.method).toBe('POST')
+      received = JSON.parse(body)
+      json(response, 200, {
+        ok: true,
+        value: {
+          teamGroupId: 'team-1',
+          memberCount: 3,
+          results: [],
+        },
+      })
+    })
+    const client = new SheClient({ socketPath })
+    const result = await client.ensureTeamSharedSpace({ teamGroupId: 'team-1', rebind: true })
+    expect(received).toEqual({ teamGroupId: 'team-1', rebind: true })
+    expect(result.memberCount).toBe(3)
+    await client.close()
+  })
+
   it('serializes Workspace/Team/Session hard-scope query filters', async () => {
     const seen: string[] = []
     const socketPath = await startServer((request, response) => {

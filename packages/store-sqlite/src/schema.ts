@@ -1336,4 +1336,20 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+  {
+    version: 40,
+    name: 'task display title',
+    sql: '',
+    apply: (db) => {
+      // Optional human-readable title for delegated task headers and reports.
+      // Existing rows keep NULL and fall back to requestExcerpt in presentation.
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{ name: string }>)
+          .map(row => row.name),
+      )
+      if (!columns.has('title')) db.exec('ALTER TABLE tasks ADD COLUMN title TEXT')
+      if (!columns.has('result_path')) db.exec('ALTER TABLE tasks ADD COLUMN result_path TEXT')
+    },
+  },
+
 ]

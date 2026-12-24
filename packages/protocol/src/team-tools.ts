@@ -16,25 +16,54 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_send_message',
   'team_shared_workspace',
   'task_publish_artifact',
-  'team_reply_message',
   'team_list_messages',
-  'team_get_message',
   'team_delegate_task',
-  'team_get_task',
   'team_read_result',
   'team_cancel_child_task',
   'team_send_federated_message',
   'team_backup_preview',
   'team_backup_run',
   'team_backup_status',
-  'team_backup_list',
   'team_restore_request',
   'team_list_pending_approvals',
   'team_decide_permission',
   'team_escalate_to_coordinator',
 ] as const
 
-export type TeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
+/**
+ * Deprecated aliases retained as a narrow internal/backward-compatible
+ * dispatch surface only. They are intentionally absent from
+ * `SHE_TEAM_TOOL_NAMES`, so model-facing MCP tool lists never advertise them;
+ * `team_send_message` (with replyToMessageId) and `team_read_result` cover the
+ * same operations.
+ */
+export type LegacyTeamToolName = 'team_reply_message' | 'team_get_message' | 'team_get_task' | 'team_backup_list'
+
+export type TeamToolName = typeof SHE_TEAM_TOOL_NAMES[number] | LegacyTeamToolName
+
+/**
+ * Coordinator-visible Team MCP surface. `team_escalate_to_coordinator` is
+ * Worker-only (calling it as Coordinator always fails), so it is intentionally
+ * omitted from the Coordinator tool list.
+ */
+export const SHE_COORDINATOR_TEAM_TOOL_NAMES = [
+  'team_context',
+  'team_list_members',
+  'team_send_message',
+  'team_shared_workspace',
+  'task_publish_artifact',
+  'team_list_messages',
+  'team_delegate_task',
+  'team_read_result',
+  'team_cancel_child_task',
+  'team_send_federated_message',
+  'team_backup_preview',
+  'team_backup_run',
+  'team_backup_status',
+  'team_restore_request',
+  'team_list_pending_approvals',
+  'team_decide_permission',
+] as const satisfies readonly TeamToolName[]
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -120,7 +149,13 @@ export interface TeamToolSendMessageInput {
   readonly teamId: string
   readonly recipient: TeamToolRecipient
   readonly kind: 'coordination.request' | 'coordination.response' | 'coordination.notice'
-  readonly text: string
+  /** Optional short pointer or note; details belong in shared-folder documents. */
+  readonly text?: string
+  /** Optional task id/title rendered into a compact message header. */
+  readonly taskId?: string
+  readonly title?: string
+  /** Optional shared-folder pointer paths (/shared/...). */
+  readonly paths?: readonly string[]
   /** Broker-managed shared workspace ids the recipient can read directly under /shared/<id>. */
   readonly sharedWorkspaces?: readonly string[]
   readonly replyToMessageId?: string
@@ -227,8 +262,19 @@ export interface TeamToolMessageDetailView extends CommunicationMessageDetailVie
 export interface TeamToolDelegateTaskInput {
   readonly teamId: string
   readonly workerAgentId: string
-  readonly request: string
+  /**
+   * Backward-compatible short request/note. New callers should prefer
+   * `briefPath` + `inputPaths` so task details stay in shared files and the
+   * assignment message remains a compact pointer.
+   */
+  readonly request?: string
   readonly title?: string
+  /** Requirements document under `/shared/...` (for example a brief.md path). */
+  readonly briefPath?: string
+  /** Related input files/directories under `/shared/...`. */
+  readonly inputPaths?: readonly string[]
+  /** Preferred Worker result document path under `/shared/...`. */
+  readonly resultPath?: string
   /** Broker-managed shared workspace ids the Worker must already have mounted. */
   readonly sharedWorkspaces?: readonly string[]
   /**
@@ -297,7 +343,8 @@ export interface TeamToolBackupRunInput {
 
 export interface TeamToolBackupJobInput {
   readonly teamId?: string
-  readonly jobId: string
+  /** Omit to list all backup jobs for the Team. */
+  readonly jobId?: string
 }
 
 export interface TeamToolBackupListInput {
@@ -306,8 +353,8 @@ export interface TeamToolBackupListInput {
 
 export type TeamToolBackupPreviewResult = GroupBackupPreviewView
 export type TeamToolBackupRunResult = GroupBackupJobView
-export type TeamToolBackupJobResult = GroupBackupJobView
 export type TeamToolBackupListResult = readonly GroupBackupJobView[]
+export type TeamToolBackupJobResult = GroupBackupJobView | TeamToolBackupListResult
 
 
 export interface TeamToolRestoreRequestInput {

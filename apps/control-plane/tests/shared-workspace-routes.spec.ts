@@ -183,6 +183,15 @@ describe('shared workspace control-plane routes', () => {
       ok: true,
       value: { teamGroupId: 'team-alpha', memberCount: 2, results: [] },
     })
+    const createdSpace = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces/team-shared-space', {
+      teamGroupId: 'team-alpha',
+      rebind: false,
+    })
+    expect(createdSpace.status).toBe(200)
+    expect(createdSpace.json).toMatchObject({
+      ok: true,
+      value: { teamGroupId: 'team-alpha', memberCount: 2, results: [] },
+    })
 
     expect(calls).toEqual([
       'create:team-shared:agent-a',
@@ -191,6 +200,7 @@ describe('shared workspace control-plane routes', () => {
       'upload:team-shared:uploads/notes.txt:5',
       'share:team-shared:agent-c:true',
       'sync-team:team-alpha:true',
+      'sync-team:team-alpha:false',
     ])
   })
 

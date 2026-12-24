@@ -49,7 +49,7 @@ async function loadSharedWorkspaceViews(
 }
 
 export async function buildTaskTeamPromptContext(
-  input: { readonly taskId?: string; readonly workspaceId?: string; readonly actorAgentId: string },
+  input: { readonly taskId?: string; readonly title?: string; readonly resultPath?: string; readonly workspaceId?: string; readonly actorAgentId: string },
   deps: TeamPromptContextDeps,
 ): Promise<string | undefined> {
   const groups = (await deps.listGroupsForAgent(input.actorAgentId))
@@ -117,7 +117,8 @@ export async function buildTaskTeamPromptContext(
     const memberships = await deps.listMembers(group.id)
     if (isCoordinator) {
       lines.push('- You are the current Team Coordinator.')
-      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Other members' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
+      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Workers' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
+      lines.push('- Delegation contract: write brief.md/input files to your shared folder first, then call team_delegate_task with title and only shared-folder paths (briefPath/inputPaths/resultPath). Never paste your conversation history or file contents into the task request. Worker completion returns a compact task.report pointer; read result.md only when needed.')
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {
@@ -139,7 +140,12 @@ export async function buildTaskTeamPromptContext(
       }
     } else {
       lines.push(`- You are: ${actorAgent?.displayName ?? input.actorAgentId} | ${input.actorAgentId} | worker`)
-      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Other Team members' folders are mounted read-only. Write your result to ${ownTaskDir}/result.md and artifacts under ${ownTaskDir}/result/.`)
+      const resultFile = input.resultPath?.trim() === undefined || input.resultPath.trim() === ''
+        ? `${ownTaskDir}/result.md`
+        : input.resultPath.trim()
+      const resultDir = resultFile.replace(/\/[^/]+$/, '')
+      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. The Coordinator's folder is mounted read-only. Read the brief/input paths in the task request and write your complete result to ${resultFile} and artifacts under ${resultDir}/result/.`)
+      lines.push('- Do not message the Coordinator for progress, acknowledgements or completion discussion. Completion is reported automatically with task id/title and the result.md pointer. Contact the Coordinator only when required files are missing or a decision is needed.')
       if (coordinatorAgentId === undefined) {
         lines.push('- Current Coordinator: none configured')
       } else {
@@ -151,11 +157,14 @@ export async function buildTaskTeamPromptContext(
   }
   lines.push('', 'Use this context when asked who you are or who the current Coordinator is. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
   lines.push('Worker activation: use team_delegate_task as the standard first path to activate a Worker; team_send_message only reaches Workers that already have a Team session. Communication hygiene: final task results are returned automatically as task.report; do not duplicate the same final result with team_send_message. Notices are passive by default (wake=false); do not reply to acks/notices unless action is required. When reading messages, reuse team_list_messages nextCursor via after instead of repeatedly polling the same page. Prefer team_delegate_task for new work over broadcasting to all workers.')
-  lines.push(`Shared-folder handoff: do not copy files through messages. Write briefs, inputs and notes under your own ${sharedTaskTree}/{brief.md,inputs/,notes/}; Worker results go to ${workerTaskTree}/{result.md,result/} and the Coordinator reads them directly (read-only). Use team_send_message only for short taskId/status/path pointers; never paste file content, base64 or logs into a message. /outbox remains for user-facing artifacts via task_publish_artifact and legacy fallback exports.`)
+  lines.push(`Shared-folder handoff: do not copy files through messages. Write briefs, inputs and notes under your own ${sharedTaskTree}/{brief.md,inputs/,notes/}; Worker results go to ${workerTaskTree}/{result.md,result/} and the Coordinator reads them directly (read-only). Use team_send_message only for short taskId/title/status/path pointers or missing-file questions, not for progress acks or restating results; never paste file content, base64 or logs into a message. /outbox remains for user-facing artifacts via task_publish_artifact and legacy fallback exports.`)
   if (normalizedWorkspaceId !== undefined) {
     lines.push(`Current Workspace: ${normalizedWorkspaceId} (task files use ${taskTree})`)
   }
-  if (assignedTask !== undefined && assignedTask !== '') lines.push(`Current task: ${assignedTask}`)
+  if (assignedTask !== undefined && assignedTask !== '') {
+    const title = input.title?.trim()
+    lines.push(`Current task: ${assignedTask}${title === undefined || title === '' ? '' : ` · ${title}`}`)
+  }
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
 }

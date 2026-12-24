@@ -666,6 +666,15 @@ export class SheClient {
     return unwrapResult<TeamSharedFolderSyncView>(response, 'team shared folders sync failed')
   }
 
+  /** One-click create/sync Team shared space using the same idempotent contract. */
+  async ensureTeamSharedSpace(
+    input: import('@she/protocol').EnsureTeamSharedSpaceRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamSharedFolderSyncView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/shared-workspaces/team-shared-space', input, signal)
+    return unwrapResult<TeamSharedFolderSyncView>(response, 'team shared space creation failed')
+  }
+
   async workspaceMigrationShadow(signal?: AbortSignal): Promise<WorkspaceMigrationShadowReportView> {
     const response = await this.requestJson<unknown>('GET', '/v1/workspaces/migration-shadow', undefined, signal)
     return unwrapResult<WorkspaceMigrationShadowReportView>(response, 'workspace migration shadow failed')

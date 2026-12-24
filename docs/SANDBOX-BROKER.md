@@ -233,7 +233,7 @@ DELETE /v1/sandboxes/:name?preserveData=true|false
 
 Team MCP 已移除 `team_send_file`。Team 内文件交接改为：
 
-1. 每个 Team Agent 有一个稳定的 personal shared folder，挂载为 `/shared/<agentSharedId>`（owner rw，其他成员 ro）；
+1. 每个 Team Agent 有一个稳定的 personal shared folder，挂载为 `/shared/<agentSharedId>`（owner rw）；星型绑定下 Coordinator 对每个 Worker folder ro，每个 Worker 对 Coordinator folder ro，Worker 之间默认不互挂；
 2. Agent 将 `brief.md`、输入、笔记与结果写到自己的 shared folder，例如
    `/shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md`（无 Workspace 时回退 `/shared/<agentSharedId>/tasks/<taskId>/result.md`）；
 3. 其他成员通过只读挂载直接读取，不产生 outbox→inbox 拷贝；

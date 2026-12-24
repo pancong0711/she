@@ -1,6 +1,6 @@
 /** Canonical tool declarations for host-mediated Flat Team/A2A MCP endpoints. */
 
-import { SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
+import { SHE_COORDINATOR_TEAM_TOOL_NAMES, SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
 
 export { SHE_TEAM_TOOL_NAMES }
 export type SheTeamToolName = TeamToolName
@@ -13,10 +13,7 @@ export const SHE_WORKER_TEAM_TOOL_NAMES = [
   'team_context',
   'team_send_message',
   'task_publish_artifact',
-  'team_reply_message',
   'team_list_messages',
-  'team_get_message',
-  'team_get_task',
   'team_read_result',
   'team_escalate_to_coordinator',
 ] as const satisfies readonly SheTeamToolName[]
@@ -47,7 +44,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_send_message',
-    description: 'Send a short coordination pointer to an EXISTING active Team session. Use it for taskId, status and /shared/... paths (workspace-scoped tasks use /shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/...); put details in brief.md/result.md rather than pasting content. To activate a Worker for new work, call team_delegate_task first; unsendable recipients are returned as skipped. Final results use automatic task.report. notice defaults wake=false (passive).',
+    description: 'Send a short coordination pointer to an EXISTING active Team session. Use it for taskId, title, status and /shared/... paths (workspace-scoped tasks use /shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/...); put details in brief.md/result.md rather than pasting content. Do not message the Coordinator for completion acknowledgements; final results are reported automatically as task.report. Use this tool mainly when required files are missing, a decision is needed, or a short pointer is actionable. To activate a Worker for new work, call team_delegate_task first; unsendable recipients are returned as skipped. notice defaults wake=false (passive).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -75,7 +72,15 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
           ],
         },
         kind: coordinationKind,
-        text: { type: 'string' },
+        taskId: { type: 'string', description: 'Optional task id for the pointer header.' },
+        title: { type: 'string', description: 'Optional short task title for the pointer header.' },
+        paths: {
+          type: 'array',
+          maxItems: 32,
+          items: { type: 'string' },
+          description: 'Shared-folder pointer paths (/shared/...), never file contents.',
+        },
+        text: { type: 'string', description: 'Optional short note; required only when no taskId/title/paths are provided.' },
         sharedWorkspaces: {
           type: 'array',
           maxItems: 16,
@@ -86,7 +91,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         wake: { type: 'boolean', description: 'Default: request/response true, notice false.' },
         replyExpected: { type: 'boolean', description: 'Default: request true.' },
       },
-      required: ['teamId', 'recipient', 'kind', 'text'],
+      required: ['teamId', 'recipient', 'kind'],
       additionalProperties: false,
     },
   },
@@ -135,22 +140,6 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
   {
-    name: 'team_reply_message',
-    description: 'Reply to a TeamGroup coordination message addressed to this agent.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        messageId: { type: 'string' },
-        text: { type: 'string' },
-        kind: coordinationKind,
-        wake: { type: 'boolean' },
-        replyExpected: { type: 'boolean' },
-      },
-      required: ['messageId', 'text'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'team_list_messages',
     description: 'List visible TeamGroup messages. Pass nextCursor as after to fetch only newer messages; unreadOnly filters unacknowledged.',
     inputSchema: {
@@ -169,25 +158,23 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
   {
-    name: 'team_get_message',
-    description: 'Read one TeamGroup message visible to this agent.',
-    inputSchema: {
-      type: 'object',
-      properties: { messageId: { type: 'string' } },
-      required: ['messageId'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session. Put detailed requirements under your own shared folder task directory (projects/<workspaceId>/tasks/<taskId>/ when the task has a Workspace, otherwise tasks/<taskId>/) and tell the Worker the path; the Worker writes result.md into its own shared folder at the same relative path and reports through automatic task.report.',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session. Write the requirements brief and input files under your own shared folder first, then pass only task title plus briefPath/inputPaths/resultPath under /shared/...; never paste the Coordinator session history, file contents, logs or base64 into the request. The Worker reads the files directly and writes result.md into its own shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path).',
     inputSchema: {
       type: 'object',
       properties: {
         teamId: { type: 'string' },
         workerAgentId: { type: 'string' },
-        request: { type: 'string' },
-        title: { type: 'string' },
+        title: { type: 'string', description: 'Short human-readable task title shown in notifications and reports.' },
+        briefPath: { type: 'string', description: 'Shared-folder path (/shared/...) of the requirements brief.md. Preferred over inline request text.' },
+        inputPaths: {
+          type: 'array',
+          maxItems: 32,
+          items: { type: 'string' },
+          description: 'Shared-folder paths (/shared/...) of required input files/directories.',
+        },
+        resultPath: { type: 'string', description: 'Optional shared-folder path (/shared/...) where the Worker should write result.md.' },
+        request: { type: 'string', description: 'Optional short note (backward-compatible). Do not use for long requirements or session history.' },
         sharedWorkspaces: {
           type: 'array',
           maxItems: 16,
@@ -200,17 +187,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
           description: 'Optional controlled Workspace write scope for the Worker task. Defaults to personal-shared-folder (does not hold the Workspace root write lock); set workspace-root only when the Worker must write the shared Workspace root.',
         },
       },
-      required: ['teamId', 'workerAgentId', 'request'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'team_get_task',
-    description: 'Read a TeamGroup delegated task visible to this agent.',
-    inputSchema: {
-      type: 'object',
-      properties: { taskId: { type: 'string' } },
-      required: ['taskId'],
+      required: ['teamId', 'workerAgentId'],
       additionalProperties: false,
     },
   },
@@ -251,18 +228,12 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_backup_status',
-    description: 'Read one TeamGroup backup job.',
+    description: 'Read one TeamGroup backup job, or list backup jobs when jobId is omitted.',
     inputSchema: {
       type: 'object',
       properties: { teamId: { type: 'string' }, jobId: { type: 'string' } },
-      required: ['jobId'],
       additionalProperties: false,
     },
-  },
-  {
-    name: 'team_backup_list',
-    description: 'List backup jobs for one TeamGroup.',
-    inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
   },
   {
     name: 'team_restore_request',
@@ -343,7 +314,7 @@ const SHE_TEAM_TOOL_NAME_SET = new Set<string>(SHE_TEAM_TOOL_NAMES)
 
 /** Return the canonical tool-name surface for a host-computed role. */
 export function sheTeamToolNamesForSurface(surface: TeamToolSurfaceKind): readonly SheTeamToolName[] {
-  if (surface === 'coordinator') return SHE_TEAM_TOOL_NAMES
+  if (surface === 'coordinator') return SHE_COORDINATOR_TEAM_TOOL_NAMES
   if (surface === 'worker') return SHE_WORKER_TEAM_TOOL_NAMES
   return SHE_UNASSIGNED_TEAM_TOOL_NAMES
 }

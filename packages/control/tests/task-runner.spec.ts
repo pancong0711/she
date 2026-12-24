@@ -185,6 +185,7 @@ function createHarness(
     readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
     readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
     readonly activeWaitForTask?: import('@she/control').TaskRunnerDeps['activeWaitForTask']
+    readonly reportPointerForTask?: import('@she/control').TaskRunnerDeps['reportPointerForTask']
   } = {},
 ) {
   const clock = new FixedClock(1_000)
@@ -240,6 +241,7 @@ function createHarness(
       ...(options.allowedTeamToolsForAgent === undefined ? {} : { allowedTeamToolsForAgent: options.allowedTeamToolsForAgent }),
       ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
       ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
+      ...(options.reportPointerForTask === undefined ? {} : { reportPointerForTask: options.reportPointerForTask }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -663,6 +665,35 @@ describe('TaskRunner', () => {
   })
 
 
+  it('prefixes delegated task reports with task id/title and uses the compact result pointer', async () => {
+    const { service, runner, communications } = createHarness('success', undefined, undefined, undefined, undefined, {
+      reportPointerForTask: ({ task }) =>
+        `status: completed\nresult: /shared/worker-shared/projects/ws-1/tasks/${task.id}/result.md`,
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1',
+      workspaceId: 'ws-1',
+      request: 'long coordinator-provided implementation context that should stay out of the report',
+      title: '迁移脚本',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    const summary = reports[0]?.payload.type === 'task-report' ? reports[0].payload.summary : ''
+    expect(summary).toBe([
+      `[task ${submitted.task.id} · 迁移脚本]`,
+      'status: completed',
+      `result: /shared/worker-shared/projects/ws-1/tasks/${submitted.task.id}/result.md`,
+    ].join('\n'))
+    // The Worker's raw final text and the Coordinator's original request do
+    // not leak into the completion report.
+    expect(summary).not.toContain('working')
+    expect(summary).not.toContain('coordinator-provided')
+  })
+
   it('reuses an existing terminal task.report instead of enqueuing a duplicate result', async () => {
     const { service, runner, communications, tasks } = createHarness('success')
     const submitted = await service.submit({
@@ -745,7 +776,7 @@ describe('TaskRunner', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({
       kind: 'task.report',
-      payload: { type: 'task-report', reportKind: 'input-required', summary: 'need the API key location from the secretary' },
+      payload: { type: 'task-report', reportKind: 'input-required', summary: `[task ${submitted.task.id}]\nneed the API key location from the secretary` },
     })
     expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
   })

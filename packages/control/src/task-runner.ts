@@ -92,6 +92,18 @@ export interface TaskRunnerDeps extends TaskServiceDeps {
    */
   readonly promptContextForTask?: (task: Task, agentId: string) => Promise<string | undefined>
   /**
+   * Optional host-authored compact report body for one task kind. Returning a
+   * value replaces the worker's raw final text for task.report, for example
+   * with a status + result.md pointer for delegated Team tasks. The host still
+   * owns task id/title decoration.
+   */
+  readonly reportPointerForTask?: (input: {
+    readonly task: Task
+    readonly reportKind: TaskReportKind
+    readonly finalText: string
+    readonly events: readonly AgentEventEnvelope[]
+  }) => Promise<string | undefined> | string | undefined
+  /**
    * Copy/upload durable task attachments into the target runtime workspace or
    * sandbox inbox before the prompt runs. Returns the Agent-visible paths that
    * are injected into the prompt.
@@ -149,6 +161,24 @@ function toDomainError(error: unknown, code = 'agent_error'): DomainError {
 
 function sheErrorToDomainError(error: { readonly code: string; readonly message: string; readonly retryable: boolean }): DomainError {
   return { code: error.code, message: error.message, retryable: error.retryable }
+}
+
+/**
+ * Human- and machine-readable task identity prefix. Task reports are shown in
+ * shared app dialogs alongside unrelated conversations, so every report must
+ * carry its task id (and title when known) instead of an anonymous paragraph.
+ */
+export function taskReportHeader(task: Pick<Task, 'id' | 'title'>): string {
+  const title = task.title?.trim()
+  return `[task ${task.id}${title === undefined || title === '' ? '' : ` · ${title}`}]`
+}
+
+/** Prefix a task report summary once; idempotent for callback-provided strings. */
+export function decorateTaskReportSummary(task: Pick<Task, 'id' | 'title'>, summary: string): string {
+  const body = summary.trim()
+  const header = taskReportHeader(task)
+  if (body === '') return header
+  return body.startsWith(header) ? body : `${header}\n${body}`
 }
 
 /** Prompt block that points the Agent at materialized attachment paths. */
@@ -469,6 +499,19 @@ export class TaskRunner {
     return Array.from(candidate).slice(0, 4_000).join('')
   }
 
+  private async taskReportBody(
+    task: Task,
+    reportKind: TaskReportKind,
+    events: readonly AgentEventEnvelope[],
+  ): Promise<string> {
+    const finalText = this.reportSummary(task, events)
+    if (this.deps.reportPointerForTask === undefined) return finalText
+    const pointer = await Promise.resolve(
+      this.deps.reportPointerForTask({ task, reportKind, finalText, events }),
+    ).catch(() => undefined)
+    return pointer?.trim() || finalText
+  }
+
   private async recordTaskReport(
     task: Task,
     events: readonly AgentEventEnvelope[],
@@ -509,6 +552,11 @@ export class TaskRunner {
     }
     const now = this.deps.clock.now()
     const messageId = this.deps.ids.next('communication')
+    const reportKind = override?.reportKind ?? this.reportKindForTask(task)
+    const summary = decorateTaskReportSummary(
+      task,
+      override?.summary ?? await this.taskReportBody(task, reportKind, events),
+    )
     const message: CommunicationMessage = {
       id: messageId,
       schema: 1,
@@ -533,8 +581,8 @@ export class TaskRunner {
       priority: override?.priority ?? (task.status === 'failed' || task.status === 'needs_attention' ? 'high' : 'normal'),
       payload: {
         type: 'task-report',
-        reportKind: override?.reportKind ?? this.reportKindForTask(task),
-        summary: override?.summary ?? this.reportSummary(task, events),
+        reportKind,
+        summary,
         ...(task.reportArtifactId === null ? {} : { artifactIds: [task.reportArtifactId] }),
       },
       wake: true,

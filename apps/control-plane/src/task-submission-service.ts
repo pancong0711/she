@@ -72,6 +72,8 @@ export interface InternalTaskSubmissionOptions {
   readonly rootTaskId?: string
   /** Explicit Workspace write intent supplied by trusted Team delegation paths. */
   readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
+  /** Optional Agent-visible shared-folder result path for delegated tasks. */
+  readonly resultPath?: string
   readonly delegationDepth?: number
   /** Audit-only coordinator attribution supplied by trusted Team tool paths. */
   readonly coordinatorAgentId?: string
@@ -512,6 +514,7 @@ export class TaskSubmissionService {
       sessionMode,
       ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
       ...(input.title === undefined ? {} : { title: input.title }),
+      ...(internal.resultPath === undefined ? {} : { resultPath: internal.resultPath }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
       ...(input.workTaskId === undefined ? {} : { workTaskId: input.workTaskId }),

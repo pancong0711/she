@@ -35,6 +35,7 @@ const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
 export function topicTaskView(task: Task): GatewayTaskSnapshot {
   return {
     taskId: task.id,
+    ...(task.title === undefined ? {} : { title: task.title }),
     ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
     ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
     ...(task.workspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: task.workspaceWriteIntent }),

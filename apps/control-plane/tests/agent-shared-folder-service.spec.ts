@@ -338,8 +338,8 @@ describe('AgentSharedFolderService', () => {
 
     expect(mounts).toEqual([
       { resourceId: 'user-shared', readOnly: true },
-      { resourceId: personalSharedResourceId(coord.id), readOnly: true },
       { resourceId: personalSharedResourceId(newAgentId), readOnly: false },
+      { resourceId: personalSharedResourceId(coord.id), readOnly: true },
     ])
     const coordFolder = ctx.resources.get(personalSharedResourceId(coord.id))
     const newFolder = ctx.resources.get(personalSharedResourceId(newAgentId))
@@ -367,8 +367,8 @@ describe('AgentSharedFolderService', () => {
       { resourceId: personalSharedResourceId(worker.id), readOnly: true },
     ])
     expect(workerMounts).toEqual([
-      { resourceId: personalSharedResourceId(coord.id), readOnly: true },
       { resourceId: personalSharedResourceId(worker.id), readOnly: false },
+      { resourceId: personalSharedResourceId(coord.id), readOnly: true },
     ])
     expect(ctx.calls.filter(call => call.startsWith('stop:'))).toEqual(['stop:sbx-a', 'stop:sbx-b'])
     expect(ctx.calls.filter(call => call.startsWith('start:'))).toEqual(['start:sbx-a', 'start:sbx-b'])
@@ -423,7 +423,7 @@ describe('AgentSharedFolderService', () => {
     expect(mountMode(view, owner.id)).toBeUndefined()
   })
 
-  it('supports up to 16 team members and fails closed above the broker mount limit', async () => {
+  it('keeps Worker mounts at two above 16 members and fails closed only for the over-limit Coordinator', async () => {
     expect(MAX_AGENT_SHARED_MOUNTS).toBe(16)
     const agents = Array.from(
       { length: MAX_AGENT_SHARED_MOUNTS + 1 },
@@ -431,17 +431,53 @@ describe('AgentSharedFolderService', () => {
     )
     const ctx = await setup({ agents })
 
-    await expect(ctx.service.syncTeam(ctx.teamGroupId)).rejects.toMatchObject({
-      code: 'conflict',
-      message: expect.stringContaining('mount limit'),
+    const result = await ctx.service.syncTeam(ctx.teamGroupId)
+    expect(result.memberCount).toBe(MAX_AGENT_SHARED_MOUNTS + 1)
+    const coordinatorResult = result.results.find(item => item.agentId === agents[0]!.id)
+    expect(coordinatorResult).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('mount_limit_exceeded'),
     })
-    await expect(ctx.service.prepareTeamAgentMounts({
+    for (const item of result.results.slice(1)) {
+      expect(item.status).toBe('ok')
+      expect(mountsOf(ctx.sandboxes.get(item.sandboxName!)!)).toHaveLength(2)
+    }
+
+    // Adding one more Worker stays at 2 mounts; a new Coordinator's full view
+    // is still checked and fails closed before crossing the broker limit.
+    const mounts = await ctx.service.prepareTeamAgentMounts({
       teamGroupId: ctx.teamGroupId,
       agentId: 'sandbox:sbx-new:dsh',
-    })).rejects.toMatchObject({
-      code: 'conflict',
-      message: expect.stringContaining('mount limit'),
     })
+    expect(mounts).toHaveLength(2)
+    await expect(ctx.service.planAgentMounts(agents[0]!.id)).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('limit'),
+    })
+  })
+
+  it('uses star topology for three or more members so Workers do not mount each other', async () => {
+    const coord = agentView('sandbox:sbx-a:dsh', 'sbx-a')
+    const workerA = agentView('sandbox:sbx-b:dsh', 'sbx-b')
+    const workerB = agentView('sandbox:sbx-c:dsh', 'sbx-c')
+    const ctx = await setup({ agents: [coord, workerA, workerB] })
+
+    const result = await ctx.service.ensureTeamSharedSpace(ctx.teamGroupId)
+    expect(result.results.every(item => item.status === 'ok')).toBe(true)
+    expect(mountsOf(ctx.sandboxes.get('sbx-a')!)).toEqual(expect.arrayContaining([
+      { resourceId: personalSharedResourceId(coord.id), readOnly: false },
+      { resourceId: personalSharedResourceId(workerA.id), readOnly: true },
+      { resourceId: personalSharedResourceId(workerB.id), readOnly: true },
+    ]))
+    for (const sandbox of ['sbx-b', 'sbx-c']) {
+      const mounts = mountsOf(ctx.sandboxes.get(sandbox)!)
+      expect(mounts).toHaveLength(2)
+      expect(mounts).toEqual(expect.arrayContaining([
+        { resourceId: personalSharedResourceId(coord.id), readOnly: true },
+      ]))
+      expect(mounts.some(mount => mount.resourceId === personalSharedResourceId(workerA.id))).toBe(sandbox === 'sbx-b')
+      expect(mounts.some(mount => mount.resourceId === personalSharedResourceId(workerB.id))).toBe(sandbox === 'sbx-c')
+    }
   })
 
   it('preserves an explicit cross-Team share when the target Team syncs', async () => {

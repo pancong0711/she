@@ -72,9 +72,14 @@ export async function createQoderTeamToolServer(
         z.object({ kind: z.literal('workers') }),
       ]),
       kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']),
-      text: z.string(),
+      text: z.string().optional(),
+      taskId: z.string().optional(),
+      title: z.string().optional(),
+      paths: z.array(z.string()).max(32).optional(),
       sharedWorkspaces: z.array(z.string()).max(16).optional(),
       replyToMessageId: z.string().optional(),
+      wake: z.boolean().optional(),
+      replyExpected: z.boolean().optional(),
     }, async input => await invoke('team_send_message', input)),
     tool('team_shared_workspace', 'List or grant/revoke broker-managed shared folders/workspaces for the Team; every Agent already has an automatic personal folder.', {
       teamId: z.string(),
@@ -92,11 +97,6 @@ export async function createQoderTeamToolServer(
       caption: z.string().optional(),
       delivery: z.enum(['auto', 'inline', 'on-demand']).optional(),
     }, async input => await invoke('task_publish_artifact', input)),
-    tool('team_reply_message', 'Reply to a TeamGroup coordination message addressed to this agent.', {
-      messageId: z.string(),
-      text: z.string(),
-      kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']).optional(),
-    }, async input => await invoke('team_reply_message', input)),
     tool('team_list_messages', 'List TeamGroup messages visible to this agent.', {
       teamId: z.string(),
       direction: z.enum(['inbox', 'outbox', 'all']).optional(),
@@ -104,14 +104,14 @@ export async function createQoderTeamToolServer(
       threadId: z.string().optional(),
       limit: z.number().int().min(1).max(50).optional(),
     }, async input => await invoke('team_list_messages', input)),
-    tool('team_get_message', 'Read one TeamGroup message visible to this agent.', {
-      messageId: z.string(),
-    }, async input => await invoke('team_get_message', input)),
-    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write briefs under your personal shared folder task directory (projects/<workspaceId>/tasks/<taskId>/ when workspace-scoped, otherwise tasks/<taskId>/).', {
+    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write the brief and input files under your shared folder, then pass only title plus /shared/... path pointers; never paste Coordinator session history or file content.', {
       teamId: z.string(),
       workerAgentId: z.string(),
-      request: z.string(),
       title: z.string().optional(),
+      briefPath: z.string().optional(),
+      inputPaths: z.array(z.string()).max(32).optional(),
+      resultPath: z.string().optional(),
+      request: z.string().optional(),
       sharedWorkspaces: z.array(z.string()).max(16).optional(),
       workspaceWriteIntent: z.enum(['workspace-root', 'personal-shared-folder']).optional(),
     }, async input => await invoke('team_delegate_task', input)),
@@ -121,9 +121,6 @@ export async function createQoderTeamToolServer(
       text: z.string(),
       needsOwner: z.boolean().optional(),
     }, async input => await invoke('team_escalate_to_coordinator', input)),
-    tool('team_get_task', 'Read a TeamGroup delegated task visible to this agent.', {
-      taskId: z.string(),
-    }, async input => await invoke('team_get_task', input)),
     tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task; result files are read directly from the shared folder paths named in the task/report.', {
       taskId: z.string(),
     }, async input => await invoke('team_read_result', input)),
@@ -139,13 +136,10 @@ export async function createQoderTeamToolServer(
       previewId: z.string(),
       scopeDigest: z.string(),
     }, async input => await invoke('team_backup_run', input)),
-    tool('team_backup_status', 'Read one TeamGroup backup job.', {
+    tool('team_backup_status', 'Read one TeamGroup backup job, or list backup jobs when jobId is omitted.', {
       teamId: z.string().optional(),
-      jobId: z.string(),
+      jobId: z.string().optional(),
     }, async input => await invoke('team_backup_status', input)),
-    tool('team_backup_list', 'List backup jobs for one TeamGroup.', {
-      teamId: z.string().optional(),
-    }, async input => await invoke('team_backup_list', input)),
     tool('team_restore_request', 'Create a user-approved restore request from a TeamGroup backup snapshot.', {
       teamId: z.string().optional(),
       snapshotId: z.string(),

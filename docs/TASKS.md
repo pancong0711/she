@@ -264,9 +264,9 @@
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
 | SF1.1 | Per-agent shared folder 约定与自动准备：稳定资源 ID、owner=Agent、Team Agent 创建前挂载自己 `/shared/<id>` rw | — | [x] | 确定性 `agent-<16hex>-shared`；不新增 schema 字段；`prepareTeamAgentMounts` 与 provisioning 集成测试通过 |
-| SF1.2 | Team 成员 ro 绑定编排：加入/移除 Team 自动展开 ro bindings；忙碌 skip + 审计；`team-sync` 重试 | SF1.1 | [x] | 成员变更触发同步；运行中仅空闲 rebind；16 挂载上限 fail-closed；单测覆盖 |
+| SF1.2 | Team 成员 ro 绑定编排：加入/移除 Team 自动展开 bindings；忙碌 skip + 审计；`team-sync` 重试（M14 已收敛为 Coordinator 中心星型） | SF1.1 | [x] | 成员变更触发同步；运行中仅空闲 rebind；16 挂载上限 fail-closed；单测覆盖 |
 | SF1.3 | 目录树与消息指针：`tasks/<taskId>/{brief.md,inputs/,notes/,result.md,result/}`；prompt/工具描述只传路径 | SF1.1 | [x] | Team prompt、Worker/Coordinator 工具描述、Qoder adapter 与 `/outbox` 边界一致 |
-| SF1.4 | 删除 `team_send_file`：从协议工具清单、工具定义、工具面、prompt、测试中移除 | SF1.3 | [x] | Coordinator 21 / Worker 9 工具；`tools/list` 无 `team_send_file`；无残留模型调用面 |
+| SF1.4 | 删除 `team_send_file`：从协议工具清单、工具定义、工具面、prompt、测试中移除 | SF1.3 | [x] | 当时 Coordinator 21 / Worker 9，M14 进一步精简为 16 / 6；`tools/list` 无 `team_send_file`；无残留模型调用面 |
 | SF1.5 | Worker 结果写自己 shared folder，Coordinator 直接 ro 读取；不依赖宿主 outbox 回读 | SF1.2/SF1.3 | [x] | prompt 固化 `result.md` 路径；挂载即直读；未新增文件拷贝路径 |
 | SF1.6 | 跨 Team 同 broker 共享：显式 ro 绑定 + owner/admin 权限 + 跨主机 fallback 说明 | SF1.2 | [x] | `POST /v1/shared-workspaces/:id/share` owner/admin share2x 入口；PWA 个人目录“共享（只读）”；同 broker 跨 Team ro 直读；跨主机/federation 仅内部 broker transfer/export fallback 文档化 |
 | SF2.1 | 测试：per-agent folder、Team ro 绑定、share2x、消息指针、忙碌 skip、权限/rebind/16 上限、`team_send_file` 已移除 | SF1.1–SF1.5 | [x] | `agent-shared-folder-service.spec.ts` 等定向测试通过 |
@@ -278,7 +278,22 @@
 | SF1.8 | PWA/Client shared-folder 收尾可视化：Team sync 重试入口、同步结果、personal 标记、待重绑审计投影 | BL1.1/SF1.2 | [x] | `@she/client syncTeamSharedFolders`；PWA Team sync 面板与逐 Agent 结果；`AgentGroupAuditEventView.pending` 投影并在 Teams 审计展示 |
 | SF1.9 | Workspace 写意图接线：`team_delegate_task` Worker 子任务默认 `workspaceWriteIntent: 'personal-shared-folder'`，支持受控枚举显式 `workspace-root`，根任务保持默认 | TP3.1/SF1.7 | [x] | 同 Workspace 根任务持锁时 Worker 子任务可 claim，第二个 root 任务保持 queued；默认/显式/非法枚举测试与 `team-tool-service.spec.ts` 集成测试通过 |
 
+## M14 A2A 消息指针、Task 报告前缀与 Team 星型共享空间
+
+> 文档：`docs/20261223-优化-A2A消息与Team共享空间.md`
+
+| ID | 任务 | 依赖 | 状态 | 验收 |
+|---|---|---|---|---|
+| A2A2.1 | Task 可选 `title` / `resultPath` + SQLite v40 + `[task id · title]` report 头 | M13 | [x] | Task/DB/task.report 全链路保留标题；匿名后台回复不再出现 |
+| A2A2.2 | 指针优先委派：`briefPath/inputPaths/resultPath` + 可选 `request` + `/shared/` 校验 | A2A2.1 | [x] | 消息不携带 session 历史/文件正文；Worker 只读共享区指针 |
+| A2A2.3 | Worker 完成回传压缩为状态 + `result.md` 路径；`task.report` 使用 fresh runtime session | A2A2.2 | [x] | 不 resume Coordinator 交互 session；不重复粘贴正文 |
+| TEAM2.1 | Team 共享空间星型拓扑：本人 rw / Coordinator↔Worker 双向 ro / Worker 不互挂 | M13 | [x] | Worker 恒 2 mounts；Coordinator 超 16 仅该项 fail-closed |
+| TEAM2.2 | 一键入口 `ensureTeamSharedSpace` + `POST /v1/shared-workspaces/team-shared-space` + Coordinator 切换重算 | TEAM2.1 | [x] | API/Client/PWA 一键创建与幂等同步通过 |
+| TOOL2.1 | Coordinator 工具重叠审核与精简：21→16、Worker 9→6 | M13 | [x] | 移除 reply/get_message/get_task/backup_list 模型面；escalation 不计入 Coordinator；旧名仅内部兼容 |
+| TEST2.1 | 定向与全量测试 | A2A2.x/TEAM2.x/TOOL2.1 | [x] | typecheck / Vitest / PWA build 通过 |
+
 ## 当前执行记录
+- 2026-12-23：实施 A2A 消息与 Team 共享空间优化：Task 新增可选 `title/resultPath`（SQLite v40），`task.report` 统一加 `[task <id> · <title>]` 头并以状态 + `result.md` pointer 取代 Worker 原文；`team_delegate_task` 支持 `briefPath/inputPaths/resultPath` 指针优先与 `/shared/` 安全校验，`request` 降为可选短备注（指针模式限 300 字）；`team_send_message` 同步支持 `taskId/title/paths` 结构化指针；`CommunicationDeliveryWorker` 对 `task.report` 启用 fresh runtime session，不 resume Coordinator 交互上下文；`AgentSharedFolderService` 改星型拓扑（Worker 恒 own rw + Coordinator ro，Coordinator 挂全部 Worker ro）并新增 `ensureTeamSharedSpace` / `POST /v1/shared-workspaces/team-shared-space` 一键入口与 Coordinator 切换自动重算；Coordinator 工具面 21→16、Worker 9→6（移除 `team_reply_message/team_get_message/team_get_task/team_backup_list` 模型面，`team_escalate_to_coordinator` 不计入 Coordinator，旧名保留内部兼容 dispatch）；`task_backup_status` 合并列出/查询。`pnpm typecheck`、`pnpm test`、`pnpm pwa:build` 通过；文档：`docs/20261223-优化-A2A消息与Team共享空间.md`。
 - 2026-12-23：发布 dev 通道 companion `0.8.62-dev.1` / core `0.4.59-dev.1`：包含 Team context 共享文件夹真实挂载路径解析与挂载模式提示、PWA 共享区 Agent 多选授权、Team 个人共享区一键同步文案/幂等复用，以及 DSH/OpenCode/Claude Code/Codex/Kimi/Qwen/MCode sandbox-agent 内部权限对齐（DSH `/shared` Landlock 放行、OpenCode `external_directory` 放行、ACP `additionalDirectories`）；本地 `pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（234 files / 1351 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core smoke、companion verify 与 release hygiene（1514 files）通过；GitHub Release `dev` 资产与 Pages `/dev` 在线 manifest/bundle/launcher SHA-256 及 bytes 复核一致；发布提交 `16acf54` 的 CI/Pages 通过；最终验证提交 `63939d9` 的 CI（Node 24 PWA layout smoke 首轮 headless Chrome ECONNREFUSED，重跑失败 job 后通过）、Pages 与 Platform Smoke（Windows + macOS）均 success；发布前已完成去敏审计。
 - 2026-12-23：发布 dev 通道 companion `0.8.61-dev.2` / core `0.4.58-dev.2`：包含 Topic 降级 Phase 0–4.1、Workspace/ConversationRoute 硬范围、TaskQueue 收口、SQLite v31–v39 Contract、SharedFolder 协同与审核修复；`0.8.61-dev.1` 首轮发布后 CI PWA layout smoke 暴露 Schedules 超长 Team 名称横向溢出，追加 `c016f76` 修复并以 `dev.2` 重新发布；本地 `pnpm typecheck`、`pnpm test`（233 files / 1342 tests）、`pnpm pwa:build`、notices/security/release versions、`build-dev-release.sh`、core smoke、companion verify 与 release hygiene（1512 files）通过；GitHub Release `dev` 资产与 Pages `/dev` 在线 manifest/bundle/launcher SHA-256 及 bytes 复核一致；CI run `51320662359`、Pages run `51320662398`、Platform Smoke run `51320662466` 均 success；发布前已完成去敏审计。
 - 2026-12-23：Topic 降级 Phase 4.1d——Stage 4 Contract 收口与代码审核：Core/协议删除 `Topic.conversationKey`、`TopicCreatedPayload.conversationKey`、`CreateTopicRequest.conversationKey` 与 `TopicRepository.findActiveByConversation/listByConversation`；SQLite v39 删除 `topics.conversation_key` 与 `idx_topics_conversation`；关闭 conversationKey-only 与首个空白 `/submit` 自动建 Topic，`TopicManagementService.createTopic` 不再写 ConversationBinding，PWA/CLI 同步要求 Workspace/Topic 硬范围；删除 `TopicQueue`、`SHE_QUEUE_MODE=legacy`、worker legacy loop、`unfiled-topic.ts` 与 `ensureUnfiledTopicId` 残留；审核修复 deferred communication worker 按 Task Workspace/Team 与 Session metadata 绑定、TaskRunner Team-only 复用同 Team Session、TaskSubmission 复用旧 Session 回填 workspaceId、用户配额在范围解析后按 Workspace 计数、`/list` `/status` `/stop` 与用户任务授权去 Topic conversationKey、Session `conversationKey` 查询改走 ConversationRoute、HTTP 校验补 `workspaceId`；新增/更新硬范围、迁移与验证测试；`pnpm typecheck`、`pnpm test`（233 files / 1342 tests）、`pnpm pwa:build` 通过；文档：`docs/20261223-Topic降级-Phase4.1d-Stage4-Contract收口与代码审核.md`、`docs/RELEASE-TOPIC-DEMOTION-PHASE4.md`。

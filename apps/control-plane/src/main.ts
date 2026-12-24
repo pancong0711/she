@@ -94,7 +94,7 @@ import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStor
 import { createEventStreamAccess } from './event-access.js'
 import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from './attachment-store.js'
 import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
-import { AgentSharedFolderService, personalSharedResourceId } from './agent-shared-folder-service.js'
+import { AgentSharedFolderService, personalSharedMountPath, personalSharedResourceId, personalTaskDirAtMountPath, resolveAgentSharedMount } from './agent-shared-folder-service.js'
 import { SandboxBatchLifecycleService } from './sandbox-batch-lifecycle-service.js'
 import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
@@ -868,6 +868,7 @@ async function main(): Promise<void> {
         resolveResumePrompt: async task => await taskWaitService.resumePromptForTask(task.id),
         activeWaitForTask: async taskId => await taskWaitService.activeForTask(taskId),
         promptContextForTask,
+        reportPointerForTask,
         materializeAttachments: async input => await taskAttachmentMaterializer.prepare(input),
         agentConcurrencyLimit: agentId => agentWorkScheduler.effectiveConcurrency(agentId),
         reserveAgentSlot: task => agentWorkScheduler.reserve(task),
@@ -981,6 +982,9 @@ async function main(): Promise<void> {
         runAgentTurn: async (agentId, fn, sessionId) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId), sessionId === undefined ? {} : { sessionId }),
         isSessionBlocked: async sessionId => await taskWaitService.isSessionOccupied(sessionId),
         allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
+        // Background task completion must not reload the Coordinator's whole
+        // interactive chat history into the model turn.
+        freshSessionForMessage: message => message.kind === 'task.report',
         resolveDeliverySession: async ({ session }) => {
           if (await isTeamSessionReusable(session)) return undefined
           if (session.topicId === undefined && session.workspaceId === undefined) return undefined
@@ -1426,11 +1430,13 @@ async function main(): Promise<void> {
     diagnostics: migrationDiagnostics,
     workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
   })
-  async function promptContextForAgent(actorAgentId: string, taskId?: string, workspaceId?: string): Promise<string | undefined> {
+  async function promptContextForAgent(actorAgentId: string, taskId?: string, workspaceId?: string, title?: string, resultPath?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
     const teamContext = await buildTaskTeamPromptContext({
       actorAgentId,
       ...(taskId === undefined || taskId === '' ? {} : { taskId }),
+      ...(title === undefined || title.trim() === '' ? {} : { title }),
+      ...(resultPath === undefined || resultPath.trim() === '' ? {} : { resultPath }),
       ...(workspaceId === undefined || workspaceId.trim() === '' ? {} : { workspaceId }),
     }, {
       listGroupsForAgent: agent => store.agentGroups.listGroupsForAgent(agent),
@@ -1453,7 +1459,27 @@ async function main(): Promise<void> {
       .join('\n\n') || undefined
   }
   async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
-    return await promptContextForAgent(task.agentId ?? agentId, task.id, task.workspaceId)
+    return await promptContextForAgent(task.agentId ?? agentId, task.id, task.workspaceId, task.title, task.resultPath)
+  }
+  /**
+   * Compact completion report for delegated Team tasks. Details live in the
+   * Worker result.md; the Coordinator receives only status + path, with task
+   * id/title decoration applied centrally by TaskRunner.
+   */
+  async function reportPointerForTask(input: {
+    readonly task: import('@she/core').Task
+    readonly reportKind: string
+  }): Promise<string | undefined> {
+    if (input.task.teamGroupId === undefined || input.task.createdByAgentId === undefined) return undefined
+    if (input.reportKind !== 'completed') return undefined
+    const workerAgentId = input.task.agentId
+    if (workerAgentId === undefined || workerAgentId.trim() === '') return undefined
+    const views = await sharedWorkspaceService.list().catch(() => [])
+    const resolved = resolveAgentSharedMount(workerAgentId, views)
+    const mountPath = resolved?.mountPath ?? personalSharedMountPath(workerAgentId)
+    const resultPath = input.task.resultPath
+      ?? `${personalTaskDirAtMountPath(mountPath, input.task.id, input.task.workspaceId)}/result.md`
+    return [`status: ${input.reportKind}`, `result: ${resultPath}`].join('\n')
   }
   async function promptContextForMailbox(actorAgentId: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
@@ -2884,8 +2910,16 @@ async function main(): Promise<void> {
       if (removed) await teamLeadGrantService.reconcileCoordinator(groupId, localActorId)
       return removed
     },
-    setCoordinator: (groupId: string, input: import('@she/protocol').SetAgentGroupCoordinatorRequest) =>
-      teamLeadGrantService.setTeamCoordinator(groupId, input.agentId, localActorId),
+    setCoordinator: async (groupId: string, input: import('@she/protocol').SetAgentGroupCoordinatorRequest) => {
+      const updated = await teamLeadGrantService.setTeamCoordinator(groupId, input.agentId, localActorId)
+      // Star Topology shared folders bind the Coordinator ro into every Worker
+      // folder and every Worker ro into the Coordinator folder. Reconcile when
+      // the Coordinator changes so neither side keeps a stale mount.
+      await agentSharedFolderService.syncTeam(groupId).catch(error => {
+        process.stderr.write(`team shared-folder coordinator resync failed: ${error instanceof Error ? error.message : String(error)}\n`)
+      })
+      return updated
+    },
     clearCoordinator: (groupId: string) => teamLeadGrantService.clearTeamCoordinator(groupId, localActorId),
     listWorkerGrants: (groupId?: string) => agentGroupService.listWorkerGrants(groupId),
     createWorkerGrant: (input: Parameters<AgentGroupService['createWorkerGrant']>[0]) => agentGroupService.createWorkerGrant(input, localActorId),

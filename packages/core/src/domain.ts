@@ -508,6 +508,10 @@ export type TaskWorkspaceWriteIntent = 'workspace-root' | 'personal-shared-folde
 
 export interface Task {
   readonly id: TaskId
+  /** Optional human-readable task title, primarily for delegated task display. */
+  readonly title?: string
+  /** Optional Agent-visible shared-folder result path for delegated tasks. */
+  readonly resultPath?: string
   /** Optional Topic label snapshot; never used for authorization or queue correctness. */
   readonly topicId?: TopicId
   /** Hard project/file scope. Absent on legacy rows until backfill. */

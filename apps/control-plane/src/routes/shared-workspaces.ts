@@ -122,7 +122,7 @@ export async function handleSharedWorkspaceRoutes(
     return true
   }
 
-  if (url.pathname === '/v1/shared-workspaces/team-sync' && request.method === 'POST') {
+  if ((url.pathname === '/v1/shared-workspaces/team-sync' || url.pathname === '/v1/shared-workspaces/team-shared-space') && request.method === 'POST') {
     if (handlers.syncTeam === undefined) {
       jsonWrite(response, 404, resultErr(sheError('not_found', 'team shared-folder sync is not configured')))
       return true

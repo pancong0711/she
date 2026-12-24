@@ -31,6 +31,8 @@ export interface TaskWorkerOptions {
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /** Optional host-authored context prepended to the agent prompt. */
   readonly promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask']
+  /** Optional compact delegated-task report pointer body. */
+  readonly reportPointerForTask?: import('@she/control').TaskRunnerDeps['reportPointerForTask']
   /** Resolve a durable-wait resume prompt for a task promoted to ready. */
   readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
   /** Active durable wait probe used before settling a completed turn. */
@@ -74,6 +76,7 @@ export class TaskWorker {
         ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
         ...(options.promptContextForTask === undefined ? {} : { promptContextForTask: options.promptContextForTask }),
+        ...(options.reportPointerForTask === undefined ? {} : { reportPointerForTask: options.reportPointerForTask }),
         ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
         ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
         ...(options.materializeAttachments === undefined ? {} : { materializeAttachments: options.materializeAttachments }),

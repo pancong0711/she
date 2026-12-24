@@ -79,6 +79,13 @@ export async function syncTeamSharedFolders(
   return await mutateResult<TeamSharedFolderSyncView>('POST', '/v1/shared-workspaces/team-sync', input)
 }
 
+/** One-click create/sync the Team shared space (star topology). */
+export async function ensureTeamSharedSpace(
+  input: import('@she/protocol').EnsureTeamSharedSpaceRequest,
+): Promise<TeamSharedFolderSyncView> {
+  return await mutateResult<TeamSharedFolderSyncView>('POST', '/v1/shared-workspaces/team-shared-space', input)
+}
+
 export async function uploadSharedWorkspaceFile(
   resourceId: string,
   relativePath: string,

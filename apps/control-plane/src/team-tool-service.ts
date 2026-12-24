@@ -171,10 +171,10 @@ function optionalBoolean(value: unknown, field: string): boolean | undefined {
   return value
 }
 
-function optionalStringArray(value: unknown, field: string): readonly string[] | undefined {
+function optionalStringArray(value: unknown, field: string, maxItems = 16): readonly string[] | undefined {
   if (value === undefined || value === null) return undefined
   if (!Array.isArray(value)) throw new TopicManagementError('invalid_request', `${field} must be an array of strings`)
-  if (value.length > 16) throw new TopicManagementError('invalid_request', `${field} must contain at most 16 entries`)
+  if (value.length > maxItems) throw new TopicManagementError('invalid_request', `${field} must contain at most ${String(maxItems)} entries`)
   const result: string[] = []
   for (const item of value) {
     if (typeof item !== 'string' || item.trim() === '') {
@@ -264,10 +264,10 @@ export class TeamToolService {
     if (name === 'team_list_members') return await this.listMembers(actor, this.parseListMembers(input))
     if (name === 'team_send_message') return await this.sendMessage(actor, this.parseSendMessage(input))
     if (name === 'team_shared_workspace') return await this.sharedWorkspace(actor, this.parseSharedWorkspace(input))
-    if (name === 'task_publish_artifact') return await this.publishArtifact(actor, this.parsePublishArtifact(input))
     if (name === 'team_reply_message') return await this.replyMessage(actor, this.parseReplyMessage(input))
-    if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
     if (name === 'team_get_message') return await this.getMessage(actor, text(record(input, 'input').messageId, 'messageId'))
+    if (name === 'task_publish_artifact') return await this.publishArtifact(actor, this.parsePublishArtifact(input))
+    if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
     if (name === 'team_delegate_task') return await this.delegateTask(actor, this.parseDelegateTask(input))
     if (name === 'team_get_task') return await this.getTask(actor, this.parseTaskInput(input))
     if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
@@ -320,14 +320,24 @@ export class TeamToolService {
     if (kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
       throw new TopicManagementError('invalid_request', 'kind must be coordination.request, coordination.response or coordination.notice')
     }
-    const body = text(raw.text, 'text')
-    this.assertTextSize(body)
+    const body = optionalText(raw.text, 'text')
+    const taskId = optionalText(raw.taskId, 'taskId')
+    const title = optionalText(raw.title, 'title')
+    const rawPaths = optionalStringArray(raw.paths, 'paths', 32)
+    const paths = rawPaths?.map((item, index) => this.normalizeSharedReference(item, `paths[${String(index)}]`))
+    if (body === undefined && taskId === undefined && title === undefined && (paths === undefined || paths.length === 0)) {
+      throw new TopicManagementError('invalid_request', 'text or taskId/title/paths is required')
+    }
+    if (body !== undefined) this.assertTextSize(body)
     const sharedWorkspaces = optionalStringArray(raw.sharedWorkspaces, 'sharedWorkspaces')
     return {
       teamId: text(raw.teamId, 'teamId'),
       recipient: recipientOf(raw.recipient),
       kind,
-      text: body,
+      ...(body === undefined ? {} : { text: body }),
+      ...(taskId === undefined ? {} : { taskId }),
+      ...(title === undefined ? {} : { title }),
+      ...(paths === undefined ? {} : { paths }),
       ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
       ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
         ? {}
@@ -337,6 +347,60 @@ export class TeamToolService {
         ? {}
         : { replyExpected: optionalBoolean(raw.replyExpected, 'replyExpected') as boolean }),
     }
+  }
+
+  /** Validate a shared-folder path pointer; A2A messages never carry raw file content. */
+  private normalizeSharedReference(value: string, field: string): string {
+    const normalized = value.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+    if (!normalized.startsWith('/shared/') || normalized.length <= '/shared/'.length) {
+      throw new TopicManagementError('invalid_request', `${field} must be an absolute path under /shared/`)
+    }
+    if (normalized.length > 512) {
+      throw new TopicManagementError('invalid_request', `${field} is too long`)
+    }
+    const segments = normalized.slice('/shared/'.length).split('/')
+    if (segments.some(segment =>
+      segment === '' || segment === '.' || segment === '..' || /[\x00-\x1f\\]/.test(segment))) {
+      throw new TopicManagementError('invalid_request', `${field} contains an unsafe path segment`)
+    }
+    return normalized
+  }
+
+  private composeDelegateRequest(input: TeamToolDelegateTaskInput, resourceText?: string): string {
+    const hasPointer = input.briefPath !== undefined || input.inputPaths !== undefined || input.resultPath !== undefined
+    if (!hasPointer) {
+      if (input.request === undefined) {
+        throw new TopicManagementError('invalid_request', 'request or briefPath/inputPaths is required')
+      }
+      return resourceText === undefined ? input.request : `${input.request}\n\n${resourceText}`
+    }
+    const lines = ['[SHE delegated task]']
+    if (input.title !== undefined) lines.push(`title: ${input.title}`)
+    if (input.briefPath !== undefined) lines.push(`brief: ${input.briefPath}`)
+    if (input.inputPaths !== undefined && input.inputPaths.length > 0) {
+      lines.push('inputs:', ...input.inputPaths.map(path => `- ${path}`))
+    }
+    if (input.resultPath !== undefined) {
+      lines.push(`result: ${input.resultPath}`)
+    } else {
+      lines.push('result: write result.md under your own shared-folder task directory (shown in Team context); report only its path.')
+    }
+    if (input.request !== undefined) lines.push(`note: ${input.request}`)
+    if (resourceText !== undefined) lines.push('', resourceText)
+    return lines.join('\n')
+  }
+
+  private derivedDelegationTitle(input: TeamToolDelegateTaskInput): string {
+    const explicit = input.title?.trim()
+    if (explicit !== undefined && explicit !== '') return explicit
+    const requestLine = input.request?.split(/\r?\n/).map(line => line.trim()).find(line => line !== '')
+    if (requestLine !== undefined) return Array.from(requestLine).slice(0, 80).join('')
+    if (input.briefPath !== undefined) {
+      const segment = input.briefPath.split('/').filter(Boolean).at(-1) ?? ''
+      const stem = segment.replace(/\.md$/i, '').trim()
+      if (stem !== '') return stem
+    }
+    return 'Delegated task'
   }
 
   private normalizeTransferPath(value: string, field: string): string {
@@ -448,11 +512,35 @@ export class TeamToolService {
       && workspaceWriteIntent !== 'personal-shared-folder') {
       throw new TopicManagementError('invalid_request', 'workspaceWriteIntent must be workspace-root or personal-shared-folder')
     }
+    const request = optionalText(raw.request, 'request')
+    const briefRaw = optionalText(raw.briefPath, 'briefPath')
+    const resultRaw = optionalText(raw.resultPath, 'resultPath')
+    const inputPathsRaw = optionalStringArray(raw.inputPaths, 'inputPaths', 32)
+    const briefPath = briefRaw === undefined ? undefined : this.normalizeSharedReference(briefRaw, 'briefPath')
+    const resultPath = resultRaw === undefined ? undefined : this.normalizeSharedReference(resultRaw, 'resultPath')
+    const inputPaths = inputPathsRaw?.map((item, index) =>
+      this.normalizeSharedReference(item, `inputPaths[${String(index)}]`))
+    if (request === undefined && briefPath === undefined && inputPaths === undefined && resultPath === undefined) {
+      throw new TopicManagementError('invalid_request', 'request or briefPath/inputPaths is required')
+    }
+    if (request !== undefined) {
+      this.assertTextSize(request)
+      if ((briefPath !== undefined || inputPaths !== undefined || resultPath !== undefined)
+        && Array.from(request).length > 300) {
+        throw new TopicManagementError(
+          'invalid_request',
+          'request note must be at most 300 characters when briefPath/inputPaths is provided; put detailed requirements in brief.md',
+        )
+      }
+    }
     return {
       teamId: text(raw.teamId, 'teamId'),
       workerAgentId: text(raw.workerAgentId, 'workerAgentId'),
-      request: text(raw.request, 'request'),
+      ...(request === undefined ? {} : { request }),
       ...(optionalText(raw.title, 'title') === undefined ? {} : { title: optionalText(raw.title, 'title') as string }),
+      ...(briefPath === undefined ? {} : { briefPath }),
+      ...(inputPaths === undefined ? {} : { inputPaths }),
+      ...(resultPath === undefined ? {} : { resultPath }),
       ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
       ...(workspaceWriteIntent === undefined ? {} : { workspaceWriteIntent }),
     }
@@ -519,7 +607,7 @@ export class TeamToolService {
     const raw = record(input, 'input')
     return {
       ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
-      jobId: text(raw.jobId, 'jobId'),
+      ...(optionalText(raw.jobId, 'jobId') === undefined ? {} : { jobId: optionalText(raw.jobId, 'jobId') as string }),
     }
   }
 
@@ -764,7 +852,16 @@ export class TeamToolService {
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const senderSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
     const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, targets.map(target => target.id))
-    const messageText = resourceText === undefined ? input.text : `${input.text}\n\n${resourceText}`
+    const pointerLines: string[] = []
+    if (input.taskId !== undefined || input.title !== undefined) {
+      pointerLines.push(`task: ${input.taskId ?? '-'}${input.title === undefined ? '' : ` · ${input.title}`}`)
+    }
+    if (input.paths !== undefined && input.paths.length > 0) {
+      pointerLines.push('paths:', ...input.paths.map(path => `- ${path}`))
+    }
+    if (input.text !== undefined) pointerLines.push(input.text)
+    const baseText = pointerLines.join('\n')
+    const messageText = resourceText === undefined ? baseText : `${baseText}\n\n${resourceText}`
     this.assertTextSize(messageText)
     const messages: CommunicationMessageView[] = []
     const skipped: TeamToolSendMessageResult['skipped'][number][] = []
@@ -959,7 +1056,9 @@ export class TeamToolService {
     if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${workerAgentId}`)
     if (worker.id === actor.agentId) throw new TopicManagementError('conflict', 'cannot delegate a task to the same agent')
     const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, [worker.id])
-    const requestText = resourceText === undefined ? input.request : `${input.request}\n\n${resourceText}`
+    const title = this.derivedDelegationTitle(input)
+    const requestText = this.composeDelegateRequest({ ...input, title }, resourceText)
+    this.assertTextSize(requestText)
 
     let parentTask: Task | undefined
     let delegationDepth = 1
@@ -1009,7 +1108,7 @@ export class TeamToolService {
       ...(inheritedTopicId === undefined ? {} : { topicId: inheritedTopicId }),
       ...(inheritedWorkspaceId === undefined ? {} : { workspaceId: inheritedWorkspaceId }),
       request: requestText,
-      ...(input.title === undefined ? {} : { title: input.title }),
+      title,
       target: { kind: 'agent', agentId: worker.id },
       sessionMode: 'new',
       ...(parentTask === undefined ? {} : { parentTaskId: parentTask.id }),
@@ -1027,6 +1126,7 @@ export class TeamToolService {
       // Callers may explicitly request workspace-root through the strictly
       // validated TeamToolDelegateTaskInput enum when root writes are needed.
       workspaceWriteIntent: input.workspaceWriteIntent ?? 'personal-shared-folder',
+      ...(input.resultPath === undefined ? {} : { resultPath: input.resultPath }),
     })
     if (actorSession !== undefined && actorSession.agentId === actor.agentId) {
       const stamped = stampTeamSessionGroup(actorSession, membership.group.id)
@@ -1172,6 +1272,7 @@ export class TeamToolService {
     const teamId = await this.resolveTeamId(actor, input.teamId)
     await this.membership(actor, teamId)
     if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    if (input.jobId === undefined) return await this.deps.groupBackup.list(teamId)
     const job = await this.deps.groupBackup.get(teamId, input.jobId)
     if (job === undefined) throw new TopicManagementError('not_found', `backup job not found: ${input.jobId}`)
     return job

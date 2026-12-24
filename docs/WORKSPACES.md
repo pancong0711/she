@@ -193,13 +193,13 @@ Broker 会再次 realpath 校验后挂载；未选择时 `/workspace` 是 sandbo
 
 - 每个 Team Agent 拥有一个稳定 personal shared folder：`agent-<sha256(agentId).slice(0,16)>-shared`；
 - 资源创建时设置 `ownerAgentId = Agent id`，不新增 `kind`/`teamGroupId` schema 字段；
-- 自己的 sandbox 以 rw 挂载到 `/shared/<agentSharedId>`；同 Team 其他启用成员以 ro 挂载；
+- 自己的 sandbox 以 rw 挂载到 `/shared/<agentSharedId>`；星型可见性：Coordinator 对每个 Worker folder ro，每个 Worker 只对 Coordinator folder ro，Worker 之间默认不互挂；
 - Team Agent 创建时由 `AgentSharedFolderService.prepareTeamAgentMounts` 在容器创建前准备挂载计划；
 - Team 成员加入/移除后由 `agent_group` 成员变更钩子触发 `syncTeam` / `reconcileAfterMemberRemoved`；
 - 运行中 sandbox 仅在空闲时 stop→recreate→start；忙碌成员跳过并写入 `agent_group.shared_folders_pending_rebind` 审计事件，不会静默打断任务；
-- `POST /v1/shared-workspaces/team-sync` 可按当前成员关系重新计算并重试挂载；`@she/client.syncTeamSharedFolders` 与 PWA Shared Workspaces 的 Team 同步面板可显式重试并展示逐 Agent 结果；
+- `ensureTeamSharedSpace(teamGroupId)` / `POST /v1/shared-workspaces/team-shared-space`（兼容旧 `POST /v1/shared-workspaces/team-sync`）可一键创建/重算星型挂载；Coordinator 切换后自动重算；`@she/client.syncTeamSharedFolders`、`ensureTeamSharedSpace` 与 PWA Shared Workspaces 的 Team 面板可显式执行并展示逐 Agent 结果；
 - 自动同步的 pending 结果通过 `agent_group.shared_folders_pending_rebind` 审计事件记录，`AgentGroupAuditEventView.pending` 投影后在 PWA Teams 审计中可见；
-- 每个 sandbox 仍受 16 个 shared mount 上限约束，成员数超过上限时 fail closed；
+- 每个 sandbox 仍受 16 个 shared mount 上限约束；Worker 恒为 own rw + Coordinator ro 两个挂载，不随 Team 人数增长；Coordinator 需要 own + 全部 Worker folder，超过 16 时仅 Coordinator 项 fail closed（`mount_limit_exceeded`）；
 - `share2x`（指定 Agent ro）继续由 `PUT /v1/shared-workspaces/:resourceId/bindings/:agentId`、`POST /v1/shared-workspaces/:id/share` 或 `AgentSharedFolderService.sharePersonalFolderWithAgent` 完成。
 
 ### 10.2 Team 内文件交接约定

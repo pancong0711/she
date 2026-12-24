@@ -177,7 +177,7 @@ export interface AgentSharedFolderServiceDeps {
     SharedWorkspaceService,
     'list' | 'create' | 'bind' | 'setAgentMounts'
   >
-  readonly groups: Pick<AgentGroupRepository, 'listMembers' | 'listGroupsForAgent'>
+  readonly groups: Pick<AgentGroupRepository, 'get' | 'listMembers' | 'listGroupsForAgent'>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined> | AgentInstanceView | undefined
 }
 
@@ -286,6 +286,23 @@ export class AgentSharedFolderService {
   }
 
   /**
+   * One-click Team shared-space creation. Idempotently creates each member's
+   * personal folder and applies the star bindings:
+   *   - each Agent owns its folder rw;
+   *   - the Coordinator reads every Worker folder ro;
+   *   - every Worker reads the Coordinator folder ro.
+   *
+   * Unlike the earlier mesh, Workers do not mount each other's folders, so a
+   * Worker needs only two shared mounts regardless of Team size.
+   */
+  async ensureTeamSharedSpace(
+    teamGroupId: string,
+    options: { readonly rebind?: boolean; readonly prunePersonalAgentIds?: readonly string[] } = {},
+  ): Promise<TeamSharedFolderSyncResult> {
+    return await this.syncTeam(teamGroupId, options)
+  }
+
+  /**
    * Recompute the complete shared-mount list for an existing Agent using all
    * enabled Team memberships. Non-personal resources and explicit cross-Team
    * personal shares are preserved. Used by batch recreate when
@@ -297,26 +314,21 @@ export class AgentSharedFolderService {
   ): Promise<readonly SandboxSharedMount[]> {
     const normalized = agentId.trim()
     if (normalized === '') throw new TopicManagementError('invalid_request', 'agentId is required')
-    const groups = await this.deps.groups.listGroupsForAgent(normalized)
-    const teamGroups = groups.filter(group =>
-      group.kind === 'team' && group.enabled && group.archivedAt === undefined)
-    const memberIds = new Set<string>([normalized])
-    for (const group of teamGroups) {
+    const groups = (await this.deps.groups.listGroupsForAgent(normalized))
+      .filter(group => group.kind === 'team' && group.enabled && group.archivedAt === undefined)
+    const teamMembers = new Map<string, readonly string[]>()
+    const allMembers = new Set<string>([normalized])
+    for (const group of groups) {
       const members = await this.enabledTeamMembers(group.id)
       // listGroupsForAgent returns the group even when this Agent's membership
       // row was disabled; only an enabled membership contributes mounts.
       if (!members.includes(normalized)) continue
-      for (const memberId of members) memberIds.add(memberId)
-    }
-    if (memberIds.size > MAX_AGENT_SHARED_MOUNTS) {
-      throw new TopicManagementError(
-        'conflict',
-        `agent ${normalized} belongs to teams with ${String(memberIds.size)} members; per-Agent shared folders require ${String(memberIds.size)} mounts, exceeding the ${String(MAX_AGENT_SHARED_MOUNTS)} mount limit`,
-      )
+      teamMembers.set(group.id, members)
+      for (const memberId of members) allMembers.add(memberId)
     }
 
     const personalFolders = new Map<string, string>()
-    for (const memberId of memberIds) {
+    for (const memberId of allMembers) {
       const ensured = await this.ensurePersonalFolder(memberId, {
         allowMissingAgent: memberId !== normalized,
       })
@@ -328,14 +340,32 @@ export class AgentSharedFolderService {
     const personalOwnerById = managedPersonalOwnerMap(resources)
     const preserved = current.filter(mount => {
       const owner = personalOwnerById.get(mount.resourceId)
-      // Preserve non-personal resources and explicit cross-Team personal shares.
-      return owner === undefined || !memberIds.has(owner)
+      // Keep non-personal resources and explicit cross-Team personal shares.
+      // Personal folders of members of this Agent's Teams are rebuilt in the
+      // Star topology below so stale Worker↔Worker mesh mounts disappear.
+      return owner === undefined || !allMembers.has(owner)
     })
-    const managed: SandboxSharedMount[] = [...memberIds].map(memberId => ({
-      resourceId: personalFolders.get(memberId)!,
-      readOnly: memberId !== normalized,
-    }))
-    const desired = dedupeMounts([...preserved, ...managed])
+
+    const managed = new Map<string, SandboxSharedMount>()
+    const ownResourceId = personalFolders.get(normalized)
+    if (ownResourceId !== undefined) {
+      managed.set(ownResourceId, { resourceId: ownResourceId, readOnly: false })
+    }
+    for (const [groupId, members] of teamMembers) {
+      const coordinator = await this.resolveTeamCoordinator(groupId, members)
+      if (coordinator === normalized) {
+        for (const memberId of members) {
+          if (memberId === normalized) continue
+          const resourceId = personalFolders.get(memberId)
+          if (resourceId !== undefined) managed.set(resourceId, { resourceId, readOnly: true })
+        }
+      } else if (coordinator !== undefined) {
+        const resourceId = personalFolders.get(coordinator)
+        if (resourceId !== undefined) managed.set(resourceId, { resourceId, readOnly: true })
+      }
+    }
+
+    const desired = dedupeMounts([...preserved, ...managed.values()])
     if (desired.length > MAX_AGENT_SHARED_MOUNTS) {
       throw new TopicManagementError(
         'conflict',
@@ -356,41 +386,47 @@ export class AgentSharedFolderService {
     readonly existingMounts?: readonly SandboxSharedMount[]
   }): Promise<readonly SandboxSharedMount[]> {
     const members = await this.enabledTeamMembers(input.teamGroupId)
-    const memberIds = [...new Set([...members, input.agentId.trim()])].filter(id => id !== '')
-    if (memberIds.length > MAX_AGENT_SHARED_MOUNTS) {
-      throw new TopicManagementError(
-        'conflict',
-        `team ${input.teamGroupId} has ${String(memberIds.length)} members; per-Agent shared folders require ${String(memberIds.length)} mounts, exceeding the ${String(MAX_AGENT_SHARED_MOUNTS)} mount limit`,
-      )
-    }
-
+    const newAgentId = input.agentId.trim()
+    const memberIds = [...new Set([...members, newAgentId])].filter(id => id !== '')
     const resourceIds = new Map<string, string>()
     for (const memberId of memberIds) {
       const { workspace } = await this.ensurePersonalFolder(memberId, {
-        allowMissingAgent: memberId === input.agentId.trim(),
+        allowMissingAgent: memberId === newAgentId,
       })
       resourceIds.set(memberId, workspace.id)
     }
 
-    const ownId = resourceIds.get(input.agentId.trim())!
+    const group = await this.deps.groups.get(input.teamGroupId)
+    const configured = group?.coordinatorAgentId?.trim()
+    const coordinator = configured !== undefined && configured !== '' && memberIds.includes(configured)
+      ? configured
+      : (members[0] ?? newAgentId)
     const teamPersonalIds = new Set(resourceIds.values())
-    // Remove only this Team's own personal-folder ids so an explicitly
-    // mounted cross-Team personal folder is not dropped by provisioning.
+    // Drop only this Team's managed personal folders from a caller-supplied list
+    // so explicit cross-Team shares survive provisioning.
     const preserved = (input.existingMounts ?? []).filter(mount =>
       !teamPersonalIds.has(mount.resourceId))
-    const managed: SandboxSharedMount[] = memberIds.map(memberId => ({
-      resourceId: resourceIds.get(memberId)!,
-      readOnly: memberId !== input.agentId.trim(),
-    }))
-    // Ensure own folder is always rw even if a caller supplied it as ro.
-    const desired = dedupeMounts([
-      ...preserved,
-      ...managed.map(mount => mount.resourceId === ownId ? { ...mount, readOnly: false } : mount),
-    ])
+
+    const ownId = resourceIds.get(newAgentId)!
+    const managed: SandboxSharedMount[] = [{ resourceId: ownId, readOnly: false }]
+    if (coordinator === newAgentId) {
+      for (const memberId of members) {
+        if (memberId === newAgentId) continue
+        const resourceId = resourceIds.get(memberId)
+        if (resourceId !== undefined) managed.push({ resourceId, readOnly: true })
+      }
+    } else {
+      const coordinatorResourceId = resourceIds.get(coordinator)
+      if (coordinatorResourceId !== undefined) {
+        managed.push({ resourceId: coordinatorResourceId, readOnly: true })
+      }
+    }
+
+    const desired = dedupeMounts([...preserved, ...managed])
     if (desired.length > MAX_AGENT_SHARED_MOUNTS) {
       throw new TopicManagementError(
         'conflict',
-        `sandbox ${input.agentId} would require ${String(desired.length)} shared mounts, exceeding the ${String(MAX_AGENT_SHARED_MOUNTS)} limit`,
+        `sandbox ${newAgentId} would require ${String(desired.length)} shared mounts, exceeding the ${String(MAX_AGENT_SHARED_MOUNTS)} limit`,
       )
     }
     return desired
@@ -413,12 +449,6 @@ export class AgentSharedFolderService {
     if (memberIds.length === 0) {
       return { teamGroupId, memberCount: 0, results: [] }
     }
-    if (memberIds.length > MAX_AGENT_SHARED_MOUNTS) {
-      throw new TopicManagementError(
-        'conflict',
-        `team ${teamGroupId} has ${String(memberIds.length)} members; per-Agent shared folders require ${String(memberIds.length)} mounts, exceeding the ${String(MAX_AGENT_SHARED_MOUNTS)} mount limit`,
-      )
-    }
 
     const personalFolders = new Map<string, { resourceId: string; created: boolean }>()
     for (const agentId of memberIds) {
@@ -431,6 +461,7 @@ export class AgentSharedFolderService {
 
     // Read once after creation so current bindings include all just-created
     // folders and every non-personal mount can be preserved.
+    const coordinator = await this.resolveTeamCoordinator(teamGroupId, memberIds)
     const resources = await this.deps.sharedWorkspaces.list()
     const personalOwnerById = managedPersonalOwnerMap(resources)
     const pruneOwners = new Set(options.prunePersonalAgentIds ?? [])
@@ -464,7 +495,15 @@ export class AgentSharedFolderService {
       }
 
       const current = currentMountsForAgent(resources, agentId)
-      const desired = desiredTeamMounts(agentId, memberIds, personalFolders, current, personalOwnerById, pruneOwners)
+      const desired = desiredTeamMounts(
+        agentId,
+        memberIds,
+        coordinator,
+        personalFolders,
+        current,
+        personalOwnerById,
+        pruneOwners,
+      )
       if (desired.length > MAX_AGENT_SHARED_MOUNTS) {
         results.push({
           agentId,
@@ -600,6 +639,23 @@ export class AgentSharedFolderService {
     }
   }
 
+  /**
+   * Resolve the Team's current Coordinator for star-topology bindings. The
+   * group field is authoritative; when a Team has no explicit Coordinator yet
+   * the first enabled member is used as a bootstrap hub (matching the
+   * TeamGroup first-member auto-assignment rule).
+   */
+  private async resolveTeamCoordinator(
+    teamGroupId: string,
+    memberIds: readonly string[],
+  ): Promise<string | undefined> {
+    if (memberIds.length === 0) return undefined
+    const group = await this.deps.groups.get(teamGroupId)
+    const configured = group?.coordinatorAgentId?.trim()
+    if (configured !== undefined && configured !== '' && memberIds.includes(configured)) return configured
+    return memberIds[0]
+  }
+
   private async enabledTeamMembers(teamGroupId: string): Promise<readonly string[]> {
     const members = await this.deps.groups.listMembers(teamGroupId)
     return [...new Set(
@@ -639,6 +695,7 @@ function currentMountsForAgent(
 function desiredTeamMounts(
   agentId: string,
   memberIds: readonly string[],
+  coordinatorAgentId: string | undefined,
   personalFolders: ReadonlyMap<string, { readonly resourceId: string }>,
   current: readonly SandboxSharedMount[],
   personalOwnerById: ReadonlyMap<string, string>,
@@ -654,9 +711,25 @@ function desiredTeamMounts(
     if (memberIdsSet.has(owner)) return false
     return !pruneOwners.has(owner)
   })
-  const teamMounts: SandboxSharedMount[] = memberIds.map(memberId => ({
-    resourceId: personalFolders.get(memberId)!.resourceId,
-    readOnly: memberId !== agentId,
-  }))
+
+  // Star topology:
+  // - every Agent mounts its own folder rw;
+  // - the Coordinator mounts every Worker folder ro;
+  // - each Worker mounts only the Coordinator folder ro (no Worker↔Worker mesh).
+  const teamMounts: SandboxSharedMount[] = []
+  const ownFolder = personalFolders.get(agentId)
+  if (ownFolder !== undefined) teamMounts.push({ resourceId: ownFolder.resourceId, readOnly: false })
+  if (coordinatorAgentId === agentId) {
+    for (const memberId of memberIds) {
+      if (memberId === agentId) continue
+      const folder = personalFolders.get(memberId)
+      if (folder !== undefined) teamMounts.push({ resourceId: folder.resourceId, readOnly: true })
+    }
+  } else if (coordinatorAgentId !== undefined) {
+    const coordinatorFolder = personalFolders.get(coordinatorAgentId)
+    if (coordinatorFolder !== undefined) {
+      teamMounts.push({ resourceId: coordinatorFolder.resourceId, readOnly: true })
+    }
+  }
   return dedupeMounts([...preserved, ...teamMounts])
 }

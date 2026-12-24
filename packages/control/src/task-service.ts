@@ -51,6 +51,8 @@ export interface SubmitTaskInput {
   readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
   readonly request: string
   readonly title?: string
+  /** Optional shared-folder result document path for delegated tasks. */
+  readonly resultPath?: string
   readonly attachments?: readonly AttachmentRef[]
   readonly priority?: TaskPriority
   readonly risk?: TaskRisk
@@ -196,8 +198,12 @@ export class TaskService {
       ...(resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? {} : { agentSessionId: resolvedAgentSessionId }),
     })
     const queuePosition = existingTasks.filter(task => task.status === 'queued').length + 1
+    const resolvedTitle = input.title?.trim()
+    const resolvedResultPath = input.resultPath?.trim()
     const task: Task = {
       id: taskId,
+      ...(resolvedTitle === undefined || resolvedTitle === '' ? {} : { title: resolvedTitle }),
+      ...(resolvedResultPath === undefined || resolvedResultPath === '' ? {} : { resultPath: resolvedResultPath }),
       ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(resolvedWorkspaceId === undefined || resolvedWorkspaceId === '' ? {} : { workspaceId: resolvedWorkspaceId }),
       ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),

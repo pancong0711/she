@@ -70,6 +70,20 @@ describe('TaskService', () => {
     expect(result.events.map(item => item.event.type)).toEqual(['task.enqueued'])
   })
 
+  it('persists an optional display title and shared-folder result path', async () => {
+    const { service } = createService()
+    const result = await service.submit({
+      workspaceId: 'workspace-1',
+      request: 'do delegated work',
+      title: '  迁移脚本  ',
+      resultPath: '/shared/agent-worker-shared/tasks/task-1/result.md',
+    })
+    expect(result.task).toMatchObject({
+      title: '迁移脚本',
+      resultPath: '/shared/agent-worker-shared/tasks/task-1/result.md',
+    })
+  })
+
   it('rejects conversationKey-only submission now that Topic auto-creation is removed', async () => {
     const { service, topics } = createService()
     await expect(service.submit({

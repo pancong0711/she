@@ -7,6 +7,8 @@ import { parseJson, type SqlValue } from './support.js'
 
 interface TaskRow {
   id: string
+  title: string | null
+  result_path: string | null
   topic_id: string | null
   workspace_id: string | null
   workspace_write_intent: string | null
@@ -46,6 +48,8 @@ interface TaskRow {
 function taskOf(row: TaskRow): Task {
   return {
     id: row.id,
+    ...(row.title === null ? {} : { title: row.title }),
+    ...(row.result_path === null ? {} : { resultPath: row.result_path }),
     ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     ...(row.workspace_write_intent === null
@@ -312,12 +316,14 @@ export class SqliteTaskRepository implements TaskRepository {
     return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO tasks (
-        id, topic_id, workspace_id, workspace_write_intent, seq, status, priority, risk, request_hash, request_excerpt,
+        id, title, result_path, topic_id, workspace_id, workspace_write_intent, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
         agent_id, schedule_id, parent_task_id, root_task_id, coordinator_agent_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        result_path = excluded.result_path,
         workspace_id = excluded.workspace_id,
         workspace_write_intent = excluded.workspace_write_intent,
         status = excluded.status,
@@ -348,6 +354,8 @@ export class SqliteTaskRepository implements TaskRepository {
         session_mode = excluded.session_mode
     `).run(
       task.id,
+      task.title ?? null,
+      task.resultPath ?? null,
       task.topicId ?? null,
       task.workspaceId ?? null,
       task.workspaceWriteIntent ?? null,

@@ -550,6 +550,8 @@ export interface GatewayInteractionResult {
 
 export interface GatewayTaskSnapshot {
   readonly taskId: string
+  /** Optional human-readable task title for UI/notification headers. */
+  readonly title?: string
   /** Optional Topic label; absent when the task is workspace-scoped only. */
   readonly topicId?: string
   /** Hard project/file scope; absent on legacy rows before backfill. */

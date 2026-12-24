@@ -275,25 +275,21 @@ describe('Qoder bridge', () => {
         return { messageId: 'comm-1', skipped: [] }
       },
     })
-    expect(handle.toolNames).toHaveLength(21)
+    expect(handle.toolNames).toHaveLength(17)
     expect(definitions.map(item => item.name)).toEqual([
       'team_context',
       'team_list_members',
       'team_send_message',
       'team_shared_workspace',
       'task_publish_artifact',
-      'team_reply_message',
       'team_list_messages',
-      'team_get_message',
       'team_delegate_task',
       'team_escalate_to_coordinator',
-      'team_get_task',
       'team_read_result',
       'team_cancel_child_task',
       'team_backup_preview',
       'team_backup_run',
       'team_backup_status',
-      'team_backup_list',
       'team_restore_request',
       'team_send_federated_message',
       'team_list_pending_approvals',
