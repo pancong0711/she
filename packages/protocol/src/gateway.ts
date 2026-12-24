@@ -15,6 +15,7 @@ import type {
 } from './common.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
 import type { AnyApprovalView, ApprovalDecisionView, ApprovalKindView, ApprovalPrincipalView } from './approval.js'
+import type { TaskTerminalEnvelope } from './task-terminal.js'
 
 export type GatewayProtocolVersion = typeof GATEWAY_PROTOCOL_VERSION
 
@@ -409,6 +410,8 @@ export interface GatewayArtifactCreatedEvent extends GatewayTaskEventBase {
 export interface GatewayTaskCompletedEvent extends GatewayTaskEventBase {
   readonly type: 'task.completed'
   readonly summary?: string
+  /** Host-built terminal envelope; connectors may render it directly. */
+  readonly terminalEnvelope?: TaskTerminalEnvelope
 }
 
 export interface GatewayTaskFailedEvent extends GatewayTaskEventBase {
@@ -423,6 +426,8 @@ export interface GatewayTaskFailedEvent extends GatewayTaskEventBase {
    * `outcome !== 'needs_attention'`.
    */
   readonly terminal?: boolean
+  /** Host-built terminal envelope; connectors may render it directly. */
+  readonly terminalEnvelope?: TaskTerminalEnvelope
   readonly error: SheError
 }
 

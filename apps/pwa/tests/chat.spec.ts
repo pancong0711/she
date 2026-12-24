@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { extractAgentReportText, taskFailureGuidance } from '../src/chat'
+import { extractAgentReportText, taskFailureGuidance, terminalEnvelopeForTaskEvent } from '../src/chat'
+import { taskTerminalMessageText } from '@she/protocol'
 
 describe('extractAgentReportText', () => {
   it('removes the SHE report header and keeps the agent answer', () => {
@@ -75,6 +76,33 @@ describe('chat message presentation helpers', () => {
     expect(sessionHue('session-a')).toBeGreaterThanOrEqual(0)
     expect(sessionHue('session-a')).toBeLessThan(360)
     expect(sessionStyle('session-a')).toEqual({ '--session-hue': String(sessionHue('session-a')) })
+  })
+})
+
+describe('terminalEnvelopeForTaskEvent', () => {
+  it('uses the host envelope when present and otherwise builds the same canonical headline', () => {
+    const preset = terminalEnvelopeForTaskEvent({
+      taskId: 'task-pwa-1',
+      title: '修复构建',
+      seq: 12,
+      terminalEnvelope: {
+        taskId: 'task-pwa-1',
+        status: 'succeeded',
+        statusLabel: '任务已完成',
+        headline: '任务已完成 · 任务编号 #12 · task task-pwa-1 · 修复构建',
+        title: '修复构建',
+        seq: 12,
+      },
+    }, 'failed')
+    expect(preset.status).toBe('succeeded')
+
+    const fallback = terminalEnvelopeForTaskEvent({
+      taskId: 'task-pwa-2',
+      title: '由事件字段构造',
+      seq: 13,
+    }, 'cancelled')
+    expect(fallback.headline).toBe('任务已取消 · 任务编号 #13 · task task-pwa-2 · 由事件字段构造')
+    expect(taskTerminalMessageText(fallback, '用户取消')).toBe(`${fallback.headline}\n用户取消`)
   })
 })
 

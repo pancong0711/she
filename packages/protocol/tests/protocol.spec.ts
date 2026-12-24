@@ -15,6 +15,8 @@ import {
   ok,
   sheError,
   isAgentCoordinatorCapable,
+  buildTaskTerminalEnvelope,
+  taskTerminalMessageText,
 } from '@she/protocol'
 
 describe('protocol common primitives', () => {
@@ -132,6 +134,40 @@ describe('protocol common primitives', () => {
         source: 'probe',
       },
     })).toBe(true)
+  })
+
+  it('builds one canonical, idempotent task terminal headline for every status', () => {
+    const completed = buildTaskTerminalEnvelope({
+      taskId: 'task-child-1',
+      title: '迁移脚本',
+      seq: 7,
+      status: 'succeeded',
+      parentTaskId: 'task-root-1',
+      sourceAgentId: 'worker-1',
+      sourceAgentRole: 'worker',
+    })
+    expect(completed.headline).toBe('任务已完成 · 任务编号 #7 · task task-child-1 · 迁移脚本')
+    expect(completed).toMatchObject({
+      status: 'succeeded',
+      statusLabel: '任务已完成',
+      parentTaskId: 'task-root-1',
+      sourceAgentRole: 'worker',
+    })
+    expect(buildTaskTerminalEnvelope({
+      taskId: 'task-2', status: 'failed', title: '   ', seq: 2,
+    }).headline).toBe('任务失败 · 任务编号 #2 · task task-2 · 未命名任务')
+    expect(buildTaskTerminalEnvelope({ taskId: 'task-3', status: 'cancelled', title: '取消测试' }).headline)
+      .toBe('任务已取消 · 任务编号 #? · task task-3 · 取消测试')
+    expect(buildTaskTerminalEnvelope({ taskId: 'task-4', status: 'interrupted', title: '中断测试', seq: 4 }).headline)
+      .toBe('任务已中断 · 任务编号 #4 · task task-4 · 中断测试')
+    expect(buildTaskTerminalEnvelope({ taskId: 'task-5', status: 'needs_attention', title: '补充信息', seq: 5 }).headline)
+      .toBe('任务等待补充信息 · 任务编号 #5 · task task-5 · 补充信息')
+
+    const body = '最终答复原文\n第二行'
+    const prefixed = taskTerminalMessageText(completed, body)
+    expect(prefixed).toBe(`${completed.headline}\n${body}`)
+    expect(taskTerminalMessageText(completed, prefixed)).toBe(prefixed)
+    expect(taskTerminalMessageText(completed)).toBe(completed.headline)
   })
 
   it('builds stable result and error values', () => {

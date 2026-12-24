@@ -599,6 +599,12 @@ describe('control-plane gateway event mapping', () => {
       event: {
         type: 'task.completed', title: '写 helloworld', seq: 7, parentTaskId: 'task-root',
         rootTaskId: 'task-root', summary: '写 helloworld',
+        terminalEnvelope: {
+          status: 'succeeded',
+          headline: '任务已完成 · 任务编号 #7 · task task-child · 写 helloworld',
+          title: '写 helloworld',
+          seq: 7,
+        },
       },
     })
   })
@@ -627,7 +633,10 @@ describe('control-plane gateway event mapping', () => {
     } as StoredEvent<SheDomainEvent>)
     expect(cancelled).toMatchObject({
       type: 'task',
-      event: { type: 'task.failed', outcome: 'cancelled', terminal: true, error: { code: 'cancelled' } },
+      event: {
+        type: 'task.failed', outcome: 'cancelled', terminal: true, error: { code: 'cancelled' },
+        terminalEnvelope: { status: 'cancelled', headline: expect.stringContaining('任务已取消 · 任务编号 #?') },
+      },
     })
 
     const attention = mapDomainEventToGateway({
@@ -639,7 +648,10 @@ describe('control-plane gateway event mapping', () => {
     } as StoredEvent<SheDomainEvent>)
     expect(attention).toMatchObject({
       type: 'task',
-      event: { type: 'task.failed', outcome: 'needs_attention', terminal: false },
+      event: {
+        type: 'task.failed', outcome: 'needs_attention', terminal: false,
+        terminalEnvelope: { status: 'needs_attention', headline: expect.stringContaining('任务等待补充信息') },
+      },
     })
 
     const artifact = mapDomainEventToGateway({

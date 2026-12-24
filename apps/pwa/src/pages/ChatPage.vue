@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  buildTaskTerminalEnvelope,
+  taskTerminalMessageText,
+  type TaskTerminalEnvelope,
+  type TaskTerminalStatus,
+} from '@she/protocol'
 import type {
   AgentDiagnosticsView,
   AgentInstanceView,
@@ -30,7 +36,7 @@ import {
   submitTaskToTarget,
   subscribeGatewayEvents,
 } from '../api'
-import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance } from '../chat'
+import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance, terminalEnvelopeForTaskEvent as terminalEnvelopeForTaskEventFields } from '../chat'
 import { chatSubmitTarget, resolveChatScope } from '../chat-scope'
 import { sessionStyle, type ChatMessage } from '../chat-message'
 import ChatMessageItem from '../components/ChatMessageItem.vue'
@@ -498,10 +504,11 @@ async function refreshArtifacts(task: string): Promise<void> {
   }
 }
 
-async function finalizeTask(task: string): Promise<void> {
+async function finalizeTask(task: string, terminal?: TaskTerminalEnvelope): Promise<void> {
   if (finalizedTaskId.value === task || finalizingTaskId.value === task) return
   finalizingTaskId.value = task
   streamMessageByTask.delete(task)
+  const envelope = terminal ?? buildTaskTerminalEnvelope({ taskId: task, status: 'succeeded' })
   let list: readonly ArtifactListItem[] = []
   try {
     list = await loadTaskArtifacts(task)
@@ -510,6 +517,7 @@ async function finalizeTask(task: string): Promise<void> {
     // The persisted report fallback is best effort.
   }
   const hasAssistantMessage = messages.value.some(message => message.taskId === task && message.role === 'assistant' && message.text.trim() !== '')
+  let terminalNotified = false
   try {
     if (!textDeltaTaskIds.has(task) && !hasAssistantMessage) {
       const report = list.find(item => item.fileName.toLowerCase().endsWith('.md'))
@@ -517,13 +525,23 @@ async function finalizeTask(task: string): Promise<void> {
         const text = extractAgentReportText(await loadArtifactText(report.id))
         if (text !== '') {
           append('assistant', text, { taskId: task, status: 'completed' })
-          append('system', '实时 agent 文本事件未到达；本回复已从任务报告 artifact 回填。', { taskId: task })
+          append('system', taskTerminalMessageText(envelope, '实时 agent 文本事件未到达；本回复已从任务报告 artifact 回填。'), {
+            taskId: task,
+            status: 'completed',
+          })
         } else {
-          append('system', '任务已完成，但任务报告为空。请检查 Agent 输出与 Agents 页的 last_error。', { taskId: task })
+          append('system', taskTerminalMessageText(envelope, '未收到 agent 文本，任务报告为空。请检查 Agent 输出与 Agents 页的 last_error。'), {
+            taskId: task,
+            status: 'completed',
+          })
         }
       } else {
-        append('system', '任务已完成，但没有收到 agent 文本，也没有可读取的任务报告。请检查 event stream、worker 和 Agent 状态。', { taskId: task })
+        append('system', taskTerminalMessageText(envelope, '没有收到 agent 文本，也没有可读取的任务报告。请检查 event stream、worker 和 Agent 状态。'), {
+          taskId: task,
+          status: 'completed',
+        })
       }
+      terminalNotified = true
     }
     for (const message of messages.value) {
       if (message.taskId !== task) continue
@@ -533,10 +551,15 @@ async function finalizeTask(task: string): Promise<void> {
         message.status = 'completed'
       }
     }
-    append('system', '任务完成', { taskId: task, status: 'completed' })
+    if (!terminalNotified) {
+      append('system', taskTerminalMessageText(envelope), { taskId: task, status: 'completed' })
+    }
     finalizedTaskId.value = task
   } catch (cause) {
-    append('system', `任务已完成，但读取最终回复失败：${cause instanceof Error ? cause.message : String(cause)}`, { taskId: task })
+    append('system', taskTerminalMessageText(envelope, `读取最终回复失败：${cause instanceof Error ? cause.message : String(cause)}`), {
+      taskId: task,
+      status: 'completed',
+    })
     finalizedTaskId.value = task
   } finally {
     finalizingTaskId.value = null
@@ -640,20 +663,49 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
     return
   }
   if (taskEvent.type === 'task.completed') {
-    void finalizeTask(taskEvent.taskId)
+    void finalizeTask(
+      taskEvent.taskId,
+      terminalEnvelopeForTaskEventFields(taskEvent, 'succeeded'),
+    )
     return
   }
   if (taskEvent.type === 'task.failed') {
-    streamMessageByTask.delete(taskEvent.taskId)
-    finalizedTaskId.value = taskEvent.taskId
-    lastFailure.value = { taskId: taskEvent.taskId, message: taskEvent.error.message }
-    append('system', `任务失败（${taskEvent.taskId}）：${taskEvent.error.message}`, { taskId: taskEvent.taskId, status: 'failed' })
-    for (const message of messages.value) {
-      if (message.taskId === taskEvent.taskId && message.role === 'assistant') message.status = 'failed'
+    const status: TaskTerminalStatus = taskEvent.outcome === 'cancelled'
+      ? 'cancelled'
+      : taskEvent.outcome === 'interrupted'
+        ? 'interrupted'
+        : taskEvent.outcome === 'needs_attention'
+          ? 'needs_attention'
+          : 'failed'
+    const envelope = terminalEnvelopeForTaskEventFields(taskEvent, status)
+    const nonTerminal = taskEvent.terminal === false || status === 'needs_attention'
+    if (!nonTerminal) {
+      streamMessageByTask.delete(taskEvent.taskId)
+      finalizedTaskId.value = taskEvent.taskId
+      for (const message of messages.value) {
+        if (message.taskId === taskEvent.taskId && message.role === 'assistant') {
+          message.status = status === 'cancelled' || status === 'interrupted' ? 'interrupted' : 'failed'
+        }
+      }
+      void refreshArtifacts(taskEvent.taskId)
+      if (taskId.value === taskEvent.taskId) taskId.value = null
+      void loadSessions(false)
     }
-    void refreshArtifacts(taskEvent.taskId)
-    if (taskId.value === taskEvent.taskId) taskId.value = null
-    void loadSessions(false)
+    if (status === 'failed') {
+      lastFailure.value = {
+        taskId: taskEvent.taskId,
+        message: taskTerminalMessageText(envelope, taskEvent.error.message),
+      }
+    } else if (status === 'needs_attention') {
+      lastFailure.value = {
+        taskId: taskEvent.taskId,
+        message: taskTerminalMessageText(envelope, taskEvent.error.message),
+      }
+    }
+    append('system', taskTerminalMessageText(envelope, taskEvent.error.message), {
+      taskId: taskEvent.taskId,
+      status: status === 'cancelled' || status === 'interrupted' ? 'interrupted' : 'failed',
+    })
   }
 }
 
@@ -1005,7 +1057,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
       </div>
       <div v-if="lastFailure" class="alert">
         <strong>最近一次任务执行失败</strong>
-        <p>{{ lastFailure.taskId }}：{{ lastFailure.message }}</p>
+        <p>{{ lastFailure.message }}</p>
         <p class="muted small-note">
           worker 显示 idle 只表示它当前没有在轮询/等待新任务，不表示任务没有被处理。
           {{ failureGuidance.detail }}

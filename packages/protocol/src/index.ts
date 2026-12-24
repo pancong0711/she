@@ -1,5 +1,6 @@
 export * from './common.js'
 export * from './gateway.js'
+export * from './task-terminal.js'
 export * from './management.js'
 export * from './team-tools.js'
 export * from './federation.js'

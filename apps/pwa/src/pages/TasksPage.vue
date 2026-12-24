@@ -217,7 +217,7 @@ watch(() => props.initialTaskId, taskId => {
             <tr v-for="task in tasks" :key="task.taskId">
               <td><span :class="['pill', task.status]">{{ task.status }}</span></td>
               <td>
-                <button class="link-button" @click="openTask(task.taskId)"><strong>{{ task.excerpt }}</strong></button><br /><small>{{ task.taskId }}</small>
+                <button class="link-button" @click="openTask(task.taskId)"><strong>#{{ task.seq }} · {{ task.title?.trim() || task.excerpt || '未命名任务' }}</strong></button><br /><small>task {{ task.taskId }}</small>
                 <p v-if="task.error" class="error-text small-note">错误：{{ task.error.message }} <span class="muted">({{ String((task.error.details as any)?.domainCode ?? task.error.code) }})</span></p>
               </td>
               <td><small>{{ task.agentId ?? '-' }}<br />{{ task.sandboxName ?? 'no sandbox' }} · {{ task.laneKey ?? 'serial' }}</small></td>
@@ -237,8 +237,8 @@ watch(() => props.initialTaskId, taskId => {
       <div v-if="selected" class="topic-detail">
         <div class="section-head">
           <div>
-            <h3>{{ selected.task.excerpt }}</h3>
-            <p class="muted"><code>{{ selected.task.taskId }}</code> · {{ selected.task.status }} · {{ selected.task.agentId ?? 'agent?' }}</p>
+            <h3>Task #{{ selected.task.seq }} · {{ selected.task.title?.trim() || '未命名任务' }}</h3>
+            <p class="muted">task <code>{{ selected.task.taskId }}</code> · {{ selected.task.status }} · {{ selected.task.agentId ?? 'agent?' }}</p>
           </div>
           <button class="secondary" @click="closeTask">关闭详情</button>
         </div>
@@ -252,6 +252,9 @@ watch(() => props.initialTaskId, taskId => {
               <div><span>session</span><b>{{ selected.task.agentSessionId ?? '-' }}</b></div>
               <div><span>external session</span><b>{{ selected.session?.externalSessionId ?? '-' }}</b></div>
               <div><span>session state</span><b>{{ selected.session?.state ?? '-' }}</b></div>
+              <div><span>parent task</span><b><code>{{ selected.task.parentTaskId ?? '-' }}</code></b></div>
+              <div><span>root task</span><b><code>{{ selected.task.rootTaskId ?? '-' }}</code></b></div>
+              <div><span>result path</span><b><code>{{ selected.task.resultPath ?? '-' }}</code></b></div>
               <div><span>lane</span><b><code>{{ selected.task.laneKey ?? 'serial' }}</code></b></div>
               <div><span>mode</span><b>{{ selected.task.sessionMode ?? '-' }}</b></div>
               <div v-if="selected.lease"><span>lease</span><b><code>{{ selected.lease.id }}</code> · {{ selected.lease.ownerId }}</b></div>

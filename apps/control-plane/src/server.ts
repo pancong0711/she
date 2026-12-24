@@ -77,6 +77,7 @@ import type {
 import {
   CHANNEL_CAPABILITIES_V1,
   GATEWAY_PROTOCOL_VERSION,
+  buildTaskTerminalEnvelope,
   makeCapabilitySet,
   sheError,
 } from '@she/protocol'
@@ -538,6 +539,21 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const workspaceRef = payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }
     const teamRef = payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }
     if (payload.to === 'succeeded') {
+      const summary = payload.summary
+        ?? payload.title
+        ?? (Array.from((payload.reason ?? '任务已完成').trim()).slice(0, 500).join('') || '任务已完成')
+      const terminalEnvelope = buildTaskTerminalEnvelope({
+        taskId: payload.taskId,
+        status: 'succeeded',
+        ...(payload.title === undefined ? {} : { title: payload.title }),
+        ...(payload.seq === undefined ? {} : { seq: payload.seq }),
+        ...(payload.parentTaskId === undefined ? {} : { parentTaskId: payload.parentTaskId }),
+        ...(payload.rootTaskId === undefined ? {} : { rootTaskId: payload.rootTaskId }),
+        ...(payload.sourceAgentId === undefined ? {} : { sourceAgentId: payload.sourceAgentId }),
+        ...(payload.sourceAgentRole === undefined ? {} : { sourceAgentRole: payload.sourceAgentRole }),
+        ...(payload.resultPath === undefined ? {} : { resultPath: payload.resultPath }),
+        summary,
+      })
       return {
         type: 'task',
         event: {
@@ -549,9 +565,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           type: 'task.completed',
           taskId: payload.taskId,
           ...(payload.topicId === undefined ? {} : { topicId: payload.topicId }),
-          summary: payload.summary
-            ?? payload.title
-            ?? (Array.from((payload.reason ?? '任务已完成').trim()).slice(0, 500).join('') || '任务已完成'),
+          summary,
+          terminalEnvelope,
         },
       }
     }
@@ -565,6 +580,24 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
             retryable: payload.error.retryable ?? false,
             details: { domainCode: payload.error.code },
           })
+      const terminalEnvelope = buildTaskTerminalEnvelope({
+        taskId: payload.taskId,
+        status: outcome === 'cancelled'
+          ? 'cancelled'
+          : outcome === 'interrupted'
+            ? 'interrupted'
+            : outcome === 'needs_attention'
+              ? 'needs_attention'
+              : 'failed',
+        ...(payload.title === undefined ? {} : { title: payload.title }),
+        ...(payload.seq === undefined ? {} : { seq: payload.seq }),
+        ...(payload.parentTaskId === undefined ? {} : { parentTaskId: payload.parentTaskId }),
+        ...(payload.rootTaskId === undefined ? {} : { rootTaskId: payload.rootTaskId }),
+        ...(payload.sourceAgentId === undefined ? {} : { sourceAgentId: payload.sourceAgentId }),
+        ...(payload.sourceAgentRole === undefined ? {} : { sourceAgentRole: payload.sourceAgentRole }),
+        ...(payload.resultPath === undefined ? {} : { resultPath: payload.resultPath }),
+        ...(payload.summary === undefined ? {} : { summary: payload.summary }),
+      })
       return {
         type: 'task',
         event: {
@@ -578,6 +611,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...(payload.topicId === undefined ? {} : { topicId: payload.topicId }),
           outcome,
           terminal: outcome !== 'needs_attention',
+          terminalEnvelope,
           error,
         },
       }

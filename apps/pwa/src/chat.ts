@@ -1,6 +1,12 @@
 /** Pure helpers for displaying task reports and gateway render events in the PWA chat. */
 
-import type { AgentInstanceView, RenderIntent } from '@she/protocol'
+import {
+  buildTaskTerminalEnvelope,
+  type AgentInstanceView,
+  type RenderIntent,
+  type TaskTerminalEnvelope,
+  type TaskTerminalStatus,
+} from '@she/protocol'
 
 /**
  * Remove the deterministic SHE report header so the chat shows the agent's
@@ -11,6 +17,43 @@ export function extractAgentReportText(markdown: string): string {
   const normalized = String(markdown ?? '').replace(/\r\n/g, '\n')
   const header = /^# SHE task report\n\n(?:- [^\n]*\n)+\n?/
   return normalized.replace(header, '').trim()
+}
+
+export interface TaskTerminalEventFields {
+  readonly taskId: string
+  readonly title?: string
+  readonly seq?: number
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
+  readonly sourceAgentId?: string
+  readonly sourceAgentRole?: 'coordinator' | 'worker'
+  readonly resultPath?: string
+  readonly summary?: string
+  readonly terminalEnvelope?: TaskTerminalEnvelope
+}
+
+/**
+ * Resolve the host terminal envelope for a gateway task event. Newer hosts
+ * send `terminalEnvelope`; older/synthetic events fall back to the same
+ * canonical formatter so PWA and connectors stay byte-identical.
+ */
+export function terminalEnvelopeForTaskEvent(
+  event: TaskTerminalEventFields,
+  status: TaskTerminalStatus,
+): TaskTerminalEnvelope {
+  if (event.terminalEnvelope !== undefined) return event.terminalEnvelope
+  return buildTaskTerminalEnvelope({
+    taskId: event.taskId,
+    status,
+    ...(event.title === undefined ? {} : { title: event.title }),
+    ...(event.seq === undefined ? {} : { seq: event.seq }),
+    ...(event.parentTaskId === undefined ? {} : { parentTaskId: event.parentTaskId }),
+    ...(event.rootTaskId === undefined ? {} : { rootTaskId: event.rootTaskId }),
+    ...(event.sourceAgentId === undefined ? {} : { sourceAgentId: event.sourceAgentId }),
+    ...(event.sourceAgentRole === undefined ? {} : { sourceAgentRole: event.sourceAgentRole }),
+    ...(event.resultPath === undefined ? {} : { resultPath: event.resultPath }),
+    ...(event.summary === undefined ? {} : { summary: event.summary }),
+  })
 }
 
 /** Flatten gateway render intents into the incremental text shown in chat. */
