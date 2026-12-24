@@ -2,7 +2,15 @@
 
 import type { AgentSessionRepository, EventStore, Task, TaskRepository } from '@she/core'
 import type { ApprovalRecord } from '@she/approval'
-import type { AgentEvent, SessionInteractionView, SessionMessageView, SessionTranscriptView } from '@she/protocol'
+import {
+  buildTaskTerminalEnvelope,
+  taskTerminalMessageText,
+  type AgentEvent,
+  type SessionInteractionView,
+  type SessionMessageView,
+  type SessionTranscriptView,
+  type TaskTerminalStatus,
+} from '@she/protocol'
 import { approvalRecordToView } from '@she/control'
 import { topicSessionView, topicTaskView } from './topic-query-service.js'
 
@@ -36,12 +44,34 @@ function approvalTranscriptStatus(status: ApprovalRecord['status']): SessionMess
   return 'failed'
 }
 
-function statusText(status: Task['status'], error: Task['error']): string | undefined {
-  if (status === 'succeeded') return '任务完成'
-  if (status === 'failed' || status === 'needs_attention') return `任务失败：${error?.message ?? 'unknown error'}`
-  if (status === 'interrupted') return '任务已中断'
-  if (status === 'cancelled') return '任务已取消'
+function terminalStatusOf(status: Task['status']): TaskTerminalStatus | undefined {
+  if (status === 'succeeded') return 'succeeded'
+  if (status === 'failed') return 'failed'
+  if (status === 'needs_attention') return 'needs_attention'
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'cancelled') return 'cancelled'
   return undefined
+}
+
+function statusText(task: Task): string | undefined {
+  const status = terminalStatusOf(task.status)
+  if (status === undefined) return undefined
+  const envelope = buildTaskTerminalEnvelope({
+    taskId: task.id,
+    status,
+    ...(task.title === undefined ? {} : { title: task.title }),
+    seq: task.seq,
+    ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
+    ...(task.rootTaskId === undefined ? {} : { rootTaskId: task.rootTaskId }),
+    ...(task.resultPath === undefined ? {} : { resultPath: task.resultPath }),
+    ...(task.error === null ? {} : { summary: task.error.message }),
+  })
+  const detail = status === 'failed'
+    ? (task.error?.message ?? 'unknown error')
+    : status === 'needs_attention'
+      ? (task.error?.message ?? '等待补充信息')
+      : undefined
+  return taskTerminalMessageText(envelope, detail)
 }
 
 function eventPayload(value: unknown): Record<string, unknown> {
@@ -54,7 +84,7 @@ interface MutableSessionMessage {
   readonly topicId?: string
   readonly taskId?: string
   readonly role: SessionMessageView['role']
-  readonly text: string
+  text: string
   readonly at: number
   status?: SessionMessageView['status']
   interaction?: SessionInteractionView
@@ -88,6 +118,7 @@ export class SessionTranscriptService {
         this.deps.approvals?.listByTask(task.id) ?? Promise.resolve([]),
       ])
       const repliedInteractions = new Set<string>()
+      const toolMessages = new Map<string, MutableSessionMessage>()
       let assistantText = ''
       let assistantAt: number | undefined
       for (const stored of taskEvents) {
@@ -121,15 +152,43 @@ export class SessionTranscriptService {
           continue
         }
         if (agentEvent.kind === 'tool-call') {
+          const toolText = `${agentEvent.toolName}: ${agentEvent.status}${agentEvent.detail === undefined ? '' : ` · ${agentEvent.detail}`}`
+          const toolStatus: NonNullable<MutableSessionMessage['status']> = agentEvent.status === 'completed'
+            ? 'completed'
+            : agentEvent.status === 'failed'
+              ? 'failed'
+              : 'running'
+          const toolCallId = agentEvent.toolCallId?.trim()
+          if (toolCallId !== undefined && toolCallId !== '') {
+            const existing = toolMessages.get(toolCallId)
+            if (existing !== undefined) {
+              existing.text = toolText
+              existing.status = toolStatus
+              continue
+            }
+            const message: MutableSessionMessage = {
+              id: `tool:${toolCallId}`,
+              sessionId: session.id,
+              ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+              taskId: task.id,
+              role: 'tool',
+              text: toolText,
+              at: stored.event.occurredAt,
+              status: toolStatus,
+            }
+            toolMessages.set(toolCallId, message)
+            messages.push(message)
+            continue
+          }
           messages.push({
             id: `tool:${stored.event.eventId}`,
             sessionId: session.id,
             ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             taskId: task.id,
             role: 'tool',
-            text: `${agentEvent.toolName}: ${agentEvent.status}${agentEvent.detail === undefined ? '' : ` · ${agentEvent.detail}`}`,
+            text: toolText,
             at: stored.event.occurredAt,
-            status: agentEvent.status === 'completed' ? 'completed' : agentEvent.status === 'failed' ? 'failed' : 'running',
+            status: toolStatus,
           })
           continue
         }
@@ -199,7 +258,7 @@ export class SessionTranscriptService {
           message.interaction = { ...message.interaction, resolved: true }
         }
       }
-      const status = statusText(task.status, task.error)
+      const status = statusText(task)
       if (status !== undefined) {
         messages.push({
           id: `system:${task.id}:${task.status}`,

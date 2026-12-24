@@ -14,7 +14,7 @@ import type {
   TaskRepository,
   TeamLeadPermission,
 } from '@she/core'
-import { TopicManagementError, approvalRecordToView } from '@she/control'
+import { TopicManagementError, approvalRecordToView, summarizeToolActivity } from '@she/control'
 import { communicationReplyExpected, communicationUnread, communicationWake } from '@she/core'
 import type { ApprovalDecisionAuthorizer, ApprovalGrantRepository, ApprovalService, ApprovalPrincipal } from '@she/approval'
 import { isAgentCoordinatorCapable } from '@she/protocol'
@@ -628,7 +628,21 @@ export class TeamToolService {
   }
 
   private parseTaskInput(input: unknown): TeamToolTaskInput {
-    return { taskId: text(record(input, 'input').taskId, 'taskId') }
+    const raw = record(input, 'input')
+    const includeActivity = optionalBoolean(raw.includeActivity, 'includeActivity')
+    if (raw.activityLimit !== undefined && raw.activityLimit !== null) {
+      if (typeof raw.activityLimit !== 'number' || !Number.isInteger(raw.activityLimit)
+        || raw.activityLimit < 1 || raw.activityLimit > 100) {
+        throw new TopicManagementError('invalid_request', 'activityLimit must be an integer between 1 and 100')
+      }
+    }
+    return {
+      taskId: text(raw.taskId, 'taskId'),
+      ...(includeActivity === undefined ? {} : { includeActivity }),
+      ...(raw.activityLimit === undefined || raw.activityLimit === null
+        ? {}
+        : { activityLimit: raw.activityLimit }),
+    }
   }
 
   private parseCancelTask(input: unknown): TeamToolCancelChildTaskInput {
@@ -1345,7 +1359,11 @@ export class TeamToolService {
     const reports = (await this.deps.communications.list({ taskId: input.taskId, limit: 100 }))
       .filter(message => message.kind === 'task.report')
       .map(communicationView)
-    return { task: detail.task, artifacts: detail.artifacts, reports }
+    const activity = summarizeToolActivity(detail.events, {
+      includeCalls: input.includeActivity === true,
+      ...(input.activityLimit === undefined ? {} : { limit: input.activityLimit }),
+    })
+    return { task: detail.task, artifacts: detail.artifacts, reports, activity }
   }
 
   async cancelChildTask(actor: TeamToolActorContext, input: TeamToolCancelChildTaskInput): Promise<TeamToolTaskResultView['task']> {

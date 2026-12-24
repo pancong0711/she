@@ -95,8 +95,8 @@ describe('Qoder bridge', () => {
     expect(events).toEqual([
       { kind: 'reasoning-delta', text: 'checking' },
       { kind: 'text-delta', text: 'hello from qoder' },
-      { kind: 'tool-call', toolName: 'Read', status: 'started' },
-      { kind: 'tool-call', toolName: 'Read', status: 'completed' },
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Read', status: 'started' }),
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Read', status: 'completed' }),
       { kind: 'usage', inputTokens: 10, outputTokens: 5, totalTokens: 15 },
       { kind: 'turn-end', reason: 'completed' },
     ])

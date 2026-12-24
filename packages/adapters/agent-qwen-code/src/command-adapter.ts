@@ -117,7 +117,14 @@ export function parseQwenStreamJson(output: string): QwenStreamParseResult {
           const toolUseId = stringValue(part.id)
           const toolName = stringValue(part.name) ?? 'unknown'
           if (toolUseId !== undefined) toolNames.set(toolUseId, toolName)
-          events.push({ event: { kind: 'tool-call', toolName, status: 'started' } })
+          events.push({
+            event: {
+              kind: 'tool-call',
+              toolName,
+              status: 'started',
+              ...(toolUseId === undefined ? {} : { toolCallId: toolUseId }),
+            },
+          })
         }
       }
       continue
@@ -133,6 +140,7 @@ export function parseQwenStreamJson(output: string): QwenStreamParseResult {
             kind: 'tool-call',
             toolName,
             status: failed ? 'failed' : 'completed',
+            ...(toolUseId === undefined ? {} : { toolCallId: toolUseId }),
             ...(failed && typeof part.content === 'string' ? { detail: part.content } : {}),
           },
         })

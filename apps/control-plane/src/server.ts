@@ -645,7 +645,16 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       event:
         | { kind: 'text-delta'; text: string }
         | { kind: 'reasoning-delta'; text: string }
-        | { kind: 'tool-call'; toolName: string; status: 'started' | 'completed' | 'failed'; detail?: string }
+        | {
+            kind: 'tool-call'
+            toolName: string
+            status: 'started' | 'completed' | 'failed'
+            detail?: string
+            toolCallId?: string
+            startedAt?: number
+            endedAt?: number
+            durationMs?: number
+          }
         | {
             kind: 'interaction-request'
             interactionId: string
@@ -710,6 +719,10 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           toolName: agentEvent.toolName,
           status: agentEvent.status,
           ...(agentEvent.detail === undefined ? {} : { detail: agentEvent.detail }),
+          ...(agentEvent.toolCallId === undefined ? {} : { toolCallId: agentEvent.toolCallId }),
+          ...(agentEvent.startedAt === undefined ? {} : { startedAt: agentEvent.startedAt }),
+          ...(agentEvent.endedAt === undefined ? {} : { endedAt: agentEvent.endedAt }),
+          ...(agentEvent.durationMs === undefined ? {} : { durationMs: agentEvent.durationMs }),
         },
       }
     }

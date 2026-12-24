@@ -141,9 +141,10 @@ function mapSessionUpdate(update: Record<string, unknown>): AgentEvent | undefin
   }
   if (kind === 'tool_call' || kind === 'tool_call_update') {
     const toolName = stringValue(update.title) ?? stringValue(update.kind) ?? 'tool'
+    const toolCallId = stringValue(update.toolCallId)
     const rawStatus = stringValue(update.status)
     const status = rawStatus === 'completed' ? 'completed' : rawStatus === 'failed' || rawStatus === 'error' ? 'failed' : 'started'
-    return { kind: 'tool-call', toolName, status }
+    return { kind: 'tool-call', toolName, status, ...(toolCallId === undefined ? {} : { toolCallId }) }
   }
   if (kind === 'usage_update') {
     const inputTokens = numberValue(update.inputTokens ?? update.input_tokens)

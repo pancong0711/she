@@ -1069,7 +1069,7 @@ describe('TeamToolService', () => {
   })
 
   it('enforces delegation depth and allows only authorized task reads and cancellation', async () => {
-    const { service, tasks, taskSubmission } = await setup()
+    const { service, tasks, taskSubmission, events } = await setup()
     const root = await taskSubmission.submit({
       request: 'root secretary task',
       topicId: 'topic-alpha',
@@ -1113,12 +1113,58 @@ describe('TeamToolService', () => {
     await expect(service.execute('team_get_task', actor(workerB.id, 'tool-other-read'), {
       taskId: child.task.taskId,
     })).rejects.toMatchObject({ code: 'conflict' })
+    await events.append([
+      {
+        eventId: 'evt-child-tool-start', aggregateType: 'task', aggregateId: child.task.taskId,
+        type: 'task.agent_event', occurredAt: 1_100,
+        payload: {
+          taskId: child.task.taskId,
+          event: { kind: 'tool-call', toolCallId: 'call-child-1', toolName: 'Read', status: 'started', startedAt: 1_100 },
+        },
+      },
+      {
+        eventId: 'evt-child-tool-done', aggregateType: 'task', aggregateId: child.task.taskId,
+        type: 'task.agent_event', occurredAt: 1_200,
+        payload: {
+          taskId: child.task.taskId,
+          event: {
+            kind: 'tool-call', toolCallId: 'call-child-1', toolName: 'Read', status: 'completed',
+            startedAt: 1_100, endedAt: 1_200, durationMs: 100,
+          },
+        },
+      },
+    ])
     const result = await service.execute('team_read_result', actor(secretary.id, 'tool-result'), {
       taskId: child.task.taskId,
-    }) as { task: { taskId: string }; reports: readonly unknown[]; artifacts: readonly unknown[] }
+    }) as {
+      task: { taskId: string }
+      reports: readonly unknown[]
+      artifacts: readonly unknown[]
+      activity: { total: number; completed: number; byTool: readonly unknown[]; calls?: readonly unknown[] }
+    }
     expect(result.task.taskId).toBe(child.task.taskId)
     expect(result.reports).toEqual([])
     expect(result.artifacts).toEqual([])
+    expect(result.activity).toMatchObject({
+      total: 1,
+      completed: 1,
+      byTool: [{ toolName: 'Read', count: 1, failed: 0, totalDurationMs: 100 }],
+    })
+    expect(result.activity.calls).toBeUndefined()
+    const detailed = await service.execute('team_read_result', actor(secretary.id, 'tool-result-detail'), {
+      taskId: child.task.taskId,
+      includeActivity: true,
+      activityLimit: 5,
+    }) as { activity: { calls?: readonly unknown[] } }
+    expect(detailed.activity.calls).toEqual([{
+      toolCallId: 'call-child-1',
+      toolName: 'Read',
+      status: 'completed',
+      startedAt: 1_100,
+      endedAt: 1_200,
+      durationMs: 100,
+      eventCount: 2,
+    }])
     await expect(service.execute('team_cancel_child_task', actor(workerA.id, 'tool-worker-cancel'), {
       taskId: child.task.taskId,
     })).rejects.toMatchObject({ code: 'conflict' })

@@ -364,6 +364,10 @@ export interface GatewayToolCallEvent extends GatewayTaskEventBase {
   readonly toolName: string
   readonly status: 'started' | 'completed' | 'failed'
   readonly detail?: string
+  readonly toolCallId?: string
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly durationMs?: number
 }
 
 export interface GatewayUserMessageEvent extends GatewayTaskEventBase {

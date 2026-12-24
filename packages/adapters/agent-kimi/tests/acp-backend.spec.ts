@@ -220,7 +220,7 @@ describe('Kimi Code ACP runtime backend', () => {
     expect(events).toEqual([
       { kind: 'text-delta', text: 'hello ' },
       { kind: 'reasoning-delta', text: 'thinking' },
-      { kind: 'tool-call', toolName: 'Bash', status: 'started' },
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Bash', status: 'started' }),
       expect.objectContaining({
         kind: 'permission-request',
         requestId: '77',
@@ -231,7 +231,7 @@ describe('Kimi Code ACP runtime backend', () => {
           { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
         ],
       }),
-      { kind: 'tool-call', toolName: 'Bash', status: 'completed' },
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Bash', status: 'completed' }),
       { kind: 'text-delta', text: 'world' },
       { kind: 'usage', totalTokens: 42 },
       { kind: 'turn-end', reason: 'completed' },

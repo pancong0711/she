@@ -112,14 +112,20 @@ export function mapAcpSessionUpdate(update: Record<string, unknown>, toolNameHin
     return text === undefined ? [] : [{ kind: 'reasoning-delta', text }]
   }
   if (kind === 'tool_call' || kind === 'tool_call_update') {
-    const toolName = stringValue(update.title) ?? stringValue(update.kind) ?? toolNameHint ?? stringValue(update.toolCallId) ?? 'tool'
+    const toolCallId = stringValue(update.toolCallId)
+    const toolName = stringValue(update.title) ?? stringValue(update.kind) ?? toolNameHint ?? toolCallId ?? 'tool'
     const rawStatus = stringValue(update.status)
     const status = rawStatus === 'completed'
       ? 'completed'
       : rawStatus === 'failed' || rawStatus === 'error'
         ? 'failed'
         : 'started'
-    return [{ kind: 'tool-call', toolName, status }]
+    return [{
+      kind: 'tool-call',
+      toolName,
+      status,
+      ...(toolCallId === undefined ? {} : { toolCallId }),
+    }]
   }
   if (kind === 'usage_update') {
     const used = numberValue(update.used)

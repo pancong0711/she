@@ -460,6 +460,7 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
               kind: 'tool-call',
               toolName: part.name ?? 'tool',
               status: status === 'completed' ? 'completed' : status === 'failed' || status === 'error' ? 'failed' : 'started',
+              toolCallId: part.id,
               ...(part.state?.input === undefined ? {} : { detail: JSON.stringify(part.state.input).slice(0, 2_000) }),
             }
           }

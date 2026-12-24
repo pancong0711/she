@@ -15,7 +15,7 @@ import type {
   TopicRepository,
   UnitOfWork,
 } from '@she/core'
-import { TaskService, TopicManagementError } from '@she/control'
+import { TaskService, TopicManagementError, summarizeToolActivity } from '@she/control'
 import { TASK_TERMINAL_STATUSES } from '@she/core'
 import type {
   ArtifactListItem,
@@ -111,6 +111,7 @@ export class TaskLifecycleService {
       taskId: artifact.taskId,
       downloadPath: `/v1/artifacts/${encodeURIComponent(artifact.id)}/download`,
     }))
+    const toolActivity = summarizeToolActivity(events, { includeCalls: false })
     return {
       task: topicTaskView(task),
       topic: topic === undefined ? null : {
@@ -128,6 +129,7 @@ export class TaskLifecycleService {
         ttlMs: lease.ttlMs,
       },
       artifacts: artifactViews,
+      ...(toolActivity.total === 0 ? {} : { toolActivity }),
       events: events.map(stored => ({
         eventId: stored.event.eventId,
         sequence: stored.sequence,

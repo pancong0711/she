@@ -1288,6 +1288,38 @@ export interface TaskLeaseView {
   readonly ttlMs: number
 }
 
+/** One logical tool call merged by toolCallId (bounded host telemetry). */
+export interface TaskToolCallActivityView {
+  readonly toolCallId?: string
+  readonly toolName: string
+  readonly status: 'started' | 'completed' | 'failed'
+  readonly startedAt: number
+  readonly endedAt?: number
+  readonly durationMs?: number
+  /** Raw tool-call event count folded into this logical call. */
+  readonly eventCount: number
+}
+
+export interface TaskToolActivityToolView {
+  readonly toolName: string
+  readonly count: number
+  readonly failed: number
+  readonly totalDurationMs?: number
+}
+
+/** Non-secret host-side tool activity summary for Task details and team tools. */
+export interface TaskToolActivitySummary {
+  readonly schema: 1
+  readonly total: number
+  readonly completed: number
+  readonly failed: number
+  readonly running: number
+  readonly totalDurationMs?: number
+  readonly byTool: readonly TaskToolActivityToolView[]
+  /** Present only when explicitly requested; bounded and never includes raw args/results. */
+  readonly calls?: readonly TaskToolCallActivityView[]
+}
+
 export interface TaskDetailView {
   readonly task: GatewayTaskSnapshot
   readonly topic: {
@@ -1299,6 +1331,8 @@ export interface TaskDetailView {
   readonly lease: TaskLeaseView | null
   readonly artifacts: readonly ArtifactListItem[]
   readonly events: readonly TaskTimelineEventView[]
+  /** Host-aggregated tool activity (bounded, no raw tool args/results). */
+  readonly toolActivity?: TaskToolActivitySummary
 }
 
 export interface CancelTaskRequest {

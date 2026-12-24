@@ -5,6 +5,7 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   TaskDetailView,
+  TaskToolActivitySummary,
 } from './management.js'
 import type { GatewayTaskSnapshot } from './gateway.js'
 import type { GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from './backup.js'
@@ -315,12 +316,17 @@ export interface TeamToolEscalateToCoordinatorResult {
 
 export interface TeamToolTaskInput {
   readonly taskId: string
+  /** Include bounded per-call activity rows in team_read_result. */
+  readonly includeActivity?: boolean
+  /** Maximum calls returned when includeActivity=true (1..100). */
+  readonly activityLimit?: number
 }
 
 export interface TeamToolTaskResultView {
   readonly task: TaskDetailView['task']
   readonly artifacts: TaskDetailView['artifacts']
   readonly reports: readonly CommunicationMessageView[]
+  readonly activity?: TaskToolActivitySummary
 }
 
 export interface TeamToolCancelChildTaskInput extends TeamToolTaskInput {

@@ -120,6 +120,14 @@ export interface AgentToolCallEvent {
   readonly toolName: string
   readonly status: 'started' | 'completed' | 'failed'
   readonly detail?: string
+  /** Stable host/runtime tool-call identity used to merge update events. */
+  readonly toolCallId?: string
+  /** First-seen timestamp for the logical call. */
+  readonly startedAt?: number
+  /** Terminal timestamp; absent while still running. */
+  readonly endedAt?: number
+  /** Host-computed or runtime-reported elapsed duration. */
+  readonly durationMs?: number
 }
 
 export interface AgentInteractionOption {

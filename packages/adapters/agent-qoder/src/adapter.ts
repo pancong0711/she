@@ -98,7 +98,12 @@ export function mapQoderSdkMessage(message: unknown, state: QoderMappingState): 
         const toolName = stringValue(part.name) ?? 'unknown'
         const toolUseId = stringValue(part.id)
         if (toolUseId !== undefined) state.toolNames.set(toolUseId, toolName)
-        events.push({ kind: 'tool-call', toolName, status: 'started' })
+        events.push({
+          kind: 'tool-call',
+          toolName,
+          status: 'started',
+          ...(toolUseId === undefined ? {} : { toolCallId: toolUseId }),
+        })
       }
     }
     return events
@@ -114,6 +119,7 @@ export function mapQoderSdkMessage(message: unknown, state: QoderMappingState): 
         kind: 'tool-call',
         toolName,
         status: failed ? 'failed' : 'completed',
+        ...(toolUseId === undefined ? {} : { toolCallId: toolUseId }),
         ...(failed && typeof part.content === 'string' ? { detail: part.content } : {}),
       })
     }

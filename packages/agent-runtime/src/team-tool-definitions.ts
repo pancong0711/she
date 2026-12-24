@@ -193,10 +193,14 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_read_result',
-    description: 'Read the status, reports and artifacts of a TeamGroup delegated task. Result files are read directly from shared folder paths (for example <workerSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md when workspace-scoped, otherwise <workerSharedId>/tasks/<taskId>/result.md) named in the task/report; this tool does not copy files.',
+    description: 'Read the bounded status, reports, artifacts and host-aggregated tool activity summary of a TeamGroup delegated task. Result files are read directly from shared folder paths (for example <workerSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md when workspace-scoped, otherwise <workerSharedId>/tasks/<taskId>/result.md) named in the task/report; this tool does not copy files. Pass includeActivity=true only when bounded per-call rows (no raw args/results) are needed.',
     inputSchema: {
       type: 'object',
-      properties: { taskId: { type: 'string' } },
+      properties: {
+        taskId: { type: 'string' },
+        includeActivity: { type: 'boolean' },
+        activityLimit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
       required: ['taskId'],
       additionalProperties: false,
     },

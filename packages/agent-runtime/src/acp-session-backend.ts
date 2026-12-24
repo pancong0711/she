@@ -127,6 +127,8 @@ interface SessionRecord {
   readonly toolNames: Map<string, string>
   /** Last known ACP tool-call fields by toolCallId, used to complete partial permission requests. */
   readonly toolCalls: Map<string, Record<string, unknown>>
+  /** Start timestamps for in-flight tool calls, bounded by MAX_TRACKED_TOOL_CALLS. */
+  readonly toolStartedAt: Map<string, number>
   readonly configOptions: readonly unknown[]
   readonly generation: number
   toolToken?: string
@@ -484,6 +486,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       view,
       toolNames: new Map(),
       toolCalls: new Map(),
+      toolStartedAt: new Map(),
       configOptions,
       generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
@@ -570,6 +573,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       lastActivityAt: now,
       toolNames: new Map(),
       toolCalls: new Map(),
+      toolStartedAt: new Map(),
       configOptions,
       generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
@@ -787,7 +791,10 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     session.lastActivityAt = this.now()
     const toolCallId = stringValue(update.toolCallId)
     const sessionUpdate = stringValue(update.sessionUpdate)
-    if ((sessionUpdate === 'tool_call' || sessionUpdate === 'tool_call_update') && toolCallId !== undefined) {
+    const toolUpdate = (sessionUpdate === 'tool_call' || sessionUpdate === 'tool_call_update') && toolCallId !== undefined
+    let toolStartedAt: number | undefined
+    let toolEndedAt: number | undefined
+    if (toolUpdate) {
       const fields = toolCallFields(update)
       const prior = session.toolCalls.get(toolCallId)
       const merged = prior === undefined ? fields : mergeToolCallUpdate(prior, fields)
@@ -800,9 +807,38 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       }
       const toolName = stringValue(update.title) ?? stringValue(update.name) ?? stringValue(update.kind)
       if (toolName !== undefined) session.toolNames.set(toolCallId, toolName)
+      const rawStatus = stringValue(update.status)
+      const terminalTool = rawStatus === 'completed' || rawStatus === 'failed' || rawStatus === 'error'
+      const seenStartedAt = session.toolStartedAt.get(toolCallId)
+      toolStartedAt = seenStartedAt ?? session.lastActivityAt
+      if (terminalTool) {
+        toolEndedAt = session.lastActivityAt
+        session.toolStartedAt.delete(toolCallId)
+      } else if (seenStartedAt === undefined) {
+        session.toolStartedAt.set(toolCallId, toolStartedAt)
+        while (session.toolStartedAt.size > MAX_TRACKED_TOOL_CALLS) {
+          const oldest = session.toolStartedAt.keys().next()
+          if (oldest.done === true) break
+          session.toolStartedAt.delete(oldest.value)
+        }
+      }
     }
     const toolNameHint = toolCallId === undefined ? undefined : session.toolNames.get(toolCallId)
-    for (const event of mapAcpSessionUpdate(update, toolNameHint)) session.activePrompt?.queue.push(event)
+    for (const event of mapAcpSessionUpdate(update, toolNameHint)) {
+      if (event.kind !== 'tool-call' || !toolUpdate || toolCallId === undefined) {
+        session.activePrompt?.queue.push(event)
+        continue
+      }
+      session.activePrompt?.queue.push({
+        ...event,
+        toolCallId,
+        ...(toolStartedAt === undefined ? {} : { startedAt: toolStartedAt }),
+        ...(toolEndedAt === undefined ? {} : {
+          endedAt: toolEndedAt,
+          durationMs: Math.max(0, toolEndedAt - (toolStartedAt ?? toolEndedAt)),
+        }),
+      })
+    }
   }
 
   private async handleIncomingRequest(id: unknown, method: string, params: unknown): Promise<void> {

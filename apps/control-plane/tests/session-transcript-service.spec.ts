@@ -88,7 +88,7 @@ describe('SessionTranscriptService', () => {
       ['assistant', 'I need confirmation.'],
       ['tool', 'question: started'],
       ['interaction', 'Confirm'],
-      ['system', '任务完成'],
+      ['system', '任务已完成 · 任务编号 #1 · task task-1 · 未命名任务'],
     ])
     expect(JSON.stringify(transcript)).not.toContain('other session')
     expect(transcript?.messages.find(message => message.role === 'interaction')?.interaction).toMatchObject({
@@ -128,9 +128,56 @@ describe('SessionTranscriptService', () => {
       },
     ])
     const transcript = await new SessionTranscriptService({ sessions, tasks, events }).get('session-1')
-    expect(transcript?.messages.map(message => message.text)).toEqual(['new message', 'new answer', '任务完成'])
+    expect(transcript?.messages.map(message => message.text)).toEqual(['new message', 'new answer', '任务已完成 · 任务编号 #1 · task task-1 · 未命名任务'])
     expect(JSON.stringify(transcript)).not.toContain('old message')
     expect(transcript?.tasks).toHaveLength(1)
+  })
+
+  it('folds repeated tool-call updates with the same toolCallId into one transcript row', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', externalSessionId: 'ses-oc-1',
+      state: 'idle', createdAt: 1_000, updatedAt: 2_000,
+    })
+    await tasks.save(task({ id: 'task-tool', agentSessionId: 'session-1', status: 'running', updatedAt: 2_000 }))
+    await events.append([
+      {
+        eventId: 'evt-tool-start', aggregateType: 'task', aggregateId: 'task-tool', type: 'task.agent_event', occurredAt: 1_100,
+        payload: {
+          taskId: 'task-tool', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: { kind: 'tool-call', toolCallId: 'call-1', toolName: 'Read', status: 'started', startedAt: 1_100 },
+        },
+      },
+      {
+        eventId: 'evt-tool-update', aggregateType: 'task', aggregateId: 'task-tool', type: 'task.agent_event', occurredAt: 1_150,
+        payload: {
+          taskId: 'task-tool', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: { kind: 'tool-call', toolCallId: 'call-1', toolName: 'Read', status: 'started' },
+        },
+      },
+      {
+        eventId: 'evt-tool-done', aggregateType: 'task', aggregateId: 'task-tool', type: 'task.agent_event', occurredAt: 1_300,
+        payload: {
+          taskId: 'task-tool', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: {
+            kind: 'tool-call', toolCallId: 'call-1', toolName: 'Read', status: 'completed',
+            startedAt: 1_100, endedAt: 1_300, durationMs: 200,
+          },
+        },
+      },
+    ])
+    const transcript = await new SessionTranscriptService({ sessions, tasks, events }).get('session-1')
+    const toolMessages = transcript?.messages.filter(message => message.role === 'tool') ?? []
+    expect(toolMessages).toHaveLength(1)
+    expect(toolMessages[0]).toMatchObject({
+      id: 'tool:call-1',
+      role: 'tool',
+      text: 'Read: completed',
+      status: 'completed',
+    })
   })
 
   it('marks a replied interaction as resolved while the task is still running', async () => {
@@ -287,8 +334,8 @@ describe('SessionTranscriptService hard-session query', () => {
     expect(transcript?.messages.map(message => message.text)).toEqual([
       'session one label one',
       'session one label two',
-      '任务完成',
-      '任务完成',
+      '任务已完成 · 任务编号 #1 · task task-a · 未命名任务',
+      '任务已完成 · 任务编号 #2 · task task-b · 未命名任务',
     ])
     expect(JSON.stringify(transcript)).not.toContain('session two must not leak')
   })

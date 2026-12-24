@@ -312,6 +312,26 @@ watch(() => props.initialTaskId, taskId => {
               </button>
             </div>
           </article>
+          <article v-if="selected.toolActivity && selected.toolActivity.total > 0" class="card">
+            <h3>Tool activity</h3>
+            <p class="muted small-note">
+              {{ selected.toolActivity.total }} call(s) ·
+              {{ selected.toolActivity.completed }} completed ·
+              {{ selected.toolActivity.failed }} failed ·
+              {{ selected.toolActivity.running }} running
+              <template v-if="selected.toolActivity.totalDurationMs !== undefined">
+                · total {{ selected.toolActivity.totalDurationMs }}ms
+              </template>
+            </p>
+            <ul class="task-list">
+              <li v-for="tool in selected.toolActivity.byTool" :key="tool.toolName">
+                <code>{{ tool.toolName }}</code> · {{ tool.count }} call(s)
+                <template v-if="tool.failed > 0"> · {{ tool.failed }} failed</template>
+                <template v-if="tool.totalDurationMs !== undefined"> · {{ tool.totalDurationMs }}ms</template>
+              </li>
+            </ul>
+            <p class="muted small-note">由宿主按 toolCallId 聚合；不包含工具入参、结果原文或 secret。</p>
+          </article>
           <article class="card">
             <h3>Artifacts</h3>
             <p v-if="selected.artifacts.length === 0" class="muted">没有 artifact。</p>

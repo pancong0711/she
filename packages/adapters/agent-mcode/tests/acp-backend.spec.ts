@@ -231,7 +231,7 @@ describe('MiniMax Code ACP runtime backend', () => {
     expect(events).toEqual([
       { kind: 'text-delta', text: 'mcode hello ' },
       { kind: 'reasoning-delta', text: 'mcode thinking' },
-      { kind: 'tool-call', toolName: 'Bash', status: 'started' },
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Bash', status: 'started' }),
       expect.objectContaining({
         kind: 'permission-request',
         requestId: '88',
@@ -242,7 +242,7 @@ describe('MiniMax Code ACP runtime backend', () => {
           { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
         ],
       }),
-      { kind: 'tool-call', toolName: 'Bash', status: 'completed' },
+      expect.objectContaining({ kind: 'tool-call', toolName: 'Bash', status: 'completed' }),
       { kind: 'text-delta', text: 'mcode world' },
       { kind: 'usage', inputTokens: 3, outputTokens: 4 },
       { kind: 'turn-end', reason: 'completed' },
