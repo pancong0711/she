@@ -179,6 +179,64 @@ describe('SandboxSettingsService', () => {
     expect(forced.forced).toBe(true)
   })
 
+  it('forwards same-family modelProxy updates and audits non-secret proxy metadata', async () => {
+    const { broker, events, service } = await harness()
+    broker.sandbox = sandboxView({ networkMode: 'model-proxy' })
+    broker.resultFactory = input => ({
+      ...appliedResult(input, broker.sandbox),
+      appliedChanges: ['modelProxy'],
+      proxy: {
+        modeBefore: 'model-proxy',
+        modeAfter: 'model-proxy',
+        changed: true,
+        routeCountBefore: 1,
+        routeCountAfter: 2,
+        capabilityReissued: true,
+        sidecarRecreated: false,
+        agentConfigStatus: 'merged',
+      },
+    })
+    const modelProxy = {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      allowedModels: ['gpt-test'],
+    }
+    const result = await service.apply('sbx-a', { settings: { modelProxy } })
+    expect(broker.calls[0]?.input.settings.modelProxy).toEqual(modelProxy)
+    expect(result.proxy).toMatchObject({ changed: true, capabilityReissued: true, routeCountAfter: 2 })
+    const stored = await events.readAfter(null)
+    expect(stored.events.at(-1)?.event).toMatchObject({
+      type: 'sandbox.settings_applied',
+      payload: {
+        sandboxName: 'sbx-a',
+        changes: ['modelProxy'],
+        proxyChanged: true,
+        proxyCapabilityReissued: true,
+        proxySidecarRecreated: false,
+      },
+    })
+  })
+
+  it('rejects modelProxy updates for non-proxy network modes without calling the broker', async () => {
+    const { broker, service } = await harness()
+    await expect(service.apply('sbx-a', {
+      settings: {
+        modelProxy: {
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+        },
+      },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(broker.calls).toEqual([])
+
+    await expect(service.apply('sbx-a', {
+      settings: { modelProxy: 'not-an-object' as never },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(broker.calls).toEqual([])
+  })
+
   it('rejects conflicting mount inputs and audits broker failures', async () => {
     const { broker, events, service } = await harness()
     await expect(service.apply('sbx-a', {

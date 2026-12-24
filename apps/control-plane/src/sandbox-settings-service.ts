@@ -15,7 +15,7 @@ import type { KeyedAsyncLock } from './keyed-async-lock.js'
 const DEFAULT_WAIT_TIMEOUT_MS = 300_000
 const MAX_WAIT_TIMEOUT_MS = 3_600_000
 const DEFAULT_POLL_INTERVAL_MS = 1_000
-const ALLOWED_SETTINGS = new Set(['image', 'expectedBinary', 'agentImage', 'sharedMounts', 'resources', 'agentRuntime'])
+const ALLOWED_SETTINGS = new Set(['image', 'expectedBinary', 'agentImage', 'sharedMounts', 'resources', 'agentRuntime', 'modelProxy'])
 
 export interface SandboxSettingsBroker {
   inspect(name: string): Promise<SandboxView | undefined>
@@ -100,6 +100,9 @@ function normalizeRequest(input: SandboxApplySettingsRequest): NormalizedApplyRe
   if (rawSettings.sharedMounts !== undefined && !Array.isArray(rawSettings.sharedMounts)) {
     throw new TopicManagementError('invalid_request', 'settings.sharedMounts must be an array')
   }
+  if (rawSettings.modelProxy !== undefined && !isRecord(rawSettings.modelProxy)) {
+    throw new TopicManagementError('invalid_request', 'settings.modelProxy must be an object')
+  }
   const busyPolicy = input.busyPolicy ?? 'skip'
   if (busyPolicy !== 'skip' && busyPolicy !== 'wait' && busyPolicy !== 'force') {
     throw new TopicManagementError('invalid_request', 'busyPolicy must be skip, wait or force')
@@ -160,6 +163,14 @@ export class SandboxSettingsService {
       if (sandbox === undefined) throw new TopicManagementError('not_found', `sandbox not found: ${name}`)
       if (sandbox.status === 'destroyed') {
         throw new TopicManagementError('conflict', `cannot apply settings to destroyed sandbox: ${name}`)
+      }
+      if (request.settings.modelProxy !== undefined
+        && sandbox.networkMode !== 'model-proxy'
+        && sandbox.networkMode !== 'egress-proxy') {
+        throw new TopicManagementError(
+          'invalid_request',
+          'settings.modelProxy is only valid for model-proxy or egress-proxy sandboxes; network-mode changes require the migration path',
+        )
       }
       const agentId = canonicalAgentId(sandbox)
       const before = currentSharedMounts(sandbox)
@@ -231,6 +242,11 @@ export class SandboxSettingsService {
           sessionsInvalidated: finalized.sessionsInvalidated,
           rollbackPerformed: finalized.rollbackPerformed,
           refreshedSharedMounts: refreshed,
+          ...(finalized.proxy === undefined ? {} : {
+            proxyChanged: finalized.proxy.changed,
+            proxyCapabilityReissued: finalized.proxy.capabilityReissued,
+            proxySidecarRecreated: finalized.proxy.sidecarRecreated,
+          }),
           ...(finalized.busy === undefined ? {} : { busy: finalized.busy }),
           ...(finalized.forced === undefined ? {} : { forced: finalized.forced }),
         })
@@ -281,6 +297,9 @@ export class SandboxSettingsService {
     readonly sessionsInvalidated?: boolean
     readonly rollbackPerformed?: boolean
     readonly refreshedSharedMounts?: boolean
+    readonly proxyChanged?: boolean
+    readonly proxyCapabilityReissued?: boolean
+    readonly proxySidecarRecreated?: boolean
     readonly busy?: boolean
     readonly forced?: boolean
     readonly reason?: string

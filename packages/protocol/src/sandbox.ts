@@ -697,6 +697,24 @@ export interface SandboxApplySettingsPatch {
   readonly sharedMounts?: readonly SandboxSharedMount[]
   readonly resources?: SandboxResources
   readonly agentRuntime?: SandboxAgentRuntimePolicyPatch
+  /**
+   * Same-family model-proxy provider/route update. Only accepted when the
+   * sandbox already uses `model-proxy` or `egress-proxy`; switching
+   * `networkMode` requires the reversible network-migration path.
+   */
+  readonly modelProxy?: SandboxModelProxySpec
+}
+
+/** Metadata-only summary of proxy/sidecar work performed by apply-settings. */
+export interface SandboxApplySettingsProxyResult {
+  readonly modeBefore: SandboxNetworkMode
+  readonly modeAfter: SandboxNetworkMode
+  readonly changed: boolean
+  readonly routeCountBefore: number
+  readonly routeCountAfter: number
+  readonly capabilityReissued: boolean
+  readonly sidecarRecreated: boolean
+  readonly agentConfigStatus?: SandboxModelProxyAgentConfigView['status']
 }
 
 export interface SandboxApplySettingsRequest {
@@ -724,6 +742,8 @@ export interface SandboxApplySettingsResult {
     readonly after: readonly SandboxSharedMount[]
     readonly refreshed: boolean
   }
+  /** Present for credential-proxy sandboxes; same-family proxy updates never switch network mode. */
+  readonly proxy?: SandboxApplySettingsProxyResult
   /** True when image/harness changes make old runtime sessions stale. */
   readonly sessionsInvalidated: boolean
   readonly warnings: readonly string[]

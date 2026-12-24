@@ -1,5 +1,7 @@
 /** Non-secret provider configuration writers for sandbox agents using the model-proxy sidecar. */
 
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import type {
   AgentModelProxyConfigInput,
@@ -16,6 +18,7 @@ import { configurePi } from './model-proxy-writers/pi.js'
 import { configureDsh } from './model-proxy-writers/dsh.js'
 import { configureClaudeCode } from './model-proxy-writers/claude-code.js'
 import { configureCodex } from './model-proxy-writers/codex.js'
+import { readConfigText, writeConfigText } from './model-proxy-writers/config-io.js'
 
 export type { AgentModelProxyConfigInput, AgentModelProxyRouteInput }
 
@@ -60,6 +63,63 @@ function normalizeAgentKind(agentKind: string): string {
             : agentKind === 'codex' || agentKind === 'codex-acp' || agentKind === 'openai-codex' || agentKind === 'codex-cli'
               ? 'codex'
               : agentKind
+}
+
+
+const MANAGED_AGENT_CONFIG_PATHS = [
+  '.config/she/model-proxy.json',
+  '.config/opencode/opencode.jsonc',
+  '.qwen/settings.json',
+  '.kimi-code/config.toml',
+  '.minimax/config.yaml',
+  '.pi/agent/models.json',
+  '.dsh/profiles/headless/cordis.patch.yml',
+  '.dsh/profiles/acp/cordis.patch.yml',
+  '.claude/settings.json',
+  '.codex/config.toml',
+  '.codex/she-model-catalog.json',
+] as const
+
+export interface AgentModelProxyConfigSnapshot {
+  /** Restore every managed config file to its pre-update contents. */
+  restore(): Promise<void>
+}
+
+/**
+ * Snapshot all files that SHE's model-proxy writers may modify. The snapshot
+ * only covers non-secret provider discovery/config files; capability tokens
+ * live outside the sandbox home and are handled by the broker transaction.
+ */
+export async function snapshotAgentModelProxyConfig(homeRoot: string): Promise<AgentModelProxyConfigSnapshot> {
+  const snapshots: Array<{
+    readonly path: string
+    readonly exists: boolean
+    readonly text?: string
+  }> = []
+  for (const relativePath of MANAGED_AGENT_CONFIG_PATHS) {
+    const path = join(homeRoot, relativePath)
+    try {
+      const current = await readConfigText(path)
+      snapshots.push({
+        path,
+        exists: current.exists,
+        ...(current.text === undefined ? {} : { text: current.text }),
+      })
+    } catch {
+      // Writers preserve unreadable/symlink config paths; do not restore them.
+    }
+  }
+  return {
+    async restore(): Promise<void> {
+      for (const snapshot of [...snapshots].reverse()) {
+        if (snapshot.exists) {
+          await writeConfigText(snapshot.path, snapshot.text ?? '')
+        } else {
+          await rm(snapshot.path, { force: true })
+        }
+      }
+    },
+  }
 }
 
 /** Writes a provider config when SHE knows the agent's native config format. */

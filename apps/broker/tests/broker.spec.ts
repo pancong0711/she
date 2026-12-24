@@ -350,6 +350,17 @@ async function harness(
   return { dir, docker, service, homeDir, modelProxyProvisioner }
 }
 
+
+async function listenModelProxySocket(path: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const server = createNetServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(path, () => resolve())
+  })
+  cleanup.push(async () => new Promise<void>(resolve => server.close(() => resolve())))
+}
+
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(run => run()))
 })
@@ -1177,6 +1188,248 @@ describe('sandbox broker service', () => {
     })).rejects.toMatchObject({ code: 'invalid_request' })
     expect((await service.inspect('sbx-apply-network'))?.status).toBe('running')
     expect(docker.calls.some(call => call.includes('rename:'))).toBe(false)
+  })
+
+
+  it('rejects modelProxy updates on non-proxy sandboxes without touching the container', async () => {
+    const { service, docker } = await harness()
+    await service.create(sandboxSpec('sbx-model-proxy-invalid', { networkMode: 'egress' }))
+    await expect(service.applySettings('sbx-model-proxy-invalid', {
+      settings: {
+        modelProxy: {
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+        },
+      },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect((await service.inspect('sbx-model-proxy-invalid'))?.status).toBe('running')
+    expect(docker.calls.some(call => call.includes('rename:'))).toBe(false)
+  })
+
+  it('applies same-family model-proxy route updates and revokes old capabilities only after success', async () => {
+    const { dir, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-update-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const homeRoot = join(dir, 'sandboxes', 'sbx-update-proxy', 'home')
+    const routesPath = join(dir, 'sandboxes', 'sbx-update-proxy', 'model-proxy', 'routes.json')
+    const tokenPath = join(dir, 'sandboxes', 'sbx-update-proxy', 'model-proxy', 'token')
+    const bindingPath = join(homeRoot, '.config', 'she', 'model-proxy.json')
+    const openCodePath = join(homeRoot, '.config', 'opencode', 'opencode.jsonc')
+    expect(await readFile(tokenPath, 'utf8')).toBe('she-cap-opaque-secret\n')
+
+    const result = await service.applySettings('sbx-update-proxy', {
+      settings: {
+        modelProxy: {
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          allowedModels: ['gpt-test'],
+          routes: [
+            {
+              id: 'primary',
+              provider: 'openai',
+              credentialId: 'openai-main',
+              upstreamBaseUrl: 'https://api.openai.com/v1',
+              allowedModels: ['gpt-test'],
+            },
+            {
+              id: 'backup',
+              provider: 'openrouter',
+              credentialId: 'openrouter-team',
+              upstreamBaseUrl: 'https://openrouter.ai/api/v1',
+              allowedModels: ['gpt-backup'],
+            },
+          ],
+        },
+      },
+    })
+    expect(result).toMatchObject({
+      status: 'applied',
+      recreated: ['main-container'],
+      proxy: {
+        modeBefore: 'model-proxy',
+        modeAfter: 'model-proxy',
+        changed: true,
+        routeCountBefore: 1,
+        routeCountAfter: 2,
+        capabilityReissued: true,
+        sidecarRecreated: false,
+        agentConfigStatus: 'merged',
+      },
+    })
+    expect(result.appliedChanges).toContain('modelProxy')
+    expect(modelProxyProvisioner.issued).toHaveLength(3)
+    expect(modelProxyProvisioner.issued.slice(1).map(item => item.provider)).toEqual(['openai', 'openrouter'])
+    expect(modelProxyProvisioner.revoked).toContain('cap-fake-1')
+    expect(modelProxyProvisioner.revoked).not.toContain('cap-fake-2')
+    expect(modelProxyProvisioner.revoked).not.toContain('cap-fake-3')
+
+    expect(await readFile(tokenPath, 'utf8')).toBe('she-cap-reissued-2\n')
+    expect(JSON.parse(await readFile(routesPath, 'utf8'))).toEqual({
+      schema: 1,
+      routes: {
+        primary: 'she-cap-reissued-2',
+        backup: 'she-cap-reissued-3',
+      },
+    })
+    const updated = await service.inspect('sbx-update-proxy')
+    expect(updated.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-2',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      state: 'running',
+    })
+    expect(updated.modelProxy?.routes?.map(route => ({
+      id: route.id,
+      provider: route.provider,
+      credentialId: route.credentialId,
+      capabilityId: route.capabilityId,
+    }))).toEqual([
+      { id: 'primary', provider: 'openai', credentialId: 'openai-main', capabilityId: 'cap-fake-2' },
+      { id: 'backup', provider: 'openrouter', credentialId: 'openrouter-team', capabilityId: 'cap-fake-3' },
+    ])
+    expect(JSON.parse(await readFile(bindingPath, 'utf8'))).toMatchObject({
+      provider: 'openai',
+      credentialId: 'openai-main',
+      capabilityId: 'cap-fake-2',
+      routes: [
+        { id: 'primary', capabilityId: 'cap-fake-2' },
+        { id: 'backup', capabilityId: 'cap-fake-3' },
+      ],
+    })
+    const openCode = await readFile(openCodePath, 'utf8')
+    expect(openCode).toContain('she-sbx-update-proxy-model-proxy:8080/__she/routes/primary/v1')
+    expect(openCode).toContain('she-sbx-update-proxy-model-proxy:8080/__she/routes/backup/api/v1')
+    expect(openCode).not.toContain('she-cap-reissued')
+    const audit = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
+    expect(audit).toContain('sandbox.model_proxy_config_updated')
+    expect(audit).toContain('sandbox.settings_applied')
+  })
+
+  it('reconciles model-proxy sidecar image drift during apply-settings', async () => {
+    const { dir, docker, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-drift-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const sidecarName = 'she-sbx-drift-proxy-model-proxy'
+    const current = docker.sidecars.get(sidecarName)!
+    docker.sidecars.set(sidecarName, { ...current, image: 'she-model-proxy-sidecar:0.2.0' })
+
+    const result = await service.applySettings('sbx-drift-proxy', { settings: {} })
+    expect(result).toMatchObject({
+      status: 'applied',
+      appliedChanges: ['modelProxySidecarImage'],
+      recreated: ['main-container', 'model-proxy-sidecar'],
+      proxy: {
+        changed: false,
+        routeCountBefore: 1,
+        routeCountAfter: 1,
+        capabilityReissued: false,
+        sidecarRecreated: true,
+      },
+    })
+    expect(docker.sidecars.get(sidecarName)?.image).toBe('she-model-proxy-sidecar:test')
+    expect((await service.inspect('sbx-drift-proxy')).status).toBe('running')
+  })
+
+  it('restores old model-proxy routes, tokens and agent config when apply-settings fails', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-rollback-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const root = join(dir, 'sandboxes', 'sbx-rollback-proxy')
+    const tokenPath = join(root, 'model-proxy', 'token')
+    const routesPath = join(root, 'model-proxy', 'routes.json')
+    const bindingPath = join(root, 'home', '.config', 'she', 'model-proxy.json')
+    const openCodePath = join(root, 'home', '.config', 'opencode', 'opencode.jsonc')
+    const oldToken = await readFile(tokenPath, 'utf8')
+    const oldRoutes = await readFile(routesPath, 'utf8')
+    const oldBinding = await readFile(bindingPath, 'utf8')
+    const oldOpenCode = await readFile(openCodePath, 'utf8')
+    docker.execOverride = (_containerName, request) => {
+      if (request.command.some(part => part.includes('command -v'))) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: 'missing binary',
+          truncated: false,
+          timedOut: false,
+          startedAt: 1_700_000_000_000,
+          finishedAt: 1_700_000_000_001,
+        }
+      }
+      return undefined
+    }
+
+    await expect(service.applySettings('sbx-rollback-proxy', {
+      settings: {
+        expectedBinary: 'missing-agent-binary',
+        modelProxy: {
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          allowedModels: ['gpt-test'],
+          routes: [
+            {
+              id: 'primary',
+              provider: 'openai',
+              credentialId: 'openai-main',
+              upstreamBaseUrl: 'https://api.openai.com/v1',
+              allowedModels: ['gpt-test'],
+            },
+            {
+              id: 'backup',
+              provider: 'openrouter',
+              credentialId: 'openrouter-team',
+              upstreamBaseUrl: 'https://openrouter.ai/api/v1',
+              allowedModels: ['gpt-backup'],
+            },
+          ],
+        },
+      },
+    })).rejects.toThrow('cannot find Agent binary')
+
+    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-2', 'cap-fake-3'])
+    expect(modelProxyProvisioner.revoked).not.toContain('cap-fake-1')
+    expect(await readFile(tokenPath, 'utf8')).toBe(oldToken)
+    expect(await readFile(routesPath, 'utf8')).toBe(oldRoutes)
+    expect(await readFile(bindingPath, 'utf8')).toBe(oldBinding)
+    expect(await readFile(openCodePath, 'utf8')).toBe(oldOpenCode)
+    const restored = await service.inspect('sbx-rollback-proxy')
+    expect(restored.status).toBe('running')
+    expect(restored.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-1',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      state: 'running',
+    })
+    expect(restored.modelProxy?.routes).toHaveLength(1)
   })
 
   it('recreates a model-proxy sandbox without changing its capability or sidecar token', async () => {
