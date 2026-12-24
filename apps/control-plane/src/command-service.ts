@@ -1220,6 +1220,24 @@ export class SheCommandService implements ControlPlaneHandlers {
     const topicId = route.topicId?.trim() || undefined
     const sessionId = route.agentSessionId?.trim() || undefined
     const userScoped = route.access?.kind === 'user'
+    if (userScoped) {
+      const access = route.access!
+      const originConversationKey = route.conversationKey?.trim() || undefined
+      if (this.deps.tasks.listByOrigin !== undefined) {
+        add(await this.deps.tasks.listByOrigin({
+          connectorId: access.connectorId,
+          principalId: access.principalId,
+          ...(originConversationKey === undefined ? {} : { conversationKey: originConversationKey }),
+        }))
+      } else {
+        add((await this.deps.tasks.listAll()).filter(task =>
+          task.originPrincipalId === access.principalId
+          && (task.originConnectorId === undefined || task.originConnectorId === access.connectorId)
+          && (originConversationKey === undefined
+            || task.originConversationKey === undefined
+            || task.originConversationKey === originConversationKey)))
+      }
+    }
     if (workspaceId !== undefined) {
       if (this.deps.tasks.listByWorkspace !== undefined) {
         add(await this.deps.tasks.listByWorkspace(workspaceId))
@@ -1242,7 +1260,7 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
     const tasks = (await this.listRouteTasks(route))
-      .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
+      .filter(task => this.userTaskAccessAllowed(task, access, route))
     const card: CardRenderIntent = {
       kind: 'card',
       renderId,
@@ -1269,7 +1287,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       // Bare `/status` is intentionally functional: Feishu owners often use it
       // to inspect the current conversation instead of copying a long task id.
       const tasks = (await this.listRouteTasks(route))
-        .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
+        .filter(task => this.userTaskAccessAllowed(task, access, route))
         .sort((left, right) => right.seq - left.seq)
       const recent = tasks.slice(0, 8)
       const card: CardRenderIntent = {
@@ -1337,7 +1355,7 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, route: GatewayMessageRoute): Promise<GatewayCommandResult> {
     const tasks = (await this.listRouteTasks(route))
-      .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
+      .filter(task => this.userTaskAccessAllowed(task, access, route))
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)
       .find(task =>
@@ -2871,25 +2889,48 @@ export class SheCommandService implements ControlPlaneHandlers {
   }
 
   /**
-   * External users may only inspect/cancel tasks in their own principal-scoped
-   * Topic. Agent ids are shared by many users of one Connector and therefore
-   * are not an authorization boundary.
+   * Immutable TaskOrigin is the primary ownership boundary for user tasks.
+   * Legacy rows without persisted origin retain the old Agent + route-scope
+   * fallback until backfilled by normal task creation.
    */
+  private userTaskAccessAllowed(
+    task: Task,
+    access: GatewayAccessContext | undefined,
+    route: GatewayMessageRoute,
+  ): boolean {
+    if (access?.kind !== 'user') return true
+    if (task.originPrincipalId !== undefined) {
+      if (task.originPrincipalId !== access.principalId) return false
+      if (task.originConnectorId !== undefined && task.originConnectorId !== access.connectorId) return false
+      const routeConversationKey = route.conversationKey?.trim()
+      if (routeConversationKey !== undefined
+        && task.originConversationKey !== undefined
+        && task.originConversationKey !== routeConversationKey) {
+        return false
+      }
+      // Origin match wins even after `/session new` / Agent switch / route
+      // rotation; the task remains owned by the same user principal.
+      return true
+    }
+    if (task.agentId !== access.boundAgentId) return false
+    // Legacy fallback: hard ConversationRoute Workspace/Session scope. Topic is
+    // only a label and can never expand access to another hard scope.
+    if (route.workspaceId !== undefined && task.workspaceId === route.workspaceId) return true
+    if (route.agentSessionId !== undefined && task.agentSessionId === route.agentSessionId) return true
+    return false
+  }
+
   private async userTaskAccessDenied(
     task: Task,
     access: GatewayAccessContext | undefined,
     route: GatewayMessageRoute,
     action: '查看' | '取消',
   ): Promise<string | undefined> {
+    if (this.userTaskAccessAllowed(task, access, route)) return undefined
     if (access?.kind !== 'user') return undefined
-    if (task.agentId !== access.boundAgentId) {
+    if (task.originPrincipalId === undefined && task.agentId !== access.boundAgentId) {
       return `普通 user 只能${action}自己绑定 Agent 的任务。`
     }
-    // Hard scopes first: the principal-scoped ConversationRoute carries the
-    // Workspace/Session that owns this user's conversation.
-    if (route.workspaceId !== undefined && task.workspaceId === route.workspaceId) return undefined
-    if (route.agentSessionId !== undefined && task.agentSessionId === route.agentSessionId) return undefined
-    // Topic is only a label and cannot grant access to another hard scope.
     return `普通 user 只能${action}自己会话中的任务。`
   }
 

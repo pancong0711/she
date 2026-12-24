@@ -60,7 +60,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(40)
+    expect(first.schemaVersion()).toBe(41)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -79,7 +79,7 @@ describe('SQLite store', () => {
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['task.enqueued'])
     expect(submitted.task.topicId).toBeUndefined()
-    expect(second.schemaVersion()).toBe(40)
+    expect(second.schemaVersion()).toBe(41)
     second.close()
   })
 
@@ -232,7 +232,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(40)
+    expect(store.schemaVersion()).toBe(41)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -261,6 +261,50 @@ describe('SQLite store', () => {
       title: '迁移脚本',
       resultPath: '/shared/agent-worker-shared/projects/ws-1/tasks/task-1/result.md',
     })
+    second.close()
+  })
+
+  it('persists immutable TaskOrigin and lists tasks by origin across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    const service = new TaskService({
+      clock: { now: () => 1_000 },
+      ids: new SequentialIdGenerator(),
+      topics: first.topics,
+      tasks: first.tasks,
+      artifacts: first.artifacts,
+      requests: first.requests,
+      events: first.events,
+    })
+    const submitted = await service.submit({
+      workspaceId: 'workspace-origin',
+      request: 'origin-scoped task',
+      agentId: 'worker-1',
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-origin',
+      originAgentSessionId: 'session-origin',
+    })
+    first.close()
+    const second = SqliteStore.open(path)
+    expect(await second.tasks.get(submitted.task.id)).toMatchObject({
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-origin',
+      originAgentSessionId: 'session-origin',
+    })
+    expect((await second.tasks.listByOrigin?.({
+      connectorId: 'feishu-1',
+      principalId: 'alice',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+    })).map(task => task.id)).toEqual([submitted.task.id])
+    expect(await second.tasks.listByOrigin?.({
+      connectorId: 'feishu-1',
+      principalId: 'bob',
+      conversationKey: 'connector:feishu-1:user:bob:conversation:chat-1',
+    })).toEqual([])
     second.close()
   })
 
@@ -1384,7 +1428,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(40)
+    expect(store.schemaVersion()).toBe(41)
     expect(await store.tasks.get('task-v35')).toMatchObject({ id: 'task-v35', topicId: 'topic-v35', status: 'queued' })
     expect(await store.agentSessions.get('session-v35')).toMatchObject({ topicId: 'topic-v35', agentId: 'agent-v35' })
     expect(await store.schedules.get('schedule-v35')).toMatchObject({ topicId: 'topic-v35', title: 'V35 schedule' })
@@ -1407,7 +1451,16 @@ describe('SQLite store', () => {
     for (const table of tables) {
       const columnsAfter = (raw.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string; notnull: number }>)
       const expectedColumns = table === 'tasks'
-        ? [...columnsBefore[table]!, 'title', 'result_path']
+        ? [
+            ...columnsBefore[table]!,
+            'title',
+            'result_path',
+            'origin_connector_id',
+            'origin_principal_id',
+            'origin_conversation_key',
+            'origin_workspace_id',
+            'origin_agent_session_id',
+          ]
         : columnsBefore[table]
       expect(columnsAfter.map(row => row.name)).toEqual(expectedColumns)
       expect(columnsAfter.find(row => row.name === 'topic_id')?.notnull).toBe(0)
@@ -1477,7 +1530,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(40)
+    expect(reopened.schemaVersion()).toBe(41)
     reopened.close()
   })
 
@@ -1497,7 +1550,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(40)
+    expect(store.schemaVersion()).toBe(41)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1535,7 +1588,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(40)
+    expect(store.schemaVersion()).toBe(41)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1591,7 +1644,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(40)
+    expect(store.schemaVersion()).toBe(41)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

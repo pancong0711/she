@@ -401,15 +401,34 @@ function eventMatchesScope(event: GatewayServerEvent, scope: EventStreamScope | 
   return true
 }
 
+function missingScopeMetadata(
+  current: { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string },
+  metadata: { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string },
+): { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string } {
+  return {
+    ...(current.connectorId === undefined && metadata.connectorId !== undefined
+      ? { connectorId: metadata.connectorId }
+      : {}),
+    ...(current.principalId === undefined && metadata.principalId !== undefined
+      ? { principalId: metadata.principalId }
+      : {}),
+    ...(current.conversationKey === undefined && metadata.conversationKey !== undefined
+      ? { conversationKey: metadata.conversationKey }
+      : {}),
+  }
+}
+
 function applyEventScopeMetadata(
   event: GatewayServerEvent,
   metadata: { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string },
 ): GatewayServerEvent {
+  // TaskOrigin carried by the persisted event wins. Subscription route
+  // metadata may only fill fields that an older event did not carry.
   if (event.type === 'task') {
-    return { ...event, event: { ...event.event, ...metadata } }
+    return { ...event, event: { ...event.event, ...missingScopeMetadata(event.event, metadata) } }
   }
   if (event.type === 'approval') {
-    return { ...event, event: { ...event.event, ...metadata } }
+    return { ...event, event: { ...event.event, ...missingScopeMetadata(event.event, metadata) } }
   }
   return event
 }
@@ -430,6 +449,13 @@ interface TaskEventIdentityPayload {
   readonly resultPath?: string
   readonly sourceAgentId?: string
   readonly sourceAgentRole?: 'coordinator' | 'worker'
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
+  // Legacy/stream-level aliases.
+  readonly connectorId?: string
+  readonly principalId?: string
+  readonly conversationKey?: string
 }
 
 /**
@@ -437,6 +463,9 @@ interface TaskEventIdentityPayload {
  * persisted events simply omit these optional fields.
  */
 function taskEventIdentityFields(payload: TaskEventIdentityPayload): TaskEventIdentityPayload {
+  const connectorId = payload.originConnectorId ?? payload.connectorId
+  const principalId = payload.originPrincipalId ?? payload.principalId
+  const conversationKey = payload.originConversationKey ?? payload.conversationKey
   return {
     ...(payload.title === undefined ? {} : { title: payload.title }),
     ...(payload.seq === undefined ? {} : { seq: payload.seq }),
@@ -445,6 +474,9 @@ function taskEventIdentityFields(payload: TaskEventIdentityPayload): TaskEventId
     ...(payload.resultPath === undefined ? {} : { resultPath: payload.resultPath }),
     ...(payload.sourceAgentId === undefined ? {} : { sourceAgentId: payload.sourceAgentId }),
     ...(payload.sourceAgentRole === undefined ? {} : { sourceAgentRole: payload.sourceAgentRole }),
+    ...(connectorId === undefined || connectorId === '' ? {} : { connectorId }),
+    ...(principalId === undefined || principalId === '' ? {} : { principalId }),
+    ...(conversationKey === undefined || conversationKey === '' ? {} : { conversationKey }),
   }
 }
 

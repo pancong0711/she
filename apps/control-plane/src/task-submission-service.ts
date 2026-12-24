@@ -68,6 +68,12 @@ export interface InternalTaskSubmissionOptions {
   /** Host-authenticated requester; never sourced from public HTTP input. */
   readonly createdByAgentId?: string
   readonly createdByAgentSessionId?: string
+  /** Immutable TaskOrigin; supplied by host gateway routing, never public input. */
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
+  readonly originWorkspaceId?: string
+  readonly originAgentSessionId?: string
   readonly teamGroupId?: string
   readonly rootTaskId?: string
   /** Explicit Workspace write intent supplied by trusted Team delegation paths. */
@@ -535,6 +541,21 @@ export class TaskSubmissionService {
       ...(originMessageId === undefined ? {} : { originMessageId }),
       ...(createdByAgentId === undefined ? {} : { createdByAgentId }),
       ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),
+      ...(internal.originConnectorId === undefined || internal.originConnectorId.trim() === ''
+        ? {}
+        : { originConnectorId: internal.originConnectorId.trim() }),
+      ...(internal.originPrincipalId === undefined || internal.originPrincipalId.trim() === ''
+        ? {}
+        : { originPrincipalId: internal.originPrincipalId.trim() }),
+      ...(internal.originConversationKey === undefined || internal.originConversationKey.trim() === ''
+        ? {}
+        : { originConversationKey: internal.originConversationKey.trim() }),
+      ...(internal.originWorkspaceId === undefined || internal.originWorkspaceId.trim() === ''
+        ? {}
+        : { originWorkspaceId: internal.originWorkspaceId.trim() }),
+      ...(internal.originAgentSessionId === undefined || internal.originAgentSessionId.trim() === ''
+        ? {}
+        : { originAgentSessionId: internal.originAgentSessionId.trim() }),
     })
 
     if (this.deps.communications !== undefined && this.deps.ids !== undefined && originMessageId !== undefined) {

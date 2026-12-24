@@ -116,6 +116,47 @@ describe('TaskService', () => {
     expect(result.task.title).toBe('fallback title')
   })
 
+  it('persists immutable TaskOrigin and inherits it for delegated child tasks', async () => {
+    const { service } = createService()
+    const parent = await service.submit({
+      workspaceId: 'workspace-origin',
+      request: 'parent task',
+      agentId: 'coordinator-1',
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-origin',
+      originAgentSessionId: 'session-origin',
+    })
+    expect(parent.task).toMatchObject({
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-origin',
+      originAgentSessionId: 'session-origin',
+    })
+    expect(parent.events[0]?.event.payload).toMatchObject({
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+    })
+
+    const child = await service.submit({
+      workspaceId: 'workspace-origin',
+      parentTaskId: parent.task.id,
+      request: 'worker child task',
+      agentId: 'worker-1',
+    })
+    expect(child.task).toMatchObject({
+      parentTaskId: parent.task.id,
+      rootTaskId: parent.task.id,
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-origin',
+    })
+  })
+
   it('rejects conversationKey-only submission now that Topic auto-creation is removed', async () => {
     const { service, topics } = createService()
     await expect(service.submit({

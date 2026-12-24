@@ -314,6 +314,12 @@ export class TaskLifecycleService {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(task.attachments.length === 0 ? {} : { attachments: task.attachments }),
       idempotencyKey: `retry:${task.id}:${Date.now().toString(36)}`,
+    }, {
+      ...(task.originConnectorId === undefined ? {} : { originConnectorId: task.originConnectorId }),
+      ...(task.originPrincipalId === undefined ? {} : { originPrincipalId: task.originPrincipalId }),
+      ...(task.originConversationKey === undefined ? {} : { originConversationKey: task.originConversationKey }),
+      ...(task.originWorkspaceId === undefined ? {} : { originWorkspaceId: task.originWorkspaceId }),
+      ...(task.originAgentSessionId === undefined ? {} : { originAgentSessionId: task.originAgentSessionId }),
     })
     })
   }

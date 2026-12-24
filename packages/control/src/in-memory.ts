@@ -617,6 +617,20 @@ export class InMemoryTaskRepository implements TaskRepository {
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
   }
 
+  async listByOrigin(origin: {
+    readonly connectorId?: string
+    readonly principalId?: string
+    readonly conversationKey?: string
+  }): Promise<readonly Task[]> {
+    return [...this.tasks.values()]
+      .filter(task =>
+        (origin.connectorId === undefined || origin.connectorId === '' || task.originConnectorId === origin.connectorId)
+        && (origin.principalId === undefined || origin.principalId === '' || task.originPrincipalId === origin.principalId)
+        && (origin.conversationKey === undefined || origin.conversationKey === ''
+          || task.originConversationKey === origin.conversationKey))
+      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+  }
+
   async listByWorkspace(workspaceId: string): Promise<readonly Task[]> {
     return [...this.tasks.values()]
       .filter(task => task.workspaceId === workspaceId)

@@ -534,6 +534,15 @@ export interface Task {
   readonly attachments: readonly AttachmentRef[]
   /** Communication message that created this task, when recorded. */
   readonly originMessageId: CommunicationId | null
+  /**
+   * Immutable task origin captured when the task was created. Route or
+   * Session rotation must never hide or reassign an already-created task.
+   */
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
+  readonly originWorkspaceId?: WorkspaceId
+  readonly originAgentSessionId?: string
   /** Agent that requested/owns the task; worker reports route back to it. */
   readonly createdByAgentId?: string
   /** SHE AgentSession owned by createdByAgentId at task creation time. */

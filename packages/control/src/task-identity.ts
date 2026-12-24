@@ -33,6 +33,9 @@ export function taskEventIdentity(task: Task): {
   readonly sourceAgentId?: string
   readonly sourceAgentRole?: 'coordinator' | 'worker'
   readonly resultPath?: string
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
 } {
   const sourceAgentId = task.parentTaskId !== undefined
     ? task.agentId
@@ -51,5 +54,8 @@ export function taskEventIdentity(task: Task): {
     ...(sourceAgentId === undefined ? {} : { sourceAgentId }),
     ...(sourceAgentRole === undefined ? {} : { sourceAgentRole }),
     ...(task.resultPath === undefined ? {} : { resultPath: task.resultPath }),
+    ...(task.originConnectorId === undefined ? {} : { originConnectorId: task.originConnectorId }),
+    ...(task.originPrincipalId === undefined ? {} : { originPrincipalId: task.originPrincipalId }),
+    ...(task.originConversationKey === undefined ? {} : { originConversationKey: task.originConversationKey }),
   }
 }

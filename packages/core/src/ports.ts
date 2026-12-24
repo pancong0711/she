@@ -232,6 +232,12 @@ export interface TaskRepository {
   countByWorkerGrant?(workerGrantId: string, statuses: readonly Task['status'][]): Promise<number>
   /** Optional agent-scoped task listing, newest first. */
   listByAgent?(agentId: string, query?: { readonly limit?: number; readonly offset?: number }): Promise<readonly Task[]>
+  /** Immutable-origin lookup used by principal-scoped user commands. */
+  listByOrigin?(origin: {
+    readonly connectorId?: string
+    readonly principalId?: string
+    readonly conversationKey?: string
+  }): Promise<readonly Task[]>
   /** Queued + active tasks for one Topic. */
   listActiveByTopic?(topicId: TopicId): Promise<readonly Task[]>
   /** First queued/active task for a TeamGroup, optionally only child tasks. */

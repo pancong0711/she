@@ -182,6 +182,29 @@ describe('TaskSubmissionService', () => {
   })
 
 
+  it('persists host-supplied TaskOrigin as immutable task metadata', async () => {
+    const { service, tasks } = harness()
+    const submitted = await service.submit({
+      request: 'origin metadata',
+      workspaceId: 'workspace-test',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, {
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-test',
+      originAgentSessionId: 'session-origin',
+    })
+    expect(await tasks.get(submitted.task.taskId)).toMatchObject({
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      originWorkspaceId: 'workspace-test',
+      originAgentSessionId: 'session-origin',
+    })
+  })
+
   it('requires an explicit agent when the topic has no default instead of falling back to host OpenCode', async () => {
     const { service } = harness()
     await expect(service.submit({

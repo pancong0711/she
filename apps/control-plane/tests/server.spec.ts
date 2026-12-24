@@ -567,6 +567,8 @@ describe('control-plane gateway event mapping', () => {
           taskId: 'task-child', topicId: 'topic-1', seq: 7, queuePosition: 1, priority: 'interactive',
           title: '写 helloworld', parentTaskId: 'task-root', rootTaskId: 'task-root',
           sourceAgentId: 'worker-1', sourceAgentRole: 'worker', resultPath: '/shared/worker/result.md',
+          originConnectorId: 'feishu-1', originPrincipalId: 'alice',
+          originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
         },
       },
     } as StoredEvent<SheDomainEvent>)
@@ -576,6 +578,8 @@ describe('control-plane gateway event mapping', () => {
         type: 'task.accepted', taskId: 'task-child', title: '写 helloworld', seq: 7,
         parentTaskId: 'task-root', rootTaskId: 'task-root', sourceAgentId: 'worker-1',
         sourceAgentRole: 'worker', resultPath: '/shared/worker/result.md',
+        connectorId: 'feishu-1', principalId: 'alice',
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
       },
     })
 

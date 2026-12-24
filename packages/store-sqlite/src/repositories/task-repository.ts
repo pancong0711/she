@@ -21,6 +21,11 @@ interface TaskRow {
   idempotency_key: string | null
   attachments_json: string
   origin_message_id: string | null
+  origin_connector_id: string | null
+  origin_principal_id: string | null
+  origin_conversation_key: string | null
+  origin_workspace_id: string | null
+  origin_agent_session_id: string | null
   created_by_agent_id: string | null
   created_by_agent_session_id: string | null
   last_report_message_id: string | null
@@ -64,6 +69,11 @@ function taskOf(row: TaskRow): Task {
     idempotencyKey: row.idempotency_key,
     attachments: parseJson(row.attachments_json),
     originMessageId: row.origin_message_id,
+    ...(row.origin_connector_id === null ? {} : { originConnectorId: row.origin_connector_id }),
+    ...(row.origin_principal_id === null ? {} : { originPrincipalId: row.origin_principal_id }),
+    ...(row.origin_conversation_key === null ? {} : { originConversationKey: row.origin_conversation_key }),
+    ...(row.origin_workspace_id === null ? {} : { originWorkspaceId: row.origin_workspace_id }),
+    ...(row.origin_agent_session_id === null ? {} : { originAgentSessionId: row.origin_agent_session_id }),
     lastReportMessageId: row.last_report_message_id,
     ...(row.created_by_agent_id === null ? {} : { createdByAgentId: row.created_by_agent_id }),
     ...(row.created_by_agent_session_id === null ? {} : { createdByAgentSessionId: row.created_by_agent_session_id }),
@@ -123,6 +133,34 @@ export class SqliteTaskRepository implements TaskRepository {
       const rows = this.db.prepare(
         'SELECT * FROM tasks WHERE agent_session_id = ? ORDER BY created_at ASC, id ASC',
       ).all(agentSessionId) as unknown as TaskRow[]
+      return rows.map(taskOf)
+    })
+  }
+
+  async listByOrigin(origin: {
+    readonly connectorId?: string
+    readonly principalId?: string
+    readonly conversationKey?: string
+  }): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
+      const clauses: string[] = []
+      const params: SqlValue[] = []
+      if (origin.connectorId !== undefined && origin.connectorId !== '') {
+        clauses.push('origin_connector_id = ?')
+        params.push(origin.connectorId)
+      }
+      if (origin.principalId !== undefined && origin.principalId !== '') {
+        clauses.push('origin_principal_id = ?')
+        params.push(origin.principalId)
+      }
+      if (origin.conversationKey !== undefined && origin.conversationKey !== '') {
+        clauses.push('origin_conversation_key = ?')
+        params.push(origin.conversationKey)
+      }
+      if (clauses.length === 0) return []
+      const rows = this.db.prepare(
+        `SELECT * FROM tasks WHERE ${clauses.join(' AND ')} ORDER BY created_at ASC, seq ASC`,
+      ).all(...params) as unknown as TaskRow[]
       return rows.map(taskOf)
     })
   }
@@ -319,8 +357,9 @@ export class SqliteTaskRepository implements TaskRepository {
         id, title, result_path, topic_id, workspace_id, workspace_write_intent, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
-        agent_id, schedule_id, parent_task_id, root_task_id, coordinator_agent_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        agent_id, schedule_id, parent_task_id, root_task_id, coordinator_agent_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode,
+        origin_connector_id, origin_principal_id, origin_conversation_key, origin_workspace_id, origin_agent_session_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         result_path = excluded.result_path,
@@ -390,6 +429,11 @@ export class SqliteTaskRepository implements TaskRepository {
       task.workerGrantId ?? null,
       task.laneKey ?? null,
       task.sessionMode ?? null,
+      task.originConnectorId ?? null,
+      task.originPrincipalId ?? null,
+      task.originConversationKey ?? null,
+      task.originWorkspaceId ?? null,
+      task.originAgentSessionId ?? null,
     )
   
     })}

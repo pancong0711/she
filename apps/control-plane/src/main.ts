@@ -2169,6 +2169,15 @@ async function main(): Promise<void> {
     submitMessage: async (message, route, auth) => {
       const userQuota = userConcurrencyQuotaFor(route)
       const attachments = await resolveTaskAttachments(message.attachments, attachmentConnectorScope(auth))
+      const originConnectorId = message.connectorId?.trim() || route.access?.connectorId?.trim() || undefined
+      const originConversationKey = route.conversationKey?.trim()
+        || (route.access?.kind === 'user' && originConnectorId !== undefined
+          ? connectorConversationKey({
+              connectorId: originConnectorId,
+              conversationId: message.conversation.id,
+              access: route.access,
+            })
+          : message.conversation.id)
       const submitted = await taskSubmission.submit({
         ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
         ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
@@ -2182,6 +2191,11 @@ async function main(): Promise<void> {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
         ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
         requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
+        ...(originConnectorId === undefined ? {} : { originConnectorId }),
+        ...(route.access?.principalId === undefined ? {} : { originPrincipalId: route.access.principalId }),
+        originConversationKey,
+        ...(route.workspaceId === undefined ? {} : { originWorkspaceId: route.workspaceId }),
+        ...(route.agentSessionId === undefined ? {} : { originAgentSessionId: route.agentSessionId }),
       })
       if (route.agentId !== undefined && route.agentId.trim() !== '') {
         const connectorId = message.connectorId?.trim() || undefined
@@ -2219,6 +2233,15 @@ async function main(): Promise<void> {
     submitCommand: async (command, route, request, auth) => {
       const userQuota = userConcurrencyQuotaFor(route)
       const attachments = await resolveTaskAttachments(command.attachments, attachmentConnectorScope(auth))
+      const originConnectorId = command.connectorId?.trim() || route.access?.connectorId?.trim() || undefined
+      const originConversationKey = route.conversationKey?.trim()
+        || (route.access?.kind === 'user' && originConnectorId !== undefined
+          ? connectorConversationKey({
+              connectorId: originConnectorId,
+              conversationId: command.conversation.id,
+              access: route.access,
+            })
+          : command.conversation.id)
       const submitted = await taskSubmission.submit({
         ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
         ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
@@ -2232,6 +2255,11 @@ async function main(): Promise<void> {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
         ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
         requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
+        ...(originConnectorId === undefined ? {} : { originConnectorId }),
+        ...(route.access?.principalId === undefined ? {} : { originPrincipalId: route.access.principalId }),
+        originConversationKey,
+        ...(route.workspaceId === undefined ? {} : { originWorkspaceId: route.workspaceId }),
+        ...(route.agentSessionId === undefined ? {} : { originAgentSessionId: route.agentSessionId }),
       })
       return {
         taskId: submitted.task.taskId,

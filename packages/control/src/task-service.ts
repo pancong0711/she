@@ -84,6 +84,12 @@ export interface SubmitTaskInput {
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   /** Communication message that created this task. */
   readonly originMessageId?: string
+  /** Immutable connector/principal/conversation origin for routing and authorization. */
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
+  readonly originWorkspaceId?: string
+  readonly originAgentSessionId?: string
   /** Agent that requested the task; worker reports route back to it. */
   readonly createdByAgentId?: string
   /** SHE AgentSession for the requesting agent. */
@@ -186,6 +192,13 @@ export class TaskService {
     const resolvedWorkspaceId = input.workspaceId?.trim() || parentTask?.workspaceId
     const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent
       ?? parentTask?.workspaceWriteIntent
+    const resolvedOriginConnectorId = input.originConnectorId?.trim() || parentTask?.originConnectorId
+    const resolvedOriginPrincipalId = input.originPrincipalId?.trim() || parentTask?.originPrincipalId
+    const resolvedOriginConversationKey = input.originConversationKey?.trim() || parentTask?.originConversationKey
+    const resolvedOriginWorkspaceId = input.originWorkspaceId?.trim() || parentTask?.originWorkspaceId || resolvedWorkspaceId
+    const resolvedOriginAgentSessionId = input.originAgentSessionId?.trim()
+      || parentTask?.originAgentSessionId
+      || resolvedAgentSessionId
     const explicitTaskId = input.taskId?.trim()
     if (explicitTaskId !== undefined && explicitTaskId !== '') {
       if (await this.deps.tasks.get(explicitTaskId) !== undefined) {
@@ -225,6 +238,11 @@ export class TaskService {
       idempotencyKey: idempotencyKey ?? null,
       attachments: input.attachments ?? [],
       originMessageId: resolvedOriginMessageId === undefined || resolvedOriginMessageId === '' ? null : resolvedOriginMessageId,
+      ...(resolvedOriginConnectorId === undefined || resolvedOriginConnectorId === '' ? {} : { originConnectorId: resolvedOriginConnectorId }),
+      ...(resolvedOriginPrincipalId === undefined || resolvedOriginPrincipalId === '' ? {} : { originPrincipalId: resolvedOriginPrincipalId }),
+      ...(resolvedOriginConversationKey === undefined || resolvedOriginConversationKey === '' ? {} : { originConversationKey: resolvedOriginConversationKey }),
+      ...(resolvedOriginWorkspaceId === undefined || resolvedOriginWorkspaceId === '' ? {} : { originWorkspaceId: resolvedOriginWorkspaceId }),
+      ...(resolvedOriginAgentSessionId === undefined || resolvedOriginAgentSessionId === '' ? {} : { originAgentSessionId: resolvedOriginAgentSessionId }),
       lastReportMessageId: null,
       ...(resolvedCreatedByAgentId === undefined || resolvedCreatedByAgentId === '' ? {} : { createdByAgentId: resolvedCreatedByAgentId }),
       ...(resolvedCreatedByAgentSessionId === undefined || resolvedCreatedByAgentSessionId === '' ? {} : { createdByAgentSessionId: resolvedCreatedByAgentSessionId }),

@@ -1352,4 +1352,30 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+  {
+    version: 41,
+    name: 'immutable task origin',
+    sql: '',
+    apply: (db) => {
+      // TaskOrigin is persisted at creation and never derived from the mutable
+      // ConversationRoute or Topic label. Existing rows keep NULL for fallback.
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{ name: string }>)
+          .map(row => row.name),
+      )
+      const additions: readonly [string, string][] = [
+        ['origin_connector_id', 'TEXT'],
+        ['origin_principal_id', 'TEXT'],
+        ['origin_conversation_key', 'TEXT'],
+        ['origin_workspace_id', 'TEXT'],
+        ['origin_agent_session_id', 'TEXT'],
+      ]
+      for (const [column, type] of additions) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE tasks ADD COLUMN ${column} ${type}`)
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_origin
+        ON tasks(origin_connector_id, origin_principal_id, origin_conversation_key)`)
+    },
+  },
+
 ]

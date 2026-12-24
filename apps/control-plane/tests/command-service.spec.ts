@@ -1738,6 +1738,67 @@ describe('resolveControlPlaneConfig', () => {
     expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
   })
 
+  it('keeps user tasks manageable by immutable TaskOrigin after route/session rotation', async () => {
+    const conversationKey = 'connector:feishu-1:user:alice:conversation:chat-1'
+    let routeWorkspaceId = 'workspace-old'
+    let routeSessionId = 'session-old'
+    let routePrincipal = 'alice'
+    const { commands, service } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        agentId: 'worker-1',
+        workspaceId: routeWorkspaceId,
+        agentSessionId: routeSessionId,
+        conversationKey,
+        access: {
+          kind: 'user',
+          principalId: routePrincipal,
+          connectorId: 'feishu-1',
+          boundAgentId: 'worker-1',
+        },
+      }),
+    })
+    const first = await commands.submit({
+      workspaceId: 'workspace-old',
+      request: 'alice origin task',
+      agentId: 'worker-1',
+      agentSessionId: 'session-old',
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: conversationKey,
+      originWorkspaceId: 'workspace-old',
+      originAgentSessionId: 'session-old',
+    })
+    // Simulate `/session new` / route rebuild: Workspace and AgentSession move,
+    // but the original principal/conversation identity remains authoritative.
+    routeWorkspaceId = 'workspace-new'
+    routeSessionId = 'session-new'
+    const status = await service.command(createCommand(`/status ${first.task.id}`, 'req-origin-status'))
+    expect(status.accepted).toBe(true)
+    expect(JSON.stringify(status.commandResult)).toContain(first.task.id)
+    const listed = await service.command(createCommand('/list', 'req-origin-list'))
+    expect(listed.accepted).toBe(true)
+    expect(JSON.stringify(listed.commandResult)).toContain(first.task.id)
+    const cancelled = await service.command(createCommand(`/cancel ${first.task.id}`, 'req-origin-cancel'))
+    expect(cancelled.accepted).toBe(true)
+    expect((await commands.getTask(first.task.id))?.status).toBe('cancelled')
+
+    // A different principal cannot inherit access even if a route is misconfigured
+    // with the same conversation key.
+    const second = await commands.submit({
+      workspaceId: 'workspace-new',
+      request: 'alice second task',
+      agentId: 'worker-1',
+      originConnectorId: 'feishu-1',
+      originPrincipalId: 'alice',
+      originConversationKey: conversationKey,
+      originWorkspaceId: 'workspace-new',
+    })
+    routePrincipal = 'bob'
+    const denied = await service.command(createCommand(`/status ${second.task.id}`, 'req-origin-other-user'))
+    expect(denied.accepted).toBe(false)
+    expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
+  })
+
   it('lists, reports and stops label-free Workspace tasks through route scope', async () => {
     const { commands, service, tasks } = createService(undefined, {
       resolveCommandRoute: () => ({

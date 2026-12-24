@@ -37,6 +37,10 @@ export interface TaskEventIdentity {
   readonly sourceAgentId?: string
   readonly sourceAgentRole?: 'coordinator' | 'worker'
   readonly resultPath?: string
+  /** Immutable task origin so routing never falls back to mutable Topic/Route state. */
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
 }
 
 export interface TaskEnqueuedPayload extends TaskEventIdentity {
