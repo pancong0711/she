@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryEventStore } from '@she/control'
-import type { SharedTopologyView } from '@she/protocol'
+import type { CrossTeamCoordinatorShareRequest, CrossTeamCoordinatorShareView, SharedTopologyView } from '@she/protocol'
 import { ControlPlaneServer, type SharedTopologyRouteHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -32,13 +32,28 @@ async function setup(sharedTopology?: SharedTopologyRouteHandlers): Promise<stri
   return socketPath
 }
 
-async function jsonRequest(socketPath: string, method: 'GET' | 'POST', path: string): Promise<{
+async function jsonRequest(
+  socketPath: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+): Promise<{
   readonly status: number
   readonly json: Record<string, unknown>
 }> {
+  const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
   const response = await new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
-    const req = httpRequest({ socketPath, path, method, headers: { accept: 'application/json' } }, resolvePromise)
+    const req = httpRequest({
+      socketPath,
+      path,
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(payload.byteLength) }),
+      },
+    }, resolvePromise)
     req.on('error', rejectPromise)
+    if (payload !== undefined) req.write(payload)
     req.end()
   })
   const chunks: Buffer[] = []
@@ -71,10 +86,54 @@ describe('shared topology route', () => {
     expect(response.json).toEqual({ ok: true, value: topology })
   })
 
+  it('forwards cross-Team Coordinator share and revoke requests', async () => {
+    const calls: Array<{ readonly action: string; readonly input: CrossTeamCoordinatorShareRequest }> = []
+    const shareView: CrossTeamCoordinatorShareView = {
+      action: 'shared',
+      sourceAgentId: 'coord-a',
+      targetAgentId: 'coord-b',
+      sourceTeamId: 'team-a',
+      targetTeamId: 'team-b',
+      resourceId: 'agent-shared-a',
+      mountPath: '/shared/agent-shared-a',
+      mode: 'ro',
+      binding: { agentId: 'coord-b', sandboxName: 'sbx-b', mode: 'ro', sandboxStatus: 'running' },
+    }
+    const socketPath = await setup({
+      get: async () => topology,
+      crossTeamShare: async input => {
+        calls.push({ action: 'share', input })
+        return shareView
+      },
+      crossTeamRevoke: async input => {
+        calls.push({ action: 'revoke', input })
+        return { ...shareView, action: 'revoked', binding: undefined }
+      },
+    })
+    const shared = await jsonRequest(socketPath, 'POST', '/v1/shared-topology/cross-team-share', {
+      sourceAgentId: 'coord-a',
+      targetAgentId: 'coord-b',
+    })
+    expect(shared.status).toBe(200)
+    expect(shared.json).toMatchObject({ ok: true, value: { action: 'shared', mode: 'ro' } })
+    const revoked = await jsonRequest(socketPath, 'POST', '/v1/shared-topology/cross-team-revoke', {
+      sourceAgentId: 'coord-a',
+      targetAgentId: 'coord-b',
+    })
+    expect(revoked.status).toBe(200)
+    expect(revoked.json).toMatchObject({ ok: true, value: { action: 'revoked' } })
+    expect(calls.map(item => item.action)).toEqual(['share', 'revoke'])
+    expect((await jsonRequest(socketPath, 'POST', '/v1/shared-topology/cross-team-share', [])).status).toBe(400)
+  })
+
   it('rejects non-GET requests and returns 404 when unconfigured', async () => {
     const configured = await setup({ get: async () => topology })
     expect((await jsonRequest(configured, 'POST', '/v1/shared-topology')).status).toBe(405)
     const unconfigured = await setup()
     expect((await jsonRequest(unconfigured, 'GET', '/v1/shared-topology')).status).toBe(404)
+    expect((await jsonRequest(unconfigured, 'POST', '/v1/shared-topology/cross-team-share', {
+      sourceAgentId: 'coord-a',
+      targetAgentId: 'coord-b',
+    })).status).toBe(404)
   })
 })

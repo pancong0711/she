@@ -8,6 +8,8 @@ import type {
   SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
   SharedTopologyView,
+  CrossTeamCoordinatorShareRequest,
+  CrossTeamCoordinatorShareView,
   SyncTeamSharedFoldersRequest,
   TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
@@ -149,4 +151,24 @@ export async function uploadSharedWorkspaceFile(
 
 export async function loadSharedTopology(signal?: AbortSignal): Promise<SharedTopologyView> {
   return await getResult<SharedTopologyView>('/v1/shared-topology', signal)
+}
+
+export async function shareCrossTeamCoordinator(
+  input: CrossTeamCoordinatorShareRequest,
+): Promise<CrossTeamCoordinatorShareView> {
+  return await mutateResult<CrossTeamCoordinatorShareView>(
+    'POST',
+    '/v1/shared-topology/cross-team-share',
+    input,
+  )
+}
+
+export async function revokeCrossTeamCoordinator(
+  input: CrossTeamCoordinatorShareRequest,
+): Promise<CrossTeamCoordinatorShareView> {
+  return await mutateResult<CrossTeamCoordinatorShareView>(
+    'POST',
+    '/v1/shared-topology/cross-team-revoke',
+    input,
+  )
 }

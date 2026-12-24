@@ -206,3 +206,29 @@ export interface SharedTopologyView {
   readonly edges: readonly SharedTopologyEdgeView[]
   readonly warnings: readonly string[]
 }
+
+/** Owner/admin request to create or revoke one directed cross-Team Coordinator read-only share. */
+export interface CrossTeamCoordinatorShareRequest {
+  readonly sourceAgentId: string
+  readonly targetAgentId: string
+  /** Optional disambiguation when an Agent coordinates multiple Teams. */
+  readonly sourceTeamId?: string
+  readonly targetTeamId?: string
+}
+
+export interface CrossTeamCoordinatorShareView {
+  readonly action: 'shared' | 'revoked'
+  readonly sourceAgentId: string
+  readonly targetAgentId: string
+  readonly sourceTeamId?: string
+  readonly targetTeamId?: string
+  readonly resourceId: string
+  readonly mountPath: string
+  readonly mode: 'ro'
+  readonly binding?: {
+    readonly agentId: string
+    readonly sandboxName: string
+    readonly mode: 'ro'
+    readonly sandboxStatus: SandboxStatus
+  }
+}

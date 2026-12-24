@@ -66,6 +66,7 @@ export class SharedTopologyService {
     const warnings = new Set<string>()
     const teams: SharedTopologyTeamView[] = []
     const rolesByAgent = new Map<string, SharedTopologyRoleView[]>()
+    const coordinatorTeamsByAgent = new Map<string, string[]>()
     for (const { group, members } of teamRecords) {
       const memberIds = new Set(members.map(member => member.agentId.trim()).filter(agentId => agentId !== ''))
       const coordinatorAgentId = group.coordinatorAgentId?.trim() || undefined
@@ -79,8 +80,13 @@ export class SharedTopologyService {
       })
       if (coordinatorAgentId === undefined) {
         warnings.add(`team ${group.id} has no current coordinator`)
-      } else if (!members.some(member => member.agentId === coordinatorAgentId)) {
-        warnings.add(`team ${group.id} coordinator ${coordinatorAgentId} is not an enabled member`)
+      } else {
+        const coordinated = coordinatorTeamsByAgent.get(coordinatorAgentId) ?? []
+        coordinated.push(group.id)
+        coordinatorTeamsByAgent.set(coordinatorAgentId, coordinated)
+        if (!members.some(member => member.agentId === coordinatorAgentId)) {
+          warnings.add(`team ${group.id} coordinator ${coordinatorAgentId} is not an enabled member`)
+        }
       }
       for (const agentId of sortedMembers) {
         const roles = rolesByAgent.get(agentId) ?? []
@@ -254,6 +260,23 @@ export class SharedTopologyService {
         const target = nodeRef('personal-folder', workspace.id)
         const teamEdgeId = edgeIdOf('team-star', source, target)
         if (edges.has(teamEdgeId)) continue
+        const sourceTeams = coordinatorTeamsByAgent.get(ownerAgentId) ?? []
+        const targetTeams = coordinatorTeamsByAgent.get(binding.agentId) ?? []
+        const crossTeam = sourceTeams.some(sourceTeamId =>
+          targetTeams.some(targetTeamId => targetTeamId !== sourceTeamId))
+        if (crossTeam && binding.mode === 'ro') {
+          addEdge({
+            edgeId: edgeIdOf('cross-team-coordinator', source, target),
+            kind: 'cross-team-coordinator',
+            source,
+            target,
+            mode: 'ro',
+            editable: true,
+            derived: false,
+            status: 'applied',
+          })
+          continue
+        }
         addEdge({
           edgeId: edgeIdOf('workspace-mount', source, target),
           kind: 'workspace-mount',

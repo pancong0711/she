@@ -44,7 +44,10 @@ function workspace(
   }
 }
 
-async function setup(workspaces: readonly SharedWorkspaceView[]) {
+async function setup(
+  workspaces: readonly SharedWorkspaceView[],
+  options: { readonly secondCoordinatorTeam?: boolean } = {},
+) {
   const groups = new InMemoryAgentGroupRepository()
   await groups.save({
     id: 'team-a',
@@ -62,6 +65,23 @@ async function setup(workspaces: readonly SharedWorkspaceView[]) {
   })
   await groups.saveMember({ groupId: 'team-a', agentId: 'coord', enabled: true, addedBy: 'owner', addedAt: 1 })
   await groups.saveMember({ groupId: 'team-a', agentId: 'worker', enabled: true, addedBy: 'owner', addedAt: 2 })
+  if (options.secondCoordinatorTeam === true) {
+    await groups.save({
+      id: 'team-b',
+      schema: 1,
+      name: 'Team B',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      visibility: 'private',
+      capabilities: [],
+      enabled: true,
+      coordinatorAgentId: 'viewer',
+      createdBy: 'owner',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    await groups.saveMember({ groupId: 'team-b', agentId: 'viewer', enabled: true, addedBy: 'owner', addedAt: 1 })
+  }
   const agents = [agent('coord', 'sbx-coord'), agent('worker', 'sbx-worker'), agent('viewer', 'sbx-viewer')]
   const sandboxes: SandboxView[] = agents.map(item => ({
     name: item.sandboxName!,
@@ -150,6 +170,25 @@ describe('SharedTopologyService', () => {
     expect(edge(topology.edges, 'workspace-mount', 'worker', 'shared-docs')).toMatchObject({
       mode: 'ro', status: 'applied',
     })
+  })
+
+  it('classifies a read-only binding between two different Team Coordinators as a cross-team edge', async () => {
+    const coordFolder = personalSharedResourceId('coord')
+    const { service } = await setup([
+      workspace(coordFolder, [
+        { agentId: 'coord', sandboxName: 'sbx-coord', mode: 'rw' },
+        { agentId: 'viewer', sandboxName: 'sbx-viewer', mode: 'ro' },
+      ], 'coord'),
+    ], { secondCoordinatorTeam: true })
+
+    const topology = await service.get()
+    expect(edge(topology.edges, 'cross-team-coordinator', 'viewer', coordFolder)).toMatchObject({
+      mode: 'ro',
+      editable: true,
+      derived: false,
+      status: 'applied',
+    })
+    expect(edge(topology.edges, 'workspace-mount', 'viewer', coordFolder)).toBeUndefined()
   })
 
   it('reports drift for missing team-star bindings and projects extra share2x bindings as editable edges', async () => {

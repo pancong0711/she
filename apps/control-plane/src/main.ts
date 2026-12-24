@@ -102,6 +102,7 @@ import { SandboxSettingsService } from './sandbox-settings-service.js'
 import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
 import { SharedTopologyService } from './shared-topology-service.js'
+import { CrossTeamShareService } from './cross-team-share-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
 import { TopicMigrationDryRunService } from './topic-migration-dry-run-service.js'
 import { createWorkspaceRuntime } from './workspace-runtime.js'
@@ -2504,6 +2505,16 @@ async function main(): Promise<void> {
     listSandboxes: async () => await brokerClient.list(),
     clock,
   })
+  const crossTeamShareService = new CrossTeamShareService({
+    groups: store.agentGroups,
+    getAgent: agentId => agentRuntime.get(agentId),
+    ensurePersonalFolder: async agentId => await agentSharedFolderService.ensurePersonalFolder(agentId),
+    bind: async (resourceId, agentId, input) => await sharedWorkspaceService.bind(resourceId, agentId, input),
+    unbind: async (resourceId, agentId, input) => await sharedWorkspaceService.unbind(resourceId, agentId, input),
+    events: store.events,
+    ids,
+    clock,
+  })
   const sandboxBatchLifecycleService = new SandboxBatchLifecycleService({
     broker: brokerClient,
     groups: store.agentGroups,
@@ -3301,6 +3312,8 @@ async function main(): Promise<void> {
     },
     sharedTopology: {
       get: () => sharedTopologyService.get(),
+      crossTeamShare: input => crossTeamShareService.share(input),
+      crossTeamRevoke: input => crossTeamShareService.revoke(input),
     },
     sharedWorkspaces: {
       list: () => sharedWorkspaceService.list(),

@@ -477,6 +477,16 @@ export type AgentGroupEvent =
   | DomainEvent<'agent_group.member_removed', AgentGroupMemberChangedPayload>
   | DomainEvent<'agent_group.shared_folders_pending_rebind', AgentGroupSharedFolderSyncPayload>
   | DomainEvent<'agent_group.shared_folders_sync_failed', AgentGroupSharedFolderSyncPayload>
+export interface CrossTeamShareAuditPayload {
+  readonly sourceAgentId: string
+  readonly targetAgentId: string
+  readonly sourceTeamId?: string
+  readonly targetTeamId?: string
+  readonly resourceId: string
+  readonly mode: 'ro'
+  readonly actor: string
+}
+
 export interface SandboxSettingsAuditPayload {
   readonly sandboxName: string
   readonly changes?: readonly string[]
@@ -498,6 +508,8 @@ export type SandboxLifecycleEvent =
   | DomainEvent<'sandbox.settings_skipped', SandboxSettingsAuditPayload>
   | DomainEvent<'sandbox.settings_apply_failed', SandboxSettingsAuditPayload>
   | DomainEvent<'sandbox.rollback', SandboxSettingsAuditPayload>
+  | DomainEvent<'shared_topology.cross_team_shared', CrossTeamShareAuditPayload>
+  | DomainEvent<'shared_topology.cross_team_revoked', CrossTeamShareAuditPayload>
 export type TeamFederationEvent =
   | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
   | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>
