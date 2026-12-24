@@ -337,10 +337,19 @@ export interface SchedulerLeaseRepository {
   delete(id: string): Promise<void>
 }
 
+export interface ArtifactTaskSummary {
+  readonly taskId: TaskId
+  readonly count: number
+  readonly totalBytes: number
+  readonly byteSquareSum: number
+}
+
 export interface ArtifactRepository {
   get(id: ArtifactId): Promise<Artifact | undefined>
   listByTask(taskId: TaskId): Promise<readonly Artifact[]>
   save(artifact: Artifact): Promise<void>
+  /** Cheap per-task artifact aggregate used by topology collaboration hints. */
+  summarizeByTask?(): Promise<readonly ArtifactTaskSummary[]>
 }
 
 export interface LeaseRepository {

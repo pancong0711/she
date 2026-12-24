@@ -196,6 +196,20 @@ export interface SharedTopologyEdgeView {
   readonly statusReason?: string
 }
 
+/** Bounded host-side collaboration evidence for two Agents. No file contents or secrets. */
+export interface SharedTopologyCollaborationView {
+  /** Canonical orientation (lexicographically smaller Agent id first). */
+  readonly sourceAgentId: string
+  readonly targetAgentId: string
+  /** Host-observed delegated task edges between the two Agents. */
+  readonly taskInteractions: number
+  /** Output files produced by tasks on that interaction edge. */
+  readonly outputFiles: number
+  readonly outputBytes: number
+  /** Sum of squared file sizes in bytes²; consumers must log-compress it. */
+  readonly outputByteSquareSum: number
+}
+
 /** Read-only projection of shared-folder topology; never a second source of truth. */
 export interface SharedTopologyView {
   readonly schema: 1
@@ -205,6 +219,8 @@ export interface SharedTopologyView {
   readonly workspaces: readonly SharedTopologyWorkspaceNodeView[]
   readonly edges: readonly SharedTopologyEdgeView[]
   readonly warnings: readonly string[]
+  /** Optional bounded collaboration signals used only as a secondary layout hint. */
+  readonly collaboration?: readonly SharedTopologyCollaborationView[]
 }
 
 /** Owner/admin request to create or revoke one directed cross-Team Coordinator read-only share. */

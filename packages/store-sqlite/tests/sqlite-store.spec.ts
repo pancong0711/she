@@ -520,6 +520,9 @@ describe('SQLite store', () => {
       fileName: 'report.md',
       storageRef: 'artifact://task-1/report.md',
     })
+    expect(await store.artifacts.summarizeByTask?.()).toEqual([
+      { taskId: 'task-1', count: 1, totalBytes: 12, byteSquareSum: 144 },
+    ])
     store.close()
   })
 

@@ -2,7 +2,7 @@
 
 import type { DatabaseSync } from 'node:sqlite'
 import type { SqliteDatabaseExecutor } from '../executor.js'
-import type { Artifact, ArtifactRepository } from '@she/core'
+import type { Artifact, ArtifactRepository, ArtifactTaskSummary } from '@she/core'
 
 interface ArtifactRow {
   id: string
@@ -49,6 +49,32 @@ export class SqliteArtifactRepository implements ArtifactRepository {
     return rows.map(artifactOf)
   
     })}
+
+  async summarizeByTask(): Promise<readonly ArtifactTaskSummary[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare(`
+        SELECT
+          task_id,
+          COUNT(*) AS file_count,
+          COALESCE(SUM(bytes), 0) AS total_bytes,
+          COALESCE(SUM(CAST(bytes AS REAL) * CAST(bytes AS REAL)), 0) AS byte_square_sum
+        FROM artifacts
+        GROUP BY task_id
+        ORDER BY task_id ASC
+      `).all() as unknown as Array<{
+        task_id: string
+        file_count: number
+        total_bytes: number
+        byte_square_sum: number
+      }>
+      return rows.map(row => ({
+        taskId: row.task_id,
+        count: Number(row.file_count),
+        totalBytes: Number(row.total_bytes),
+        byteSquareSum: Number(row.byte_square_sum),
+      }))
+    })
+  }
 
   async save(artifact: Artifact): Promise<void> {
     return await this.executor.write(async () => {

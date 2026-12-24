@@ -894,6 +894,21 @@ export class InMemoryArtifactRepository implements ArtifactRepository {
   async save(artifact: Artifact): Promise<void> {
     this.artifacts.set(artifact.id, artifact)
   }
+
+  async summarizeByTask(): Promise<readonly import('@she/core').ArtifactTaskSummary[]> {
+    const byTask = new Map<string, { count: number; totalBytes: number; byteSquareSum: number }>()
+    for (const artifact of this.artifacts.values()) {
+      const current = byTask.get(artifact.taskId) ?? { count: 0, totalBytes: 0, byteSquareSum: 0 }
+      current.count += 1
+      current.totalBytes += artifact.bytes
+      const bytes = Math.max(0, artifact.bytes)
+      current.byteSquareSum += bytes * bytes
+      byTask.set(artifact.taskId, current)
+    }
+    return [...byTask.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([taskId, summary]) => ({ taskId, ...summary }))
+  }
 }
 
 export class InMemoryEventStore implements EventStore {

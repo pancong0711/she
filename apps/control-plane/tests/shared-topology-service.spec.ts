@@ -3,6 +3,7 @@ import { InMemoryAgentGroupRepository } from '@she/control'
 import type {
   AgentInstanceView,
   SandboxView,
+  SharedTopologyCollaborationView,
   SharedTopologyEdgeView,
   SharedWorkspaceView,
 } from '@she/protocol'
@@ -46,7 +47,10 @@ function workspace(
 
 async function setup(
   workspaces: readonly SharedWorkspaceView[],
-  options: { readonly secondCoordinatorTeam?: boolean } = {},
+  options: {
+    readonly secondCoordinatorTeam?: boolean
+    readonly collaboration?: readonly SharedTopologyCollaborationView[]
+  } = {},
 ) {
   const groups = new InMemoryAgentGroupRepository()
   await groups.save({
@@ -96,6 +100,9 @@ async function setup(
     listAgents: async () => agents,
     listSharedWorkspaces: async () => workspaces,
     listSandboxes: async () => sandboxes,
+    ...(options.collaboration === undefined
+      ? {}
+      : { listCollaborationMetrics: async () => options.collaboration! }),
     clock: { now: () => 1_000 },
   })
   return { service }
@@ -221,4 +228,42 @@ describe('SharedTopologyService', () => {
       expect.stringContaining('member worker is missing ro mount for coordinator coord'),
     ]))
   })
+  it('passes only known-Agent collaboration signals through as a bounded optional hint', async () => {
+    const coordFolder = personalSharedResourceId('coord')
+    const { service } = await setup([
+      workspace(coordFolder, [
+        { agentId: 'coord', sandboxName: 'sbx-coord', mode: 'rw' },
+        { agentId: 'worker', sandboxName: 'sbx-worker', mode: 'ro' },
+      ], 'coord'),
+    ], {
+      collaboration: [
+        {
+          sourceAgentId: 'coord',
+          targetAgentId: 'worker',
+          taskInteractions: 4,
+          outputFiles: 2,
+          outputBytes: 2048,
+          outputByteSquareSum: 2_097_152,
+        },
+        {
+          sourceAgentId: 'coord',
+          targetAgentId: 'unknown-agent',
+          taskInteractions: 99,
+          outputFiles: 99,
+          outputBytes: 99,
+          outputByteSquareSum: 99,
+        },
+      ],
+    })
+    const topology = await service.get()
+    expect(topology.collaboration).toEqual([{
+      sourceAgentId: 'coord',
+      targetAgentId: 'worker',
+      taskInteractions: 4,
+      outputFiles: 2,
+      outputBytes: 2048,
+      outputByteSquareSum: 2_097_152,
+    }])
+  })
+
 })

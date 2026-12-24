@@ -5,6 +5,7 @@ import type {
   AgentInstanceView,
   SandboxView,
   SharedTopologyAgentNodeView,
+  SharedTopologyCollaborationView,
   SharedTopologyEdgeView,
   SharedTopologyNodeRef,
   SharedTopologyPersonalFolderView,
@@ -21,6 +22,8 @@ export interface SharedTopologyServiceDeps {
   readonly listAgents: () => Promise<readonly AgentInstanceView[]>
   readonly listSharedWorkspaces: () => Promise<readonly SharedWorkspaceView[]>
   readonly listSandboxes?: () => Promise<readonly SandboxView[]>
+  /** Optional host-aggregated pair collaboration hints; never raw task content. */
+  readonly listCollaborationMetrics?: () => Promise<readonly SharedTopologyCollaborationView[]>
   readonly clock: Clock
 }
 
@@ -41,11 +44,14 @@ export class SharedTopologyService {
   constructor(private readonly deps: SharedTopologyServiceDeps) {}
 
   async get(): Promise<SharedTopologyView> {
-    const [groups, agents, workspaces, sandboxes] = await Promise.all([
+    const [groups, agents, workspaces, sandboxes, collaborationMetrics] = await Promise.all([
       this.deps.groups.listAll(),
       this.deps.listAgents(),
       this.deps.listSharedWorkspaces(),
       this.deps.listSandboxes === undefined ? Promise.resolve([]) : this.deps.listSandboxes(),
+      this.deps.listCollaborationMetrics === undefined
+        ? Promise.resolve<readonly SharedTopologyCollaborationView[]>([])
+        : this.deps.listCollaborationMetrics(),
     ])
     const sandboxByName = new Map(sandboxes.map(sandbox => [sandbox.name, sandbox]))
     const workspaceById = new Map(workspaces.map(workspace => [workspace.id, workspace]))
@@ -277,6 +283,9 @@ export class SharedTopologyService {
           })
           continue
         }
+        // Remaining personal-folder bindings are explicit share2x or stale
+        // cross-Team mounts awaiting reconciliation; projection stays read-only
+        // and shows the actual binding as an editable mount.
         addEdge({
           edgeId: edgeIdOf('workspace-mount', source, target),
           kind: 'workspace-mount',
@@ -298,6 +307,17 @@ export class SharedTopologyService {
       }
     }
 
+    const knownAgentIds = new Set(agentNodes.map(agent => agent.agentId))
+    const collaboration = collaborationMetrics
+      .filter(item => knownAgentIds.has(item.sourceAgentId) && knownAgentIds.has(item.targetAgentId))
+      .map(item => ({
+        sourceAgentId: item.sourceAgentId,
+        targetAgentId: item.targetAgentId,
+        taskInteractions: Math.max(0, item.taskInteractions),
+        outputFiles: Math.max(0, item.outputFiles),
+        outputBytes: Math.max(0, item.outputBytes),
+        outputByteSquareSum: Math.max(0, item.outputByteSquareSum),
+      }))
     return {
       schema: 1,
       generatedAt: this.deps.clock.now(),
@@ -306,6 +326,7 @@ export class SharedTopologyService {
       workspaces: workspacesView,
       edges: [...edges.values()].sort((left, right) => left.edgeId.localeCompare(right.edgeId)),
       warnings: [...warnings].sort((left, right) => left.localeCompare(right)),
+      ...(collaboration.length === 0 ? {} : { collaboration }),
     }
   }
 }
