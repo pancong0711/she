@@ -418,9 +418,14 @@ export class DockerCliRuntime implements DockerRuntime {
         encoding: 'utf8',
       })
       const text = `${String(stdout)}${String(stderr)}`.replace(/\r/g, '')
-      const lines = text.split('\n').filter(line => line !== '')
-      const truncated = lines.length > tail
-      return { lines: truncated ? lines.slice(-tail) : lines, truncated }
+      // Docker's `--tail` counts raw output lines (including blank lines);
+      // determine truncation before filtering empty display lines so an empty
+      // line inside the returned window cannot hide older container output.
+      const rawLines = text.split('\n')
+      if (rawLines.at(-1) === '') rawLines.pop()
+      const truncated = rawLines.length > tail
+      const selected = truncated ? rawLines.slice(-tail) : rawLines
+      return { lines: selected.filter(line => line !== ''), truncated }
     } catch (error) {
       throw new BrokerError('docker_failed', `docker logs failed: ${dockerErrorDetail(error)}`)
     }

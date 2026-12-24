@@ -350,6 +350,7 @@ function removeJsoncProperty(source: string, object: JsoncObjectNode, property: 
  */
 export function cleanupOpenCodeConfigText(source: string): string {
   let text = source
+  let removedManagedProvider = false
   let root = parseJsoncObject(text)
   while (true) {
     root = parseJsoncObject(text)
@@ -359,6 +360,7 @@ export function cleanupOpenCodeConfigText(source: string): string {
     const managed = providers.properties.find(property => managedProviderKey(property.key))
     if (managed === undefined) break
     text = removeJsoncProperty(text, providers, managed)
+    removedManagedProvider = true
   }
   root = parseJsoncObject(text)
   const modelProperty = singleProperty(root, 'model')
@@ -368,6 +370,16 @@ export function cleanupOpenCodeConfigText(source: string): string {
       || modelProperty.value.value.startsWith('she-proxy/')
       || modelProperty.value.value.startsWith('she-proxy-'))) {
     text = removeJsoncProperty(text, root, modelProperty)
+  }
+  root = parseJsoncObject(text)
+  const providersProperty = singleProperty(root, 'providers')
+  if (removedManagedProvider
+    && providersProperty !== undefined
+    && providersProperty.value.type === 'object'
+    && (providersProperty.value as JsoncObjectNode).properties.length === 0) {
+    // The provider map was created/emptied by SHE; do not leave an empty
+    // `providers: {}` shell behind in a previously minimal user config.
+    text = removeJsoncProperty(text, root, providersProperty)
   }
   parseJsoncObject(text)
   return text

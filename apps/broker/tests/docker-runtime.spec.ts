@@ -203,6 +203,25 @@ exit 0
     })
   })
 
+
+  it('detects truncation before filtering blank output lines', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-logs-blank-tail-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = logs ]; then
+  printf 'a\nb\n\nc\n'
+  exit 0
+fi
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.logs('she-test', 3)).resolves.toEqual({
+      lines: ['b', 'c'], truncated: true,
+    })
+  })
+
   it('inspects image ID, repository digests and labels without starting a container', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-image-inspect-'))
     cleanup.push(root)

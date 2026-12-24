@@ -133,15 +133,22 @@ export function cleanupMcodeConfigText(source: string): string {
   if (root === null || root === undefined) return ''
   if (!isMap(root)) throw new Error('MCode config.yaml root must be a YAML mapping')
   const custom = root.get('custom_provider', true)
+  let changed = false
   if (isMap(custom)) {
     for (const pair of [...custom.items]) {
-      if (isManagedMcodeProviderKey(String(pair.key))) custom.delete(pair.key)
+      if (isManagedMcodeProviderKey(String(pair.key))) {
+        custom.delete(pair.key)
+        changed = true
+      }
     }
+    if (changed && custom.items.length === 0) root.delete('custom_provider')
   }
   const currentDefault = root.get('defaultModel')
   if (typeof currentDefault === 'string' && currentDefault.startsWith('custom_provider:she-model-proxy')) {
     root.delete('defaultModel')
+    changed = true
   }
+  if (root.items.length === 0) return ''
   const text = doc.toString()
   if (parseDocument(text).errors.length > 0) throw new Error('generated MCode cleanup failed YAML verification')
   return text.trim() === '{}' ? '' : text

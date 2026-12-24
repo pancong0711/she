@@ -55,16 +55,6 @@ export async function handleCommunicationRoutes(
     return true
   }
 
-  const offsetParam = url.searchParams.get('offset')
-  let offset = 0
-  if (offsetParam !== null) {
-    const parsed = Number(offsetParam)
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100_000) {
-      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'offset must be between 0 and 100000')))
-      return true
-    }
-    offset = parsed
-  }
   const communicationFilters = (): Omit<CommunicationListQueryView, 'limit' | 'offset'> => {
     const recipientAgentId = url.searchParams.get('recipientAgentId')?.trim() || undefined
     const recipientGroupId = url.searchParams.get('recipientGroupId')?.trim() || undefined
@@ -80,6 +70,13 @@ export async function handleCommunicationRoutes(
     }
   }
 
+  const listOffset = (): number | undefined => {
+    const raw = url.searchParams.get('offset')
+    if (raw === null) return 0
+    const parsed = Number(raw)
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= 100_000 ? parsed : undefined
+  }
+
   if (url.pathname === '/v1/communications/page') {
     if (request.method !== 'GET') {
       jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
@@ -88,6 +85,11 @@ export async function handleCommunicationRoutes(
     const limit = boundedLimit(url.searchParams.get('limit'), 100)
     if (limit === undefined) {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', 'limit must be between 1 and 500')))
+      return true
+    }
+    const offset = listOffset()
+    if (offset === undefined) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'offset must be between 0 and 100000')))
       return true
     }
     // Request one extra row to distinguish a full page from the final page
@@ -107,6 +109,11 @@ export async function handleCommunicationRoutes(
     const limit = boundedLimit(url.searchParams.get('limit'), 100)
     if (limit === undefined) {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', 'limit must be between 1 and 500')))
+      return true
+    }
+    const offset = listOffset()
+    if (offset === undefined) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'offset must be between 0 and 100000')))
       return true
     }
     jsonWrite(response, 200, resultOk(await handlers.list({

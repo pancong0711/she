@@ -8,76 +8,101 @@ import VirtualList from '../components/VirtualList.vue'
 const page = ref<EventInspectorPageView | null>(null)
 const aggregateType = ref('')
 const aggregateId = ref('')
-const cursor = ref('')
+/** Manual cursor input; only committed by "应用筛选" or page navigation. */
+const cursorInput = ref('')
+/** Cursor that produced the currently displayed page. */
+const appliedCursor = ref('')
 const cursorHistory = ref<string[]>([])
 const limit = ref(100)
 const loading = ref(false)
 const error = ref('')
 const selectedEvent = ref<EventInspectorItemView | null>(null)
+const listRevision = ref(0)
+let requestVersion = 0
+
+type FetchPageResult = 'ok' | 'failed' | 'superseded'
 
 const events = computed(() => page.value?.events ?? [])
 const pageNumber = computed(() => cursorHistory.value.length + 1)
 const canPrevious = computed(() => cursorHistory.value.length > 0)
 const canNext = computed(() => page.value?.hasMore === true && page.value.nextCursor !== null)
 const eventJson = computed(() => selectedEvent.value === null ? '' : JSON.stringify(selectedEvent.value.payload, null, 2))
-const pageResetKey = computed(() => `${cursor.value}:${String(limit.value)}:${String(events.value[0]?.eventId ?? '')}`)
+const pageResetKey = computed(() => `${String(listRevision.value)}:${appliedCursor.value}:${String(limit.value)}`)
 
-async function fetchPage(targetCursor: string): Promise<boolean> {
+async function fetchPage(targetCursor: string): Promise<FetchPageResult> {
+  const normalizedCursor = targetCursor.trim()
+  const version = ++requestVersion
   loading.value = true
   error.value = ''
   try {
-    const safeLimit = Math.min(500, Math.max(1, Math.trunc(Number(limit.value) || 100)))
+    const rawLimit = Number(limit.value)
+    const safeLimit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100
     limit.value = safeLimit
     const result = await loadEventInspector({
       ...(aggregateType.value.trim() === '' ? {} : { aggregateType: aggregateType.value.trim() }),
       ...(aggregateId.value.trim() === '' ? {} : { aggregateId: aggregateId.value.trim() }),
-      ...(targetCursor.trim() === '' ? {} : { cursor: targetCursor.trim() }),
+      ...(normalizedCursor === '' ? {} : { cursor: normalizedCursor }),
       limit: safeLimit,
     })
+    if (version !== requestVersion) return 'superseded'
     page.value = result
-    cursor.value = targetCursor.trim()
+    appliedCursor.value = normalizedCursor
+    cursorInput.value = normalizedCursor
     selectedEvent.value = null
-    return true
+    listRevision.value += 1
+    return 'ok'
   } catch (cause) {
+    if (version !== requestVersion) return 'superseded'
     error.value = cause instanceof Error ? cause.message : String(cause)
-    return false
+    return 'failed'
   } finally {
-    loading.value = false
+    if (version === requestVersion) loading.value = false
   }
 }
 
 async function applyFilters(): Promise<void> {
-  cursorHistory.value = []
-  await fetchPage(cursor.value)
+  if (loading.value) return
+  const result = await fetchPage(cursorInput.value)
+  if (result === 'ok') cursorHistory.value = []
 }
 
 async function resetFilters(): Promise<void> {
+  if (loading.value) return
+  const previous = {
+    aggregateType: aggregateType.value,
+    aggregateId: aggregateId.value,
+    cursorInput: cursorInput.value,
+  }
   aggregateType.value = ''
   aggregateId.value = ''
-  cursor.value = ''
-  cursorHistory.value = []
-  await fetchPage('')
+  cursorInput.value = ''
+  const result = await fetchPage('')
+  if (result === 'ok') {
+    cursorHistory.value = []
+  } else if (result === 'failed') {
+    aggregateType.value = previous.aggregateType
+    aggregateId.value = previous.aggregateId
+    cursorInput.value = previous.cursorInput
+  }
 }
 
 async function nextPage(): Promise<void> {
-  if (!canNext.value || page.value?.nextCursor === null || page.value?.nextCursor === undefined) return
-  const target = page.value.nextCursor
-  const previous = cursor.value
-  cursorHistory.value = [...cursorHistory.value, previous]
-  const ok = await fetchPage(target)
-  if (!ok) cursorHistory.value = cursorHistory.value.slice(0, -1)
+  if (loading.value || !canNext.value || page.value?.nextCursor === null || page.value?.nextCursor === undefined) return
+  const previousCursor = appliedCursor.value
+  const result = await fetchPage(page.value.nextCursor)
+  if (result === 'ok') cursorHistory.value = [...cursorHistory.value, previousCursor]
 }
 
 async function previousPage(): Promise<void> {
-  if (!canPrevious.value || loading.value) return
-  const nextHistory = [...cursorHistory.value]
-  const target = nextHistory.pop() ?? ''
-  const ok = await fetchPage(target)
-  if (ok) cursorHistory.value = nextHistory
+  if (loading.value || !canPrevious.value) return
+  const target = cursorHistory.value.at(-1) ?? ''
+  const result = await fetchPage(target)
+  if (result === 'ok') cursorHistory.value = cursorHistory.value.slice(0, -1)
 }
 
 function refresh(): void {
-  void fetchPage(cursor.value)
+  if (loading.value) return
+  void fetchPage(appliedCursor.value)
 }
 
 function selectEvent(event: EventInspectorItemView): void {
@@ -99,7 +124,7 @@ onMounted(() => { void fetchPage('') })
     <div class="settings-grid">
       <label>Aggregate type<input v-model="aggregateType" placeholder="task / topic / artifact / schedule" /></label>
       <label>Aggregate ID<input v-model="aggregateId" placeholder="task-id / topic-id" /></label>
-      <label>Cursor<input v-model="cursor" placeholder="evt:123（可选）" /></label>
+      <label>Cursor<input v-model="cursorInput" placeholder="evt:123（可选）" /></label>
       <label>Limit<input v-model.number="limit" type="number" min="1" max="500" /></label>
     </div>
     <div class="job-actions event-pager">

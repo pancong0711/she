@@ -156,17 +156,24 @@ export function cleanupDshPatchText(source: string): string {
   const root: any = doc.contents
   if (root === null || root === undefined) return ''
   if (!isSeq(root)) throw new Error('dsh patch root must be a YAML list')
-  for (const entry of root.items) {
+  const removedEntries = new Set<number>()
+  for (let index = 0; index < root.items.length; index += 1) {
+    const entry = root.items[index]
     if (!isMap(entry)) continue
     const id = entry.get('id')
     const config = entry.get('config', true)
+    let changed = false
     if (id === 'llm-pi-ai' && isMap(config)) {
       const providers = config.get('providers', true)
       if (isMap(providers)) {
         for (const pair of [...providers.items]) {
           const key = String(pair.key)
-          if (key === 'she-proxy' || key.startsWith('she-proxy-')) providers.delete(pair.key)
+          if (key === 'she-proxy' || key.startsWith('she-proxy-')) {
+            providers.delete(pair.key)
+            changed = true
+          }
         }
+        if (changed && providers.items.length === 0) config.delete('providers')
       }
     }
     if (id === 'agent-default-model' && isMap(config)) {
@@ -174,9 +181,19 @@ export function cleanupDshPatchText(source: string): string {
       if (typeof provider === 'string' && (provider === 'she-proxy' || provider.startsWith('she-proxy-'))) {
         config.delete('provider')
         config.delete('model')
+        changed = true
       }
     }
+    if (!changed) continue
+    if (isMap(config) && config.items.length === 0) entry.delete('config')
+    // An entry left with only its plugin id carries no user data and may have
+    // been created entirely by SHE during proxy-family entry.
+    if (entry.items.length === 1 && entry.has('id')) removedEntries.add(index)
   }
+  for (const index of [...removedEntries].sort((left, right) => right - left)) {
+    root.items.splice(index, 1)
+  }
+  if (root.items.length === 0) return ''
   const text = doc.toString()
   if (parseDocument(text).errors.length > 0) throw new Error('generated dsh cleanup failed YAML verification')
   return text.trim() === '[]' ? '' : text

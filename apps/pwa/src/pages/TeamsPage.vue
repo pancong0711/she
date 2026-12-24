@@ -104,6 +104,9 @@ const teamTasksNextOffset = ref<number | null>(null)
 const teamTasksLoadingMore = ref(false)
 let teamSelectionVersion = 0
 let teamDataGeneration = 0
+let messagesLoadMoreVersion = 0
+let auditLoadMoreVersion = 0
+let teamTasksLoadMoreVersion = 0
 
 const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
 const teamActive = computed(() => selectedTeam.value?.enabled === true && selectedTeam.value?.archivedAt === undefined)
@@ -283,6 +286,15 @@ async function selectTeam(teamId: string): Promise<void> {
 }
 
 function resetTeamPagination(): void {
+  // Invalidate any in-flight load-more request from the previous Team or
+  // filter so it cannot mutate the new list or clear the new request's busy
+  // flag when it eventually settles.
+  messagesLoadMoreVersion += 1
+  auditLoadMoreVersion += 1
+  teamTasksLoadMoreVersion += 1
+  messagesLoadingMore.value = false
+  auditLoadingMore.value = false
+  teamTasksLoadingMore.value = false
   messagesHasMore.value = false
   messagesNextOffset.value = null
   auditHasMore.value = false
@@ -353,23 +365,24 @@ async function loadMoreMessages(): Promise<void> {
   if (selectedId.value === '' || messagesLoadingMore.value || loading.value || !messagesHasMore.value) return
   const teamId = selectedId.value
   const generation = teamDataGeneration
+  const loadVersion = ++messagesLoadMoreVersion
   const offset = messagesNextOffset.value ?? messages.value.length
   messagesLoadingMore.value = true
   error.value = ''
   try {
     const page = await loadCommunicationPage(messageQuery(offset))
-    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    if (loadVersion !== messagesLoadMoreVersion || selectedId.value !== teamId || generation !== teamDataGeneration) return
     const seen = new Set(messages.value.map(message => message.id))
     const older = page.messages.filter(message => !seen.has(message.id))
     messages.value = [...messages.value, ...older].sort((left, right) => right.createdAt - left.createdAt)
     messagesHasMore.value = page.hasMore
     messagesNextOffset.value = page.nextOffset
   } catch (cause) {
-    if (selectedId.value === teamId && generation === teamDataGeneration) {
+    if (loadVersion === messagesLoadMoreVersion && selectedId.value === teamId && generation === teamDataGeneration) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     }
   } finally {
-    messagesLoadingMore.value = false
+    if (loadVersion === messagesLoadMoreVersion) messagesLoadingMore.value = false
   }
 }
 
@@ -377,6 +390,7 @@ async function loadMoreAudit(): Promise<void> {
   if (selectedId.value === '' || auditLoadingMore.value || loading.value || !auditHasMore.value) return
   const teamId = selectedId.value
   const generation = teamDataGeneration
+  const loadVersion = ++auditLoadMoreVersion
   auditLoadingMore.value = true
   error.value = ''
   try {
@@ -384,17 +398,17 @@ async function loadMoreAudit(): Promise<void> {
       limit: TEAM_AUDIT_PAGE_SIZE,
       ...(auditNextCursor.value === null ? {} : { cursor: auditNextCursor.value }),
     })
-    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    if (loadVersion !== auditLoadMoreVersion || selectedId.value !== teamId || generation !== teamDataGeneration) return
     const seen = new Set(audit.value.map(event => event.eventId))
     audit.value = [...audit.value, ...page.events.filter(event => !seen.has(event.eventId))]
     auditHasMore.value = page.hasMore
     auditNextCursor.value = page.nextCursor
   } catch (cause) {
-    if (selectedId.value === teamId && generation === teamDataGeneration) {
+    if (loadVersion === auditLoadMoreVersion && selectedId.value === teamId && generation === teamDataGeneration) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     }
   } finally {
-    auditLoadingMore.value = false
+    if (loadVersion === auditLoadMoreVersion) auditLoadingMore.value = false
   }
 }
 
@@ -402,12 +416,13 @@ async function loadMoreTeamTasks(): Promise<void> {
   if (selectedId.value === '' || teamTasksLoadingMore.value || loading.value || !teamTasksHasMore.value) return
   const teamId = selectedId.value
   const generation = teamDataGeneration
+  const loadVersion = ++teamTasksLoadMoreVersion
   const offset = teamTasksNextOffset.value ?? teamTasks.value.length
   teamTasksLoadingMore.value = true
   error.value = ''
   try {
     const rows = await loadTasks({ teamGroupId: teamId, limit: TEAM_TASKS_PAGE_SIZE + 1, offset })
-    if (selectedId.value !== teamId || generation !== teamDataGeneration) return
+    if (loadVersion !== teamTasksLoadMoreVersion || selectedId.value !== teamId || generation !== teamDataGeneration) return
     const ownRows = rows.filter(task => task.teamGroupId === teamId)
     const pageRows = ownRows.slice(0, TEAM_TASKS_PAGE_SIZE)
     const seen = new Set(teamTasks.value.map(task => task.taskId))
@@ -416,11 +431,11 @@ async function loadMoreTeamTasks(): Promise<void> {
     teamTasksHasMore.value = ownRows.length > TEAM_TASKS_PAGE_SIZE
     teamTasksNextOffset.value = teamTasksHasMore.value ? offset + pageRows.length : null
   } catch (cause) {
-    if (selectedId.value === teamId && generation === teamDataGeneration) {
+    if (loadVersion === teamTasksLoadMoreVersion && selectedId.value === teamId && generation === teamDataGeneration) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     }
   } finally {
-    teamTasksLoadingMore.value = false
+    if (loadVersion === teamTasksLoadMoreVersion) teamTasksLoadingMore.value = false
   }
 }
 

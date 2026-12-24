@@ -33,9 +33,14 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
     ? Math.min(Math.max(0, input.scrollTop), maxScroll)
     : 0
   const firstVisible = Math.floor(scrollTop / itemHeight)
-  const visibleCount = Math.ceil(viewportHeight / itemHeight)
+  // The first visible row can be partially scrolled past the top edge, so the
+  // visible end is derived from the absolute viewport bottom rather than
+  // `ceil(viewportHeight / itemHeight)`. Using the relative height alone would
+  // omit the partially visible trailing row whenever scrollTop is not aligned
+  // to the item grid.
+  const firstAfterVisible = Math.ceil((scrollTop + viewportHeight) / itemHeight)
   const startIndex = Math.min(itemCount, Math.max(0, firstVisible - overscan))
-  const endIndex = Math.min(itemCount, firstVisible + visibleCount + overscan)
+  const endIndex = Math.min(itemCount, firstAfterVisible + overscan)
   return {
     startIndex,
     endIndex,

@@ -1144,5 +1144,40 @@ env_key = "OPENAI_API_KEY"
       const parsed = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
       expect(parsed, item.kind).toEqual({ theme: 'dark' })
     }
+
+    // OpenCode JSONC: the managed providers/model properties are removed and
+    // an emptied providers container does not remain in the user document.
+    const openCodeRoot = await home()
+    const openCodePath = join(openCodeRoot, '.config', 'opencode', 'opencode.jsonc')
+    await mkdir(dirname(openCodePath), { recursive: true })
+    await writeFile(openCodePath, '{\n  // user comment\n  "theme": "dark"\n}\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: openCodeRoot, agentKind: 'opencode', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: openCodeRoot, agentKind: 'opencode', modelProxy: proxy })
+    const openCodeText = await readFile(openCodePath, 'utf8')
+    expect(openCodeText).toContain('// user comment')
+    expect(JSON.parse(stripJsoncForTest(openCodeText))).toEqual({ theme: 'dark' })
+
+    // dsh YAML: entries created solely for SHE's provider/default are pruned
+    // while a user's own plugin entry is preserved byte-for-field.
+    const dshRoot = await home()
+    const dshHeadlessPath = join(dshRoot, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    const dshAcpPath = join(dshRoot, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
+    await mkdir(dirname(dshHeadlessPath), { recursive: true })
+    const dshUserPatch = '- id: custom-entry\n  config:\n    enabled: true\n'
+    await writeFile(dshHeadlessPath, dshUserPatch, 'utf8')
+    await configureAgentForModelProxy({ homeRoot: dshRoot, agentKind: 'dsh', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: dshRoot, agentKind: 'dsh', modelProxy: proxy })
+    expect(parseYaml(await readFile(dshHeadlessPath, 'utf8'))).toEqual(parseYaml(dshUserPatch))
+    await expect(readFile(dshAcpPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // MCode YAML: the generated empty custom_provider mapping is removed and
+    // the remaining user field is restored.
+    const mcodeRoot = await home()
+    const mcodePath = join(mcodeRoot, '.minimax', 'config.yaml')
+    await mkdir(dirname(mcodePath), { recursive: true })
+    await writeFile(mcodePath, 'theme: dark\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: mcodeRoot, agentKind: 'mcode', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: mcodeRoot, agentKind: 'mcode', modelProxy: proxy })
+    expect(parseYaml(await readFile(mcodePath, 'utf8'))).toEqual({ theme: 'dark' })
   })
 })

@@ -42,6 +42,29 @@ describe('computeVirtualWindow', () => {
     })).toEqual({ startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0, visibleCount: 0 })
   })
 
+  it('includes a partially visible trailing row when scroll is unaligned', () => {
+    expect(computeVirtualWindow({
+      itemCount: 10,
+      itemHeight: 100,
+      scrollTop: 50,
+      viewportHeight: 400,
+      overscan: 0,
+    })).toEqual({
+      startIndex: 0,
+      endIndex: 5,
+      offsetY: 0,
+      totalHeight: 1_000,
+      visibleCount: 5,
+    })
+    expect(computeVirtualWindow({
+      itemCount: 10,
+      itemHeight: 100,
+      scrollTop: 399,
+      viewportHeight: 400,
+      overscan: 0,
+    })).toMatchObject({ startIndex: 3, endIndex: 8, visibleCount: 5 })
+  })
+
   it('never returns a partial or overlong slice', () => {
     for (let scrollTop = 0; scrollTop <= 1_000; scrollTop += 37) {
       const window = computeVirtualWindow({
