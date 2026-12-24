@@ -162,6 +162,15 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
     })
   }
 
+  async listAllMembers(): Promise<readonly AgentGroupMember[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare(
+        'SELECT * FROM agent_group_members ORDER BY group_id ASC, added_at ASC, agent_id ASC',
+      ).all() as unknown as AgentGroupMemberRow[]
+      return rows.map(memberOf)
+    })
+  }
+
   async listGroupsForAgent(agentId: string): Promise<readonly AgentGroup[]> {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(`

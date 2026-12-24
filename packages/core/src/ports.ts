@@ -113,6 +113,8 @@ export interface AgentGroupRepository {
   findByName(name: string): Promise<AgentGroup | undefined>
   listAll(): Promise<readonly AgentGroup[]>
   listMembers(groupId: AgentGroupId): Promise<readonly AgentGroupMember[]>
+  /** All membership rows in one read; avoids per-group N+1 in list projections. */
+  listAllMembers(): Promise<readonly AgentGroupMember[]>
   listGroupsForAgent(agentId: string): Promise<readonly AgentGroup[]>
   save(group: AgentGroup): Promise<void>
   saveMember(member: AgentGroupMember): Promise<void>

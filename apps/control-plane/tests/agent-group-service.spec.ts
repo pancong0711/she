@@ -385,6 +385,37 @@ describe('AgentGroupService', () => {
     ])
   })
 
+  it('lists groups and members in one aggregate without per-group member reads', async () => {
+    const { store, service } = setup()
+    const team = await service.createGroup({
+      name: 'Aggregate Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+    }, 'owner')
+    const workers = await service.createGroup({
+      name: 'Aggregate Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+    }, 'owner')
+    await service.addMember(team.id, { agentId: 'worker-a' }, 'owner')
+    await service.addMember(workers.id, { agentId: 'worker-b' }, 'owner')
+
+    let memberReads = 0
+    const original = store.agentGroups.listMembers.bind(store.agentGroups)
+    store.agentGroups.listMembers = async groupId => {
+      memberReads += 1
+      return await original(groupId)
+    }
+    const result = await service.listGroupMemberships()
+    expect(memberReads).toBe(0)
+    expect(result.find(item => item.group.id === team.id)).toMatchObject({
+      group: { id: team.id, name: 'Aggregate Team', kind: 'team' },
+      members: [{ groupId: team.id, agentId: 'worker-a', enabled: true }],
+    })
+    expect(result.find(item => item.group.id === workers.id)?.members)
+      .toMatchObject([{ groupId: workers.id, agentId: 'worker-b', enabled: true }])
+  })
+
   it('rejects invalid group scopes and duplicate names', async () => {
     const { service } = setup()
     await service.createGroup({ name: 'Owner Secretaries', kind: 'secretary', scope: { kind: 'owner' } }, 'owner')

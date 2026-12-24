@@ -10,6 +10,7 @@ import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  AgentGroupWithMembersView,
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateTeamAgentRequest,
@@ -390,6 +391,11 @@ export async function loadAgentTasks(agentId: string, limit = 200, signal?: Abor
 
 export async function loadAgentGroups(signal?: AbortSignal): Promise<readonly AgentGroupView[]> {
   return await getResult<readonly AgentGroupView[]>('/v1/agent-groups', signal)
+}
+
+/** Groups and their members in one aggregate read (avoids per-group member N+1). */
+export async function loadAgentGroupMemberships(signal?: AbortSignal): Promise<readonly AgentGroupWithMembersView[]> {
+  return await getResult<readonly AgentGroupWithMembersView[]>('/v1/agent-groups/memberships', signal)
 }
 
 export async function createAgentGroup(input: CreateAgentGroupRequest): Promise<AgentGroupView> {

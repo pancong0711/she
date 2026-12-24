@@ -18,6 +18,7 @@ import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  AgentGroupWithMembersView,
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateWorkerGrantRequest,
@@ -237,6 +238,24 @@ export class AgentGroupService {
 
   async listGroups(): Promise<readonly AgentGroupView[]> {
     return (await this.deps.groups.listAll()).map(groupView)
+  }
+
+  /** One aggregate read for Agents-page Team membership; no per-group member N+1. */
+  async listGroupMemberships(): Promise<readonly AgentGroupWithMembersView[]> {
+    const [groups, members] = await Promise.all([
+      this.deps.groups.listAll(),
+      this.deps.groups.listAllMembers(),
+    ])
+    const membersByGroup = new Map<string, AgentGroupMember[]>()
+    for (const member of members) {
+      const list = membersByGroup.get(member.groupId) ?? []
+      list.push(member)
+      membersByGroup.set(member.groupId, list)
+    }
+    return groups.map(group => ({
+      group: groupView(group),
+      members: (membersByGroup.get(group.id) ?? []).map(memberView),
+    }))
   }
 
   async getGroup(id: string): Promise<AgentGroupView | undefined> {

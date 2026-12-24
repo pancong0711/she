@@ -1003,6 +1003,9 @@ describe('SQLite store', () => {
     expect(await second.agentGroups.listMembers('group-workers')).toMatchObject([
       { agentId: 'worker-a', weight: 2, enabled: true },
     ])
+    expect(await second.agentGroups.listAllMembers()).toMatchObject([
+      { groupId: 'group-workers', agentId: 'worker-a', weight: 2, enabled: true },
+    ])
     expect(await second.agentGroups.listGroupsForAgent('worker-a')).toMatchObject([{ id: 'group-workers' }])
     expect(await second.workerGrants.listByGroup('group-workers')).toMatchObject([
       { id: 'grant-a', principalId: 'user-a', tenantId: 'tenant-a', enabled: true },

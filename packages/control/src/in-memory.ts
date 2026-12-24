@@ -270,6 +270,13 @@ export class InMemoryAgentGroupRepository implements AgentGroupRepository {
       .sort((left, right) => left.addedAt - right.addedAt || left.agentId.localeCompare(right.agentId))
   }
 
+  async listAllMembers(): Promise<readonly AgentGroupMember[]> {
+    return [...this.members.values()]
+      .sort((left, right) => left.groupId.localeCompare(right.groupId)
+        || left.addedAt - right.addedAt
+        || left.agentId.localeCompare(right.agentId))
+  }
+
   async listGroupsForAgent(agentId: string): Promise<readonly AgentGroup[]> {
     const ids = new Set([...this.members.values()].filter(member => member.agentId === agentId).map(member => member.groupId))
     return [...this.groups.values()].filter(group => ids.has(group.id)).sort((left, right) => left.createdAt - right.createdAt)

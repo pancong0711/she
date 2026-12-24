@@ -3,8 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentWorkView, GatewayHealth } from '../api'
 import {
   loadAgentDiagnostics,
-  loadAgentGroupMembers,
-  loadAgentGroups,
+  loadAgentGroupMemberships,
   loadAgentRegistry,
   loadAgentWork,
   loadAgentRuntime,
@@ -72,11 +71,8 @@ async function refresh(): Promise<void> {
 
 async function refreshTeamMembership(): Promise<void> {
   try {
-    const groups = (await loadAgentGroups()).filter(group => group.kind === 'team' && group.enabled)
-    const rows = await Promise.all(groups.map(async group => ({
-      group,
-      members: await loadAgentGroupMembers(group.id),
-    })))
+    const rows = (await loadAgentGroupMemberships())
+      .filter(item => item.group.kind === 'team' && item.group.enabled)
     const next: Record<string, { readonly teamId: string; readonly teamName: string; readonly role: 'Coordinator' | 'Worker' }> = {}
     for (const { group, members } of rows) {
       for (const member of members) {

@@ -333,6 +333,7 @@ export function mockPwaApiResponse(pathname) {
   else if (/^\/v1\/agents\/[^/]+\/work$/.test(pathname)) body = wrapped(agentWork)
   else if (/^\/v1\/agents\/[^/]+\/tasks$/.test(pathname)) body = wrapped([task])
   else if (pathname === '/v1/agent-groups') body = wrapped(agentGroups)
+  else if (pathname === '/v1/agent-groups/memberships') body = wrapped(agentGroups.map(group => ({ group, members: groupMembers.filter(member => member.groupId === group.id) })))
   else if (/^\/v1\/agent-groups\/[^/]+\/members$/.test(pathname)) body = wrapped(groupMembers)
   else if (/^\/v1\/agent-groups\/[^/]+\/audit$/.test(pathname)) body = wrapped([{
     eventId: `audit-${LONG_ID}`, type: 'team_tool.invoked', occurredAt: NOW, actorId: agentId,

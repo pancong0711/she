@@ -948,6 +948,12 @@ export interface AgentGroupMemberView {
   readonly addedAt: number
 }
 
+/** One Team/Worker group together with its membership rows (single aggregate read). */
+export interface AgentGroupWithMembersView {
+  readonly group: AgentGroupView
+  readonly members: readonly AgentGroupMemberView[]
+}
+
 export interface CreateAgentGroupRequest {
   readonly name: string
   readonly description?: string

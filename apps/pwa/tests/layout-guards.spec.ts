@@ -117,6 +117,15 @@ describe('PWA layout guards', () => {
     expect(gateway).not.toContain('setInterval(')
   })
 
+  it('loads Agents Team membership through one aggregate endpoint instead of group x member fan-out', () => {
+    const page = readFileSync(join(SRC, 'pages/AgentsPage.vue'), 'utf8')
+    expect(page).toContain('loadAgentGroupMemberships')
+    expect(page).not.toContain('loadAgentGroupMembers(')
+    expect(page).not.toContain('Promise.all(groups.map')
+    const core = readFileSync(join(SRC, 'api/core.ts'), 'utf8')
+    expect(core).toContain("'/v1/agent-groups/memberships'")
+  })
+
   it('collapses large shared-workspace agent checkbox matrices behind an explicit picker', () => {
     const panel = readFileSync(join(SRC, 'components/SharedWorkspacePanel.vue'), 'utf8')
     expect(panel).toContain('agent-picker-shell')

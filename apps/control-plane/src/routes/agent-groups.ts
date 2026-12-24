@@ -6,6 +6,7 @@ import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  AgentGroupWithMembersView,
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateWorkerGrantRequest,
@@ -29,6 +30,8 @@ import type { RouteContext } from './types.js'
 
 export interface AgentGroupRouteHandlers {
   listGroups(): Promise<readonly AgentGroupView[]> | readonly AgentGroupView[]
+  /** Single aggregate read used by the PWA Agents page (groups + members). */
+  listGroupMemberships?(): Promise<readonly AgentGroupWithMembersView[]> | readonly AgentGroupWithMembersView[]
   getGroup(groupId: string): Promise<AgentGroupView | undefined>
   createGroup(input: CreateAgentGroupRequest): Promise<AgentGroupView>
   updateGroup(groupId: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView>
@@ -264,6 +267,23 @@ export async function handleAgentGroupRoutes(
       return true
     }
     jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    return true
+  }
+
+  if (url.pathname === '/v1/agent-groups/memberships') {
+    if (request.method !== 'GET') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    if (handlers?.listGroupMemberships === undefined) {
+      notConfigured()
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.listGroupMemberships()))
+    } catch (error) {
+      writeError(error)
+    }
     return true
   }
 

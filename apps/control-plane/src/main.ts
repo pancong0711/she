@@ -3175,6 +3175,7 @@ async function main(): Promise<void> {
   }
   const agentGroupHandlers = {
     listGroups: () => agentGroupService.listGroups(),
+    listGroupMemberships: () => agentGroupService.listGroupMemberships(),
     getGroup: (groupId: string) => agentGroupService.getGroup(groupId),
     createGroup: (input: Parameters<AgentGroupService['createGroup']>[0]) => agentGroupService.createGroup(input, localActorId),
     updateGroup: async (groupId: string, input: Parameters<AgentGroupService['updateGroup']>[1]) => {
