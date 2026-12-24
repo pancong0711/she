@@ -28,6 +28,7 @@ import {
 const cleanup: (() => Promise<void>)[] = []
 const TEST_AGENT_IMAGE_ID = `sha256:${'a'.repeat(64)}`
 const TEST_AGENT_IMAGE_DIGEST = `she-agent-opencode@sha256:${'c'.repeat(64)}`
+const TEST_ASSET_REVISION = 'e'.repeat(64)
 
 class FakeDocker implements DockerRuntime {
   readonly calls: string[] = []
@@ -48,11 +49,16 @@ class FakeDocker implements DockerRuntime {
       'she.agent.build-schema': '1',
       'she.agent.base-image': 'node:24-bookworm',
       'she.agent.install-prefix': '/opt/she/agents/opencode/2.4.2',
+      'she.agent.asset-revision': TEST_ASSET_REVISION,
     },
   ]])
   readonly builds: string[] = []
   failNextProxy = false
   failNextRename = false
+  execOverride?: (
+    containerName: string,
+    request: SandboxExecRequest,
+  ) => SandboxExecResult | Promise<SandboxExecResult> | undefined
   private running = new Map<string, boolean>()
 
   async health(): Promise<{ ok: boolean; version?: string }> {
@@ -227,6 +233,10 @@ class FakeDocker implements DockerRuntime {
   async exec(containerName: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
     this.lastExec = request
     this.calls.push(`exec:${containerName}:${request.command.join(' ')}`)
+    if (this.execOverride !== undefined) {
+      const override = await this.execOverride(containerName, request)
+      if (override !== undefined) return override
+    }
     if (this.running.get(containerName) !== true) {
       return {
         exitCode: 1,
@@ -1131,6 +1141,103 @@ describe('sandbox broker service', () => {
     await expect(service.logs('missing', 20)).rejects.toMatchObject({ code: 'not_found' })
   })
 
+  it('diagnoses DSH writable roots and probes rw/ro shared mounts', async () => {
+    const { docker, service } = await harness()
+    await service.createSharedResource({ id: 'shared-diag-rw' })
+    await service.createSharedResource({ id: 'shared-diag-ro' })
+    await service.create(sandboxSpec('sbx-dsh-diag', {
+      agentId: 'dsh-acp',
+      networkMode: 'egress',
+      agentRuntime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health', teamToolsPolicy: 'worker' },
+      sharedMounts: [
+        { resourceId: 'shared-diag-rw', readOnly: false },
+        { resourceId: 'shared-diag-ro', readOnly: true },
+      ],
+    }))
+
+    const broken = await service.diagnostics('sbx-dsh-diag')
+    expect(broken.checks.find(check => check.id === 'dsh-writable-roots')).toMatchObject({ status: 'fail' })
+    expect(broken.checks.find(check => check.id === 'shared-write-probe')).toMatchObject({ status: 'ok' })
+
+    docker.execOverride = (_containerName, request) => {
+      const command = request.command.join(' ')
+      if (command.includes('acp-outbox.cordis.patch.yml') && command.includes('cat "$p"')) {
+        return {
+          exitCode: 0,
+          stdout: '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml\n'
+            + '- id: sandbox-policy\n'
+            + '  config:\n'
+            + '    mode: workspace-write\n'
+            + '    additionalWritableRoots:\n'
+            + '      - /outbox\n'
+            + '      - /shared\n',
+          stderr: '',
+          truncated: false,
+          timedOut: false,
+          startedAt: 1_700_000_000_000,
+          finishedAt: 1_700_000_000_001,
+        }
+      }
+      return undefined
+    }
+    const healthy = await service.diagnostics('sbx-dsh-diag')
+    const dshRoots = healthy.checks.find(check => check.id === 'dsh-writable-roots')
+    expect(dshRoots).toMatchObject({ status: 'ok' })
+    expect(dshRoots?.detail).toContain('/shared')
+    expect(dshRoots?.detail).toContain('/outbox')
+    expect(healthy.checks.find(check => check.id === 'shared-write-probe')).toMatchObject({
+      status: 'ok',
+      detail: 'rw writable: 1; ro write-blocked: 1',
+    })
+    expect(docker.calls.some(call => call.includes('shared-diag-rw/.she-write-probe'))).toBe(true)
+    expect(docker.calls.some(call => call.includes('shared-diag-ro/.she-write-probe'))).toBe(true)
+  })
+
+  it('detects worker image asset revision drift and shared mount probe failures', async () => {
+    const { docker, service } = await harness()
+    await service.createSharedResource({ id: 'shared-probe-rw' })
+    await service.create(sandboxSpec('sbx-asset-probe', {
+      agentImage: {
+        expectedImageId: TEST_AGENT_IMAGE_ID,
+        expectedAgentId: 'opencode',
+        expectedVersion: '2.4.2',
+        expectedAssetRevision: TEST_ASSET_REVISION,
+        requireMetadata: true,
+      },
+      sharedMounts: [{ resourceId: 'shared-probe-rw', readOnly: false }],
+    }))
+    const healthy = await service.diagnostics('sbx-asset-probe')
+    expect(healthy.checks.find(check => check.id === 'image-asset-revision')).toMatchObject({ status: 'ok' })
+    expect(healthy.checks.find(check => check.id === 'shared-write-probe')).toMatchObject({ status: 'ok' })
+
+    const labels = docker.imageLabels.get('she-opencode:test') ?? {}
+    docker.imageLabels.set('she-opencode:test', {
+      ...labels,
+      'she.agent.asset-revision': 'f'.repeat(64),
+    })
+    docker.execOverride = (_containerName, request) => {
+      if (!request.command.join(' ').includes('.she-write-probe')) return undefined
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'permission denied',
+        truncated: false,
+        timedOut: false,
+        startedAt: 1_700_000_000_000,
+        finishedAt: 1_700_000_000_001,
+      }
+    }
+    const broken = await service.diagnostics('sbx-asset-probe')
+    expect(broken.checks.find(check => check.id === 'image-asset-revision')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('does not match expected'),
+    })
+    expect(broken.checks.find(check => check.id === 'shared-write-probe')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('rw mount shared-probe-rw is not writable'),
+    })
+  })
+
   it('checks an image for an agent binary without starting the agent network', async () => {
     const { service, docker } = await harness()
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode' })).resolves.toMatchObject({
@@ -1144,6 +1251,7 @@ describe('sandbox broker service', () => {
         modelProxyMode: 'managed-config',
         modelProxyCompatible: true,
         buildSchema: 1,
+        assetRevision: TEST_ASSET_REVISION,
       },
     })
     await expect(service.checkAgentImage({ image: 'missing:test', binary: 'opencode' })).resolves.toMatchObject({
@@ -1161,6 +1269,7 @@ describe('sandbox broker service', () => {
       expectedImageDigest: TEST_AGENT_IMAGE_DIGEST,
       expectedAgentId: 'opencode',
       expectedVersion: '2.4.2',
+      expectedAssetRevision: TEST_ASSET_REVISION,
       requireMetadata: true,
     }
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode', ...pin })).resolves.toMatchObject({
@@ -1174,18 +1283,25 @@ describe('sandbox broker service', () => {
       ...pin,
       expectedAgentId: 'qwen',
       expectedVersion: '9.9.9',
+      expectedAssetRevision: 'f'.repeat(64),
       expectedImageId: `sha256:${'b'.repeat(64)}`,
       expectedImageDigest: `sha256:${'d'.repeat(64)}`,
     })
     expect(mismatch.compatible).toBe(false)
     expect(mismatch.issues.join('\n')).toContain('Agent recipe mismatch')
     expect(mismatch.issues.join('\n')).toContain('Agent version mismatch')
+    expect(mismatch.issues.join('\n')).toContain('asset revision mismatch')
     expect(mismatch.issues.join('\n')).toContain('image ID mismatch')
     expect(mismatch.issues.join('\n')).toContain('image digest mismatch')
     await expect(service.checkAgentImage({
       image: 'she-opencode:test',
       binary: 'opencode',
       expectedImageId: 'not-a-digest',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.checkAgentImage({
+      image: 'she-opencode:test',
+      binary: 'opencode',
+      expectedAssetRevision: 'not-a-revision',
     })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 

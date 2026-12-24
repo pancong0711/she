@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { RUNTIME_WORKER_REGISTRY } from '../apps/companion/runtime-worker-registry.mjs'
+import { runtimeWorkerAssetRevision } from '../apps/companion/runtime-worker-asset-files.mjs'
 import {
   agentImageDockerfile,
   agentImageInstallScript,
@@ -49,11 +50,17 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(`${command} exited with status ${String(result.status)}`)
 }
 
-export async function writeRuntimeWorkerBuildContext({ agentId, version, baseImage, tag, npmRegistry, contextDir }) {
+export async function writeRuntimeWorkerBuildContext({ agentId, version, baseImage, tag, npmRegistry, contextDir, assetRevision }) {
   const input = validateAgentImageBuildInput({ agentId, version, baseImage, tag })
   const spec = runtimeWorkerSpec(input.recipe)
   if (spec === undefined || runtimeWorkerSidecarAsset(input.recipe) === undefined) {
     throw new Error(`agent ${agentId} is not a runtime-worker recipe`)
+  }
+  const resolvedAssetRevision = assetRevision === undefined || String(assetRevision).trim() === ''
+    ? runtimeWorkerAssetRevision(input.recipe)
+    : String(assetRevision).trim()
+  if (resolvedAssetRevision === undefined) {
+    throw new Error('runtime worker asset files are missing; run pnpm runtime:assets before building this image')
   }
   await mkdir(contextDir, { recursive: true })
   await writeFile(join(contextDir, 'she-agent-install.sh'), agentImageInstallScript(input.recipe), { mode: 0o755 })
@@ -75,7 +82,7 @@ export async function writeRuntimeWorkerBuildContext({ agentId, version, baseIma
     }
     await copyFile(source, join(contextDir, asset.asset))
   }
-  let dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+  let dockerfile = agentImageDockerfile(input.recipe, input.baseImage, { assetRevision: resolvedAssetRevision })
   if (npmRegistry !== undefined && npmRegistry.trim() !== '') {
     dockerfile = dockerfile.replace(
       'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
@@ -83,7 +90,7 @@ export async function writeRuntimeWorkerBuildContext({ agentId, version, baseIma
     )
   }
   await writeFile(join(contextDir, 'Dockerfile'), dockerfile)
-  return { input, spec, sidecarAsset, contextDir }
+  return { input, spec, sidecarAsset, contextDir, assetRevision: resolvedAssetRevision }
 }
 
 function buildSidecarAsset(assetName, destination) {
@@ -103,19 +110,30 @@ async function main() {
   if (agentId === '' || version === '' || tag === '') {
     throw new Error('usage: build-runtime-worker-image.mjs --agent-id <id> --version <version> --tag <image> [--base-image <image>] [--npm-registry <url>] [--smoke true]')
   }
+  const validated = validateAgentImageBuildInput({ agentId, version, baseImage, tag })
+  const sidecarAsset = runtimeWorkerSidecarAsset(validated.recipe)
+  if (sidecarAsset === undefined) throw new Error(`agent ${agentId} is not a runtime-worker recipe`)
   const contextDir = await mkdtemp(join(tmpdir(), `she-${agentId}-worker.`))
   try {
-    const context = await writeRuntimeWorkerBuildContext({ agentId, version, baseImage, tag, npmRegistry, contextDir })
+    // Generate the sidecar first so the asset revision hashes the exact bytes
+    // that will be copied into the image, not a potentially stale cache file.
+    const generatedSidecar = join(contextDir, 'runtime-asset.mjs')
+    buildSidecarAsset(sidecarAsset, generatedSidecar)
+    const assetRevision = runtimeWorkerAssetRevision(validated.recipe, { sidecarPath: generatedSidecar })
+    if (assetRevision === undefined) {
+      throw new Error('runtime worker extra assets are missing; run pnpm runtime:assets before building this image')
+    }
+    const context = await writeRuntimeWorkerBuildContext({
+      agentId, version, baseImage, tag, npmRegistry, contextDir, assetRevision,
+    })
     const sidecarDestination = join(contextDir, context.sidecarAsset)
     await mkdir(dirname(sidecarDestination), { recursive: true })
-    const generatedSidecar = join(contextDir, 'runtime-asset.mjs')
-    buildSidecarAsset(context.sidecarAsset, generatedSidecar)
     await copyFile(generatedSidecar, sidecarDestination)
     run('docker', ['build', '--pull=false', '-t', context.input.tag, contextDir])
     if (smoke) {
       run('docker', agentImageVerifyArgs(context.input.tag, context.input.recipe))
     }
-    process.stdout.write(`Built ${context.input.tag}\n`)
+    process.stdout.write(`Built ${context.input.tag} (assetRevision ${context.assetRevision})\n`)
   } finally {
     await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
   }

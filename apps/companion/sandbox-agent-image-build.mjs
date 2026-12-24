@@ -83,7 +83,7 @@ export function agentImageInstallScript(recipe) {
   ].join('\n')
 }
 
-function agentImageLabelLines(recipe, baseImage) {
+function agentImageLabelLines(recipe, baseImage, assetRevision) {
   return [
     `LABEL she.agent.id=${dockerfileLabel(recipe.id)}`,
     `LABEL she.agent.version=${dockerfileLabel(recipe.version)}`,
@@ -97,6 +97,7 @@ function agentImageLabelLines(recipe, baseImage) {
     `LABEL she.agent.install-prefix=${dockerfileLabel(`/opt/she/agents/${recipe.id}/${recipe.version}`)}`,
     `LABEL she.agent.command=${dockerfileLabel(recipe.binary)}`,
     `LABEL she.agent.image-build-mode=${dockerfileLabel(recipe.imageBuildMode ?? 'package')}`,
+    ...(assetRevision === undefined ? [] : [`LABEL she.agent.asset-revision=${dockerfileLabel(assetRevision)}`]),
   ]
 }
 
@@ -111,7 +112,7 @@ export function runtimeWorkerSidecarAsset(recipe) {
   return runtimeWorkerSpec(recipe)?.sidecarAsset
 }
 
-function runtimeWorkerDockerfile(recipe, baseImage) {
+function runtimeWorkerDockerfile(recipe, baseImage, assetRevision) {
   const spec = runtimeWorkerSpec(recipe)
   if (spec === undefined) throw new Error('runtimeWorkerDockerfile requires a runtime-worker recipe')
   // Do not switch to a numbered `agent` user. The broker bind-mounts the
@@ -134,14 +135,18 @@ function runtimeWorkerDockerfile(recipe, baseImage) {
     `RUN chmod 0755 ${spec.sidecarDestination} ${runtimeWorkerSupportFiles(recipe).map(file => file.destination ?? `/usr/local/bin/${file.name}`).join(' ')}`,
     ...spec.runtimeEnvironment,
     'WORKDIR /workspace',
-    ...agentImageLabelLines(recipe, baseImage),
+    ...agentImageLabelLines(recipe, baseImage, assetRevision),
     'CMD ["sleep", "infinity"]',
     '',
   ].join('\n')
 }
 
-export function agentImageDockerfile(recipe, baseImage) {
-  if (recipe.imageBuildMode === 'runtime-worker') return runtimeWorkerDockerfile(recipe, baseImage)
+export function agentImageDockerfile(recipe, baseImage, options = {}) {
+  const assetRevision = options?.assetRevision === undefined ? undefined : String(options.assetRevision).trim()
+  if (assetRevision !== undefined && !/^[a-f0-9]{16,64}$/.test(assetRevision)) {
+    throw new Error('assetRevision must be a 16-64 character lowercase hex digest')
+  }
+  if (recipe.imageBuildMode === 'runtime-worker') return runtimeWorkerDockerfile(recipe, baseImage, assetRevision)
   const script = agentImageInstallScript(recipe)
   if (!script.includes('command -v ' + recipe.binary)) {
     throw new Error('agent recipe install script does not verify its binary')
@@ -155,7 +160,7 @@ export function agentImageDockerfile(recipe, baseImage) {
     `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} /usr/local/bin /home/agent /cache/npm`,
     'COPY she-agent-install.sh /tmp/she-agent-install.sh',
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
-    ...agentImageLabelLines(recipe, baseImage),
+    ...agentImageLabelLines(recipe, baseImage, assetRevision),
     'CMD ["sleep", "infinity"]',
     '',
   ].join('\n')
@@ -204,7 +209,7 @@ export function agentImageVerifyArgs(tag, recipe) {
   ]
 }
 
-export function agentImageBuildLabelMetadata(recipe) {
+export function agentImageBuildLabelMetadata(recipe, assetRevision) {
   return {
     agentId: recipe.id,
     agentVersion: recipe.version,
@@ -213,5 +218,6 @@ export function agentImageBuildLabelMetadata(recipe) {
     runtimeKind: recipe.runtime?.kind ?? null,
     modelProxy: recipe.modelProxySupport?.mode ?? 'unsupported',
     buildSchema: AGENT_IMAGE_BUILD_SCHEMA,
+    ...(assetRevision === undefined ? {} : { assetRevision: String(assetRevision) }),
   }
 }

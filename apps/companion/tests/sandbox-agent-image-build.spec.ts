@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 // @ts-expect-error dependency-free companion ESM helper
-import { agentImageDockerfile, agentImageInstallScript, agentImageSmokeShell, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSpec, runtimeWorkerSupportFiles, validateAgentImageBuildInput } from '../sandbox-agent-image-build.mjs'
+import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageSmokeShell, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSpec, runtimeWorkerSupportFiles, validateAgentImageBuildInput } from '../sandbox-agent-image-build.mjs'
 // @ts-expect-error dependency-free companion ESM helper
 import { sandboxAgentRecipeCatalog } from '../sandbox-agent-recipes.mjs'
 
@@ -31,6 +31,20 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('LABEL she.agent.build-schema=1')
     expect(dockerfile).not.toContain('sk-')
     expect(dockerfile).not.toContain('she-cap-')
+  })
+
+  it('stamps and validates the runtime asset revision label for worker images', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'dsh-acp',
+      version: '0.3.0-rc.2',
+      baseImage: 'node:24-bookworm',
+    })
+    const revision = 'a'.repeat(64)
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage, { assetRevision: revision })
+    expect(dockerfile).toContain(`LABEL she.agent.asset-revision="${revision}"`)
+    expect(agentImageBuildLabelMetadata(input.recipe, revision)).toMatchObject({ assetRevision: revision })
+    expect(() => agentImageDockerfile(input.recipe, input.baseImage, { assetRevision: 'stale' }))
+      .toThrow('assetRevision')
   })
 
   it('verifies with a writable HOME, explicit Agent PATH and a real smoke command', () => {

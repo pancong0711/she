@@ -33,6 +33,7 @@ import { assertManagedConnectorEnvPath, defaultConnectorEnvRoot, healthPortOf, n
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSupportFiles, runtimeWorkerSpec, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
+import { runtimeWorkerAssetRevision } from './runtime-worker-asset-files.mjs'
 import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, resolveSandboxAgentVersion } from './sandbox-agent-versions.mjs'
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
@@ -2093,9 +2094,13 @@ async function updatesStatus(channel = updateChannel, explicitChannel = false) {
 
 async function executeAgentImageBuild(job) {
   const { baseImage, tag, recipe, noCache } = validateAgentImageBuildInput(job.input)
-  const metadata = agentImageBuildLabelMetadata(recipe)
   const runtimeWorkerSpecValue = runtimeWorkerSpec(recipe)
-  const dockerfile = agentImageDockerfile(recipe, baseImage)
+  const assetRevision = runtimeWorkerAssetRevision(recipe)
+  if (runtimeWorkerSpecValue !== undefined && assetRevision === undefined) {
+    throw new Error('runtime worker asset files are missing; run pnpm runtime:assets before building this image')
+  }
+  const metadata = agentImageBuildLabelMetadata(recipe, assetRevision)
+  const dockerfile = agentImageDockerfile(recipe, baseImage, assetRevision === undefined ? {} : { assetRevision })
   const installScript = agentImageInstallScript(recipe)
   const contextDir = await mkdtemp(join(paths.home, '.agent-image-'))
   try {
@@ -2121,7 +2126,7 @@ async function executeAgentImageBuild(job) {
     ])
     appendJobEvent(job, {
       type: 'system',
-      text: `agent image recipe: ${metadata.agentId}@${metadata.agentVersion}; binary=${metadata.binary}; model-proxy=${metadata.modelProxy}; mode=${recipe.imageBuildMode}; smoke=${recipe.smoke.command.join(' ')}`,
+      text: `agent image recipe: ${metadata.agentId}@${metadata.agentVersion}; binary=${metadata.binary}; model-proxy=${metadata.modelProxy}; mode=${recipe.imageBuildMode}${assetRevision === undefined ? '' : `; assetRevision=${assetRevision}`}; smoke=${recipe.smoke.command.join(' ')}`,
     })
     if (recipe.imageBuildWarning !== undefined) {
       appendJobEvent(job, { type: 'system', text: `warning: ${recipe.imageBuildWarning}` })
@@ -3038,10 +3043,16 @@ async function handleCompanionApi(request, response) {
   if (request.method === 'GET' && url.pathname === '/api/sandbox/agent-recipes') {
     try {
       const registry = await readAgentVersionRegistry(agentVersionRegistryPath)
-      const catalog = sandboxAgentRecipeCatalog().map(item => ({
-        ...item,
-        installedVersions: installedVersionsFor(registry, item.id),
-      }))
+      const catalog = sandboxAgentRecipeCatalog().map(item => {
+        const expectedAssetRevision = item.imageBuildMode === 'runtime-worker'
+          ? runtimeWorkerAssetRevision(item)
+          : undefined
+        return {
+          ...item,
+          ...(expectedAssetRevision === undefined ? {} : { expectedAssetRevision }),
+          installedVersions: installedVersionsFor(registry, item.id),
+        }
+      })
       sendJsonWithCors(request, response, 200, { ok: true, value: catalog })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
@@ -3052,7 +3063,16 @@ async function handleCompanionApi(request, response) {
     try {
       const agentId = url.searchParams.get('agentId') ?? ''
       const version = url.searchParams.get('version') ?? ''
-      sendJsonWithCors(request, response, 200, { ok: true, value: await resolveSandboxAgentVersion(agentId, version) })
+      const resolution = await resolveSandboxAgentVersion(agentId, version)
+      const expectedAssetRevision = resolution.recipe.imageBuildMode === 'runtime-worker'
+        ? runtimeWorkerAssetRevision(resolution.recipe)
+        : undefined
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: expectedAssetRevision === undefined
+          ? resolution
+          : { ...resolution, recipe: { ...resolution.recipe, expectedAssetRevision } },
+      })
     } catch (error) {
       sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
     }

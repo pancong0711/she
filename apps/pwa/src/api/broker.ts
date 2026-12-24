@@ -257,6 +257,8 @@ export interface SandboxAgentRecipe {
   readonly imageBuildWarning?: string
   readonly imageBuildMode: 'package' | 'runtime-worker'
   readonly imageBuildBaseImage?: string
+  /** Expected content revision of the current Companion runtime assets. */
+  readonly expectedAssetRevision?: string
   readonly runtime?: {
     readonly kind: string
     readonly mode?: 'http' | 'command'

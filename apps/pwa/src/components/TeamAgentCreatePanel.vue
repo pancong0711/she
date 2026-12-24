@@ -136,10 +136,16 @@ function imageSourceForBuild(): SandboxPreferencesResponse['imageSources'][numbe
   return preferences.value?.imageSources.find(item => item.id === sourceId)
 }
 
-async function runImageBuild(agentId: string, version: string, tag: string, baseImage: string): Promise<void> {
+async function runImageBuild(agentId: string, version: string, tag: string, baseImage: string, noCache = false): Promise<void> {
   const resolvedBase = resolveSandboxImage(baseImage, imageSourceForBuild(), false)
-  progress.value = `构建预装镜像 ${tag}…`
-  const job = await startJob('agent-image-build', { agentId, version, baseImage: resolvedBase, tag })
+  progress.value = noCache ? `无缓存重建预装镜像 ${tag}…` : `构建预装镜像 ${tag}…`
+  const job = await startJob('agent-image-build', {
+    agentId,
+    version,
+    baseImage: resolvedBase,
+    tag,
+    ...(noCache ? { noCache: true } : {}),
+  })
   let exitCode = 1
   for await (const event of streamJobEvents(job.id)) {
     const line = event.type === 'log'
@@ -174,6 +180,9 @@ async function verifyPreinstalledImage(
     binary: recipe.binary,
     expectedAgentId: recipe.id,
     expectedVersion: version,
+    ...(recipe.expectedAssetRevision === undefined
+      ? {}
+      : { expectedAssetRevision: recipe.expectedAssetRevision }),
   })
   if (!check.available) {
     throw new Error(`镜像 ${image} 中未找到 ${recipe.binary}：${check.detail ?? 'binary check failed'}`)
@@ -188,6 +197,7 @@ async function verifyPreinstalledImage(
     ...(metadata.imageDigest === undefined ? {} : { expectedImageDigest: metadata.imageDigest }),
     ...(metadata.agentId === undefined ? {} : { expectedAgentId: metadata.agentId }),
     ...(metadata.agentVersion === undefined ? {} : { expectedVersion: metadata.agentVersion }),
+    ...(metadata.assetRevision === undefined ? {} : { expectedAssetRevision: metadata.assetRevision }),
     ...(metadata.agentId === undefined || metadata.agentVersion === undefined ? {} : { requireMetadata: true }),
   }
 }
@@ -228,7 +238,25 @@ async function submit(): Promise<void> {
       image = plan.build.tag
       preinstalled = true
     }
-    const agentImage = preinstalled ? await verifyPreinstalledImage(recipe, version, image) : undefined
+    let agentImage: SandboxAgentImagePin | undefined
+    if (preinstalled) {
+      try {
+        agentImage = await verifyPreinstalledImage(recipe, version, image)
+      } catch (cause) {
+        // A fixed runtime-worker tag must not silently reuse an image built
+        // from stale sidecar/overlay/launcher assets. Rebuild once without
+        // cache when the tag belongs to the current recipe.
+        const managedTag = image.startsWith(`she-agent-${recipe.id}:`)
+          && recipe.expectedAssetRevision !== undefined
+        if (!managedTag) throw cause
+        progress.value = `本地镜像 ${image} 与当前 runtime 资产不一致，正在无缓存重建…`
+        const buildBaseImage = recipe.imageBuildMode === 'runtime-worker'
+          ? (recipe.imageBuildBaseImage ?? 'node:24-bookworm')
+          : recipe.image
+        await runImageBuild(recipe.id, version, image, buildBaseImage, true)
+        agentImage = await verifyPreinstalledImage(recipe, version, image)
+      }
+    }
 
     progress.value = '创建 sandbox 并等待 Agent 健康…'
     const spec = buildTeamAgentSandboxSpec({

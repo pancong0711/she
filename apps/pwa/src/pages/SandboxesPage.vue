@@ -830,6 +830,9 @@ async function checkSelectedAgentImage(): Promise<void> {
       binary: recipe.binary,
       expectedAgentId: recipe.id,
       expectedVersion,
+      ...(recipe.expectedAssetRevision === undefined
+        ? {}
+        : { expectedAssetRevision: recipe.expectedAssetRevision }),
     })
     const metadata = result.metadata
     const provenance = metadata === undefined
@@ -838,6 +841,7 @@ async function checkSelectedAgentImage(): Promise<void> {
         + `${metadata.imageId === undefined ? '' : ` · ${metadata.imageId.slice(0, 19)}…`}`
         + `${metadata.modelProxyMode === undefined ? '' : ` · model-proxy ${metadata.modelProxyMode}`}`
         + `${metadata.modelProxyCompatible === true ? ' · compatible' : ''}`
+        + `${metadata.assetRevision === undefined ? '' : ` · assets ${metadata.assetRevision.slice(0, 12)}…`}`
     const issues = result.issues.length === 0 ? '' : ` · 绑定问题：${result.issues.join('；')}`
     agentImageCheckMessage.value = result.available
       ? `${image} 中已找到 ${recipe.binary}${provenance}${issues}${result.detail === undefined ? '' : ` · ${result.detail}`}`
@@ -998,13 +1002,19 @@ async function submitSandbox(): Promise<void> {
         binary: recipe.binary,
         expectedAgentId: recipe.id,
         expectedVersion: resolvedVersion,
+        ...(recipe.expectedAssetRevision === undefined
+          ? {}
+          : { expectedAssetRevision: recipe.expectedAssetRevision }),
       })
       let agentCheck = await checkImage()
-      if (!agentCheck.available) {
-        sandboxPullStage.value = `镜像 ${resolvedImage} 未通过 Agent 校验，正在无缓存重建受管本地镜像…`
+      const assetRevisionMismatch = agentCheck.issues.some(issue => issue.startsWith('asset revision mismatch'))
+      if (!agentCheck.available || assetRevisionMismatch) {
+        sandboxPullStage.value = !agentCheck.available
+          ? `镜像 ${resolvedImage} 未通过 Agent 校验，正在无缓存重建受管本地镜像…`
+          : `镜像 ${resolvedImage} 的 runtime 资产 revision 已过期，正在无缓存重建…`
         const rebuiltTag = await buildPreinstalledAgentImage(true)
         if (rebuiltTag === undefined) {
-          throw new Error(`镜像 ${resolvedImage} 中没有找到 Agent binary “${recipe.binary}”，自动重建也失败；${agentCheck.detail ?? ''}`)
+          throw new Error(`镜像 ${resolvedImage} 中没有找到 Agent binary “${recipe.binary}”，自动重建也失败；${agentCheck.detail ?? agentCheck.issues.join('；')}`)
         }
         resolvedImage = resolveSandboxImage(rebuiltTag, selectedImageSource, true)
         sandboxPullStage.value = `重新校验重建镜像中的 Agent：${recipe.binary}`
@@ -1024,6 +1034,7 @@ async function submitSandbox(): Promise<void> {
           ...(metadata.imageDigest === undefined ? {} : { expectedImageDigest: metadata.imageDigest }),
           ...(metadata.agentId === undefined ? {} : { expectedAgentId: metadata.agentId }),
           ...(metadata.agentVersion === undefined ? {} : { expectedVersion: metadata.agentVersion }),
+          ...(metadata.assetRevision === undefined ? {} : { expectedAssetRevision: metadata.assetRevision }),
           ...(metadata.agentId === undefined || metadata.agentVersion === undefined ? {} : { requireMetadata: true }),
         }
         sandboxPullStage.value = `已绑定镜像身份 ${metadata.imageId.slice(0, 19)}…${metadata.agentVersion === undefined ? '' : ` · ${metadata.agentId}@${metadata.agentVersion}`}`
@@ -1650,6 +1661,7 @@ onBeforeUnmount(() => {
                 <span>image <b>{{ sandbox.image ?? '-' }}</b></span>
                 <span v-if="sandbox.agentImage?.imageId">image ID <b><code>{{ sandbox.agentImage.imageId.slice(0, 19) }}…</code></b></span>
                 <span v-if="sandbox.agentImage?.agentId">agent image <b>{{ sandbox.agentImage.agentId }}@{{ sandbox.agentImage.agentVersion ?? '?' }}</b></span>
+                <span v-if="sandbox.agentImage?.assetRevision">asset revision <b><code>{{ sandbox.agentImage.assetRevision.slice(0, 12) }}…</code></b></span>
                 <span v-if="sandbox.agentImage?.pinned" class="pill succeeded">pinned</span>
                 <span>started <b>{{ relativeTime(sandbox.startedAt) }}</b></span>
                 <span v-if="sandbox.agentRuntime">agent <b>{{ sandbox.agentRuntime.kind }} · {{ sandbox.agentRuntime.state }}</b></span>

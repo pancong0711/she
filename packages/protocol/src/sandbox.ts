@@ -534,6 +534,12 @@ export interface SandboxAgentImagePin {
   readonly expectedAgentId?: string
   /** Expected `she.agent.version` package version label. */
   readonly expectedVersion?: string
+  /**
+   * Expected `she.agent.asset-revision` label. Runtime-worker images hash
+   * their sidecar, overlays and launcher into this revision so a fixed tag
+   * cannot silently reuse stale runtime content.
+   */
+  readonly expectedAssetRevision?: string
   /** When true, the image must expose SHE Agent recipe metadata labels. */
   readonly requireMetadata?: boolean
 }
@@ -560,6 +566,8 @@ export interface SandboxAgentImageMetadataView {
   readonly buildSchema?: number
   readonly baseImage?: string
   readonly installPrefix?: string
+  /** Content revision of the embedded runtime sidecar/overlays/launcher. */
+  readonly assetRevision?: string
   /** True when the sandbox was created/recreated with an explicit identity pin. */
   readonly pinned?: boolean
 }

@@ -142,7 +142,7 @@ function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefine
     throw new BrokerError('invalid_request', 'agentImage must be an object')
   }
   const value = input as Record<string, unknown>
-  const allowed = new Set(['expectedImageId', 'expectedImageDigest', 'expectedAgentId', 'expectedVersion', 'requireMetadata'])
+  const allowed = new Set(['expectedImageId', 'expectedImageDigest', 'expectedAgentId', 'expectedVersion', 'expectedAssetRevision', 'requireMetadata'])
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) throw new BrokerError('invalid_request', `agentImage.${key} is not supported`)
   }
@@ -150,6 +150,7 @@ function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefine
   const expectedImageDigest = value.expectedImageDigest === undefined ? undefined : String(value.expectedImageDigest).trim()
   const expectedAgentId = value.expectedAgentId === undefined ? undefined : String(value.expectedAgentId).trim()
   const expectedVersion = value.expectedVersion === undefined ? undefined : String(value.expectedVersion).trim()
+  const expectedAssetRevision = value.expectedAssetRevision === undefined ? undefined : String(value.expectedAssetRevision).trim()
   const requireMetadata = value.requireMetadata === undefined ? undefined : value.requireMetadata
   if (expectedImageId !== undefined && !/^sha256:[a-f0-9]{64}$/.test(expectedImageId)) {
     throw new BrokerError('invalid_request', 'agentImage.expectedImageId must be a sha256:<64 lowercase hex> image ID')
@@ -164,11 +165,14 @@ function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefine
   if (expectedVersion !== undefined && !/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(expectedVersion)) {
     throw new BrokerError('invalid_request', 'agentImage.expectedVersion is invalid')
   }
+  if (expectedAssetRevision !== undefined && !/^[a-f0-9]{16,64}$/.test(expectedAssetRevision)) {
+    throw new BrokerError('invalid_request', 'agentImage.expectedAssetRevision must be a 16-64 character lowercase hex digest')
+  }
   if (requireMetadata !== undefined && typeof requireMetadata !== 'boolean') {
     throw new BrokerError('invalid_request', 'agentImage.requireMetadata must be a boolean')
   }
   if (expectedImageId === undefined && expectedImageDigest === undefined && expectedAgentId === undefined
-    && expectedVersion === undefined && requireMetadata === undefined) {
+    && expectedVersion === undefined && expectedAssetRevision === undefined && requireMetadata === undefined) {
     return undefined
   }
   return {
@@ -176,6 +180,7 @@ function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefine
     ...(expectedImageDigest === undefined ? {} : { expectedImageDigest }),
     ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
     ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    ...(expectedAssetRevision === undefined ? {} : { expectedAssetRevision }),
     ...(requireMetadata === undefined ? {} : { requireMetadata }),
   }
 }
@@ -207,12 +212,55 @@ function agentImageMetadataOf(input: {
     ...(buildSchema === undefined || !Number.isSafeInteger(buildSchema) || buildSchema <= 0 ? {} : { buildSchema }),
     ...(labels['she.agent.base-image'] === undefined ? {} : { baseImage: labels['she.agent.base-image'] }),
     ...(labels['she.agent.install-prefix'] === undefined ? {} : { installPrefix: labels['she.agent.install-prefix'] }),
+    ...(labels['she.agent.asset-revision'] === undefined || labels['she.agent.asset-revision'] === ''
+      ? {}
+      : { assetRevision: labels['she.agent.asset-revision'] }),
   }
 }
 
 function digestOnly(value: string): string {
   const separator = value.lastIndexOf('@')
   return separator >= 0 ? value.slice(separator + 1) : value
+}
+
+function unquoteYamlScalar(value: string): string {
+  const trimmed = value.trim()
+  if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"'))
+    || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+/** Read `sandbox-policy.additionalWritableRoots` from the DSH overlay text. */
+function dshAdditionalWritableRoots(content: string): readonly string[] {
+  const lines = content.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    const inline = /^(\s*)additionalWritableRoots\s*:\s*(\[.*\])\s*(?:#.*)?$/.exec(line)
+    if (inline !== null) {
+      return [...inline[2]!.trim().slice(1, -1).split(',')]
+        .map(unquoteYamlScalar)
+        .filter(value => value !== '')
+    }
+    const start = /^(\s*)additionalWritableRoots\s*:\s*(?:#.*)?$/.exec(line)
+    if (start === null) continue
+    const keyIndent = start[1]!.length
+    const roots: string[] = []
+    for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+      const candidate = lines[cursor] ?? ''
+      const trimmed = candidate.trim()
+      if (trimmed === '' || trimmed.startsWith('#')) continue
+      const indent = /^(\s*)/.exec(candidate)?.[1]?.length ?? 0
+      if (indent <= keyIndent) break
+      const item = /^\s*-\s*(.+?)\s*(?:#.*)?$/.exec(candidate)
+      if (item === null) break
+      const value = unquoteYamlScalar(item[1]!)
+      if (value !== '') roots.push(value)
+    }
+    return roots
+  }
+  return []
 }
 
 function agentImagePinIssues(
@@ -246,6 +294,13 @@ function agentImagePinIssues(
     if (metadata?.agentVersion === undefined) issues.push('image does not declare she.agent.version')
     else if (metadata.agentVersion !== pin.expectedVersion) {
       issues.push(`Agent version mismatch: expected ${pin.expectedVersion}, got ${metadata.agentVersion}`)
+    }
+  }
+  if (pin.expectedAssetRevision !== undefined) {
+    if (metadata?.assetRevision === undefined) {
+      issues.push('image does not declare she.agent.asset-revision; rebuild the runtime-worker image')
+    } else if (metadata.assetRevision !== pin.expectedAssetRevision) {
+      issues.push(`asset revision mismatch: expected ${pin.expectedAssetRevision}, got ${metadata.assetRevision}; rebuild the image instead of reusing the tag`)
     }
   }
   return issues
@@ -440,6 +495,7 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(input.expectedImageDigest === undefined ? {} : { expectedImageDigest: input.expectedImageDigest }),
       ...(input.expectedAgentId === undefined ? {} : { expectedAgentId: input.expectedAgentId }),
       ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
+      ...(input.expectedAssetRevision === undefined ? {} : { expectedAssetRevision: input.expectedAssetRevision }),
       ...(input.requireMetadata === undefined ? {} : { requireMetadata: input.requireMetadata }),
     })
     if (!(await this.options.docker.hasImage(image))) {
@@ -638,6 +694,123 @@ export class SandboxBrokerService implements SandboxProvider {
         })
       }
     }
+    if (record.spec.agentImage?.expectedAssetRevision !== undefined) {
+      const actualRevision = imageAvailable
+        ? (await this.options.docker.inspectImage(record.image))?.labels?.['she.agent.asset-revision']
+        : undefined
+      const expectedRevision = record.spec.agentImage.expectedAssetRevision
+      checks.push({
+        id: 'image-asset-revision',
+        label: 'Worker image asset revision',
+        status: actualRevision === expectedRevision ? 'ok' : 'fail',
+        detail: actualRevision === undefined
+          ? 'image does not declare she.agent.asset-revision; rebuild the runtime-worker image'
+          : actualRevision === expectedRevision
+            ? actualRevision
+            : `image asset revision ${actualRevision} does not match expected ${expectedRevision}; rebuild and recreate the sandbox`,
+        repairable: false,
+      })
+    }
+
+    if (record.spec.agentRuntime?.kind === 'dsh') {
+      if (main.state !== 'running') {
+        checks.push({
+          id: 'dsh-writable-roots',
+          label: 'DSH writable roots (/shared, /outbox)',
+          status: 'warn',
+          detail: 'sandbox container is not running; start or recreate it before probing DSH writable roots',
+          repairable: main.state === 'stopped',
+        })
+      } else {
+        const overlay = await this.options.docker.exec(record.containerName, {
+          command: [
+            'sh',
+            '-lc',
+            'p="${SHE_DSH_REQUIRED_PATCH:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml}"; printf "%s\\n" "$p"; cat "$p"',
+          ],
+          cwd: '/tmp',
+          timeoutMs: 10_000,
+        }).catch(() => undefined)
+        if (overlay === undefined || overlay.exitCode !== 0) {
+          checks.push({
+            id: 'dsh-writable-roots',
+            label: 'DSH writable roots (/shared, /outbox)',
+            status: 'fail',
+            detail: 'cannot read the required DSH overlay inside the sandbox; rebuild the runtime-worker image and recreate the sandbox',
+            repairable: false,
+          })
+        } else {
+          const [overlayPath = '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml', ...rest] = overlay.stdout.split(/\r?\n/)
+          const roots = dshAdditionalWritableRoots(rest.join('\n'))
+          const missing = ['/shared', '/outbox'].filter(root => !roots.includes(root))
+          checks.push({
+            id: 'dsh-writable-roots',
+            label: 'DSH writable roots (/shared, /outbox)',
+            status: missing.length === 0 ? 'ok' : 'fail',
+            detail: missing.length === 0
+              ? `${overlayPath} grants ${roots.join(', ')}`
+              : `${overlayPath} is missing ${missing.join(', ')} in additionalWritableRoots; rebuild the runtime-worker image and recreate the sandbox`,
+            repairable: false,
+          })
+        }
+      }
+    }
+
+    const sharedMounts = record.spec.sharedMounts ?? []
+    if (sharedMounts.length > 0) {
+      if (main.state !== 'running') {
+        checks.push({
+          id: 'shared-write-probe',
+          label: 'Shared directory write permissions',
+          status: 'warn',
+          detail: 'sandbox container is not running; start it before probing shared mounts',
+          repairable: main.state === 'stopped',
+        })
+      } else {
+        const issues: string[] = []
+        let rwChecked = 0
+        let roChecked = 0
+        for (const mount of sharedMounts) {
+          const path = `${sharedResourceMountPath(mount.resourceId)}/.she-write-probe`
+          const readOnly = mount.readOnly !== false
+          if (readOnly) {
+            roChecked += 1
+            const probe = await this.options.docker.exec(record.containerName, {
+              command: [
+                'sh',
+                '-lc',
+                `p=${path}; if ( : > "$p" ) 2>/dev/null; then rm -f "$p"; exit 1; else exit 0; fi`,
+              ],
+              cwd: '/tmp',
+              timeoutMs: 10_000,
+            }).catch(() => undefined)
+            if (probe === undefined || probe.exitCode !== 0) {
+              issues.push(`ro mount ${mount.resourceId} accepted a write`)
+            }
+          } else {
+            rwChecked += 1
+            const probe = await this.options.docker.exec(record.containerName, {
+              command: ['sh', '-lc', `p=${path}; trap 'rm -f "$p"' EXIT; : > "$p"`],
+              cwd: '/tmp',
+              timeoutMs: 10_000,
+            }).catch(() => undefined)
+            if (probe === undefined || probe.exitCode !== 0) {
+              issues.push(`rw mount ${mount.resourceId} is not writable (DSH overlay or Docker mount policy)`)
+            }
+          }
+        }
+        checks.push({
+          id: 'shared-write-probe',
+          label: 'Shared directory write permissions',
+          status: issues.length === 0 ? 'ok' : 'fail',
+          detail: issues.length === 0
+            ? `rw writable: ${String(rwChecked)}; ro write-blocked: ${String(roChecked)}`
+            : issues.join('; '),
+          repairable: false,
+        })
+      }
+    }
+
     return {
       name,
       checkedAt: this.now(),

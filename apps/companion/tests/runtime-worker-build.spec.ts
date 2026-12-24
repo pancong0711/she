@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { writeRuntimeWorkerBuildContext } from '../../../scripts/build-runtime-worker-image.mjs'
 // @ts-expect-error dependency-free companion ESM helper
 import { agentImageDockerfile, validateAgentImageBuildInput } from '../sandbox-agent-image-build.mjs'
+// @ts-expect-error dependency-free companion ESM helper
+import { runtimeWorkerAssetRevision } from '../runtime-worker-asset-files.mjs'
 
 const cleanup: string[] = []
 afterEach(async () => {
@@ -27,6 +29,22 @@ async function createContext(agentId: string, version: string): Promise<string> 
 }
 
 describe('standalone runtime-worker build helper', () => {
+  it('changes the asset revision when the embedded sidecar bytes change', async () => {
+    const validated = validateAgentImageBuildInput({
+      agentId: 'qwen-code-0', version: '0.29.5', baseImage: 'node:24-bookworm',
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'she-asset-revision-'))
+    cleanup.push(dir)
+    const sidecar = join(dir, 'sidecar.mjs')
+    await writeFile(sidecar, '// revision one\n')
+    const first = runtimeWorkerAssetRevision(validated.recipe, { sidecarPath: sidecar })
+    await writeFile(sidecar, '// revision two\n')
+    const second = runtimeWorkerAssetRevision(validated.recipe, { sidecarPath: sidecar })
+    expect(first).toMatch(/^[a-f0-9]{64}$/)
+    expect(second).toMatch(/^[a-f0-9]{64}$/)
+    expect(second).not.toBe(first)
+  })
+
   it('uses the canonical dsh ACP paths and launchers from Companion recipes', async () => {
     const dir = await createContext('dsh-acp', '0.3.0-rc.2')
     const dockerfile = await readFile(join(dir, 'Dockerfile'), 'utf8')
@@ -34,10 +52,14 @@ describe('standalone runtime-worker build helper', () => {
     const minimalLauncher = await readFile(join(dir, 'she-dsh-acp-minimal-start'), 'utf8')
     const overlay = await readFile(join(dir, 'acp-minimal.cordis.patch.yml'), 'utf8')
     const outboxOverlay = await readFile(join(dir, 'acp-outbox.cordis.patch.yml'), 'utf8')
-    const expected = agentImageDockerfile(validateAgentImageBuildInput({
+    const validated = validateAgentImageBuildInput({
       agentId: 'dsh-acp', version: '0.3.0-rc.2', baseImage: 'node:24-bookworm',
-    }).recipe, 'node:24-bookworm')
+    })
+    const assetRevision = runtimeWorkerAssetRevision(validated.recipe)
+    expect(assetRevision).toMatch(/^[a-f0-9]{64}$/)
+    const expected = agentImageDockerfile(validated.recipe, 'node:24-bookworm', { assetRevision })
     expect(dockerfile).toBe(expected)
+    expect(dockerfile).toContain(`LABEL she.agent.asset-revision="${assetRevision}"`)
     expect(launcher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('acp-minimal.cordis.patch.yml')
