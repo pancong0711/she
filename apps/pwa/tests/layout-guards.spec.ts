@@ -124,6 +124,16 @@ describe('PWA layout guards', () => {
     expect(panel).not.toContain('v-for="agent in availableAgents(workspace)"')
   })
 
+  it('wires the sandbox apply-settings wizard through the unified transactional API', () => {
+    const page = readFileSync(join(SRC, 'pages/SandboxesPage.vue'), 'utf8')
+    expect(page).toContain('applySandboxSettings')
+    expect(page).toContain('sandboxRecreateDraft.refreshSharedMounts')
+    expect(page).toContain('sandboxRecreateDraft.teamToolsPolicy')
+    expect(page).toContain('sandboxRecreateDraft.busyPolicy')
+    expect(page).toContain('应用设置并重建')
+    expect(page).not.toContain('await recreateSandbox(')
+  })
+
   it('supports Ctrl+Enter and Cmd+Enter for Chat submission', () => {
     const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
     expect(chat).toContain('@keydown.ctrl.enter.prevent="submit"')

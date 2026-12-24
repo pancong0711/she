@@ -39,7 +39,7 @@ import {
   loadWorkspaces,
   pullSandboxImage,
   recordSandboxAgentInstall,
-  recreateSandbox,
+  applySandboxSettings,
   removeAgentGroupMember,
   repairSandbox,
   resolveSandboxAgentVersion,
@@ -110,7 +110,19 @@ const sandboxConvertError = ref('')
 const sandboxRecreateTarget = ref('')
 const sandboxRecreating = ref(false)
 const sandboxRecreateError = ref('')
-const sandboxRecreateDraft = ref({ image: '', expectedBinary: '', expectedImageId: '' })
+const sandboxRecreateDraft = ref({
+  image: '',
+  expectedBinary: '',
+  expectedImageId: '',
+  cpus: '',
+  memoryMb: '',
+  pids: '',
+  teamToolsPolicy: '' as '' | 'none' | 'worker' | 'coordinator',
+  refreshSharedMounts: false,
+  startAfterApply: true,
+  busyPolicy: 'skip' as 'skip' | 'wait' | 'force',
+  confirmForce: false,
+})
 const sandboxConvertDraft = ref({
   credentialId: '',
   credentialIds: [] as string[],
@@ -377,10 +389,6 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
 }
 function openSandboxRecreate(sandbox: SandboxView): void {
   if (sandboxBatchRunning.value) return
-  if (sandbox.status === 'running') {
-    sandboxError.value = '请先 Stop sandbox，再重建容器。'
-    return
-  }
   const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
   sandboxRecreateTarget.value = sandbox.name
   sandboxRecreateError.value = ''
@@ -388,41 +396,85 @@ function openSandboxRecreate(sandbox: SandboxView): void {
     image: sandbox.image ?? '',
     expectedBinary: recipe?.binary ?? '',
     expectedImageId: '',
+    cpus: '',
+    memoryMb: '',
+    pids: '',
+    teamToolsPolicy: sandbox.agentRuntime?.teamToolsPolicy ?? '',
+    refreshSharedMounts: false,
+    startAfterApply: true,
+    busyPolicy: 'skip',
+    confirmForce: false,
   }
+}
+
+function parseOptionalResource(value: string, label: string, integer: boolean): number | undefined {
+  const text = value.trim()
+  if (text === '') return undefined
+  const number = Number(text)
+  if (!Number.isFinite(number) || number <= 0 || (integer && !Number.isInteger(number))) {
+    throw new Error(`${label} 必须是正${integer ? '整数' : '数'}。`)
+  }
+  return number
 }
 
 async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
   if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value || sandboxRecreating.value) return
-  const image = sandboxRecreateDraft.value.image.trim()
+  const draft = sandboxRecreateDraft.value
+  const image = draft.image.trim()
   if (image === '') {
     sandboxRecreateError.value = '镜像不能为空。'
     return
   }
-  const warning = `用当前镜像 ${image} 重建 ${sandbox.name} 的容器？home/cache/workspace、capability、credential 分配都会保留；旧容器会先改名保留，失败时自动回滚。`
+  if (draft.busyPolicy === 'force' && !draft.confirmForce) {
+    sandboxRecreateError.value = 'busyPolicy=force 需要勾选强制中断确认。'
+    return
+  }
+  const warning = `应用设置并重建 ${sandbox.name} 的容器？home/cache/inbox/outbox/workspace 与 capability/credential 分配都会保留；运行中的容器会先停止，失败时按 M1 事务回滚。`
   if (!window.confirm(warning)) return
   sandboxRecreating.value = true
   sandboxLifecycleBusy.value = `recreate:${sandbox.name}`
   sandboxRecreateError.value = ''
   try {
-    const expectedBinary = sandboxRecreateDraft.value.expectedBinary.trim()
-    const expectedImageId = sandboxRecreateDraft.value.expectedImageId.trim()
+    const expectedBinary = draft.expectedBinary.trim()
+    const expectedImageId = draft.expectedImageId.trim()
     if (expectedImageId !== '' && !/^sha256:[a-f0-9]{64}$/.test(expectedImageId)) {
       throw new Error('固定 image ID 必须匹配 sha256:<64 lowercase hex>。')
     }
-    await recreateSandbox(sandbox.name, {
-      image,
-      ...(expectedBinary === '' ? {} : { expectedBinary }),
-      ...(expectedImageId === '' ? {} : {
-        agentImage: {
-          expectedImageId,
-          ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
-            ? {}
-            : { expectedImageDigest: sandbox.agentImage.imageDigest }),
-          ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
-          ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
-        } satisfies SandboxAgentImagePin,
-      }),
+    const cpus = parseOptionalResource(draft.cpus, 'CPU', false)
+    const memoryMb = parseOptionalResource(draft.memoryMb, '内存 MB', true)
+    const pids = parseOptionalResource(draft.pids, 'PIDs', true)
+    const resources = {
+      ...(cpus === undefined ? {} : { cpus }),
+      ...(memoryMb === undefined ? {} : { memoryMb }),
+      ...(pids === undefined ? {} : { pids }),
+    }
+    const applied = await applySandboxSettings(sandbox.name, {
+      settings: {
+        image,
+        ...(expectedBinary === '' ? {} : { expectedBinary }),
+        ...(Object.keys(resources).length === 0 ? {} : { resources }),
+        ...(draft.teamToolsPolicy === '' ? {} : { agentRuntime: { teamToolsPolicy: draft.teamToolsPolicy } }),
+        ...(expectedImageId === '' ? {} : {
+          agentImage: {
+            expectedImageId,
+            ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
+              ? {}
+              : { expectedImageDigest: sandbox.agentImage.imageDigest }),
+            ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
+            ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
+          } satisfies SandboxAgentImagePin,
+        }),
+      },
+      refreshSharedMounts: draft.refreshSharedMounts,
+      startAfterApply: draft.startAfterApply,
+      busyPolicy: draft.busyPolicy,
+      ...(draft.busyPolicy === 'force' ? { confirmForce: draft.confirmForce } : {}),
     })
+    if (applied.status === 'skipped') {
+      sandboxRecreateError.value = `未应用：${applied.reason ?? 'Agent 正在忙碌'}`
+      await refresh()
+      return
+    }
     sandboxRecreateTarget.value = ''
     await refresh()
     await loadCreateContext()
@@ -1796,8 +1848,8 @@ onBeforeUnmount(() => {
                 <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxConvert(sandbox)">
                   {{ sandboxLifecycleBusy === `convert:${sandbox.name}` ? '转换中…' : '转换为 model-proxy' }}
                 </button>
-                <button v-if="sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxRecreate(sandbox)">
-                  {{ sandboxLifecycleBusy === `recreate:${sandbox.name}` ? '重建中…' : '用当前镜像重建容器' }}
+                <button v-if="sandbox.status !== 'destroyed'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxRecreate(sandbox)">
+                  {{ sandboxLifecycleBusy === `recreate:${sandbox.name}` ? '应用中…' : '应用设置 / 重建' }}
                 </button>
                 <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="rotateModelProxyCapability(sandbox)">
                   {{ sandboxLifecycleBusy === `rotate:${sandbox.name}` ? '轮换中…' : '轮换 Proxy Token' }}
@@ -1826,10 +1878,10 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div v-if="sandboxRecreateTarget === sandbox.name" class="sandbox-delete-panel">
-                <strong>用当前镜像重建 {{ sandbox.name }} 的容器</strong>
+                <strong>应用设置并重建 {{ sandbox.name }}</strong>
                 <p class="muted small-note">
-                  适用于 image tag 已重新构建、但现有 Docker 容器仍使用旧 rootfs 的情况。
-                  保留 home/cache/inbox/outbox/workspace、model-proxy capability 和 credential 分配；只替换 main container。
+                  一次事务应用 image、资源、Team 工具策略与共享挂载刷新；保留 home/cache/inbox/outbox/workspace、
+                  model-proxy capability 和 credential 分配。运行中的 sandbox 会先停止，应用后按选项启动；失败自动回滚。
                 </p>
                 <label>镜像<input v-model="sandboxRecreateDraft.image" placeholder="she-agent-opencode:2.4.3" /></label>
                 <label>预检 Agent binary（在挂载后的 home/PATH 中执行 command -v）
@@ -1843,10 +1895,37 @@ onBeforeUnmount(() => {
                   <template v-if="sandbox.agentImage.agentVersion"> · {{ sandbox.agentImage.agentId }}@{{ sandbox.agentImage.agentVersion }}</template>
                   <template v-if="sandbox.agentImage.pinned"> · pinned</template>
                 </p>
+                <div class="settings-grid">
+                  <label>CPU 上限（留空保持）<input v-model="sandboxRecreateDraft.cpus" type="number" min="0.1" step="0.1" placeholder="例如 2" /></label>
+                  <label>内存 MB（留空保持）<input v-model="sandboxRecreateDraft.memoryMb" type="number" min="1" step="1" placeholder="例如 4096" /></label>
+                  <label>PIDs（留空保持）<input v-model="sandboxRecreateDraft.pids" type="number" min="1" step="1" placeholder="例如 1024" /></label>
+                  <label>Team 工具策略
+                    <select v-model="sandboxRecreateDraft.teamToolsPolicy">
+                      <option value="">保持不变</option>
+                      <option value="none">none</option>
+                      <option value="worker">worker</option>
+                      <option value="coordinator">coordinator</option>
+                    </select>
+                  </label>
+                  <label>忙碌 Agent
+                    <select v-model="sandboxRecreateDraft.busyPolicy">
+                      <option value="skip">skip · 跳过忙碌 Agent</option>
+                      <option value="wait">wait · 等待空闲（最长 5 分钟）</option>
+                      <option value="force">force · 强制中断（需确认）</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="check-row"><input v-model="sandboxRecreateDraft.refreshSharedMounts" type="checkbox" /> 按 Team/Workspace 当前关系重算共享挂载</label>
+                <label class="check-row"><input v-model="sandboxRecreateDraft.startAfterApply" type="checkbox" /> 应用成功后启动 sandbox</label>
+                <label v-if="sandboxRecreateDraft.busyPolicy === 'force'" class="check-row">
+                  <input v-model="sandboxRecreateDraft.confirmForce" type="checkbox" />
+                  我已知晓 force 会中断正在执行的 Agent turn
+                </label>
+                <p class="muted small-note">image/harness 或 teamToolsPolicy 变化会清除旧 AgentSession 的 externalSessionId，下一次任务自动新建 runtime session。</p>
                 <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
                 <div class="job-actions">
                   <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="confirmSandboxRecreate(sandbox)">
-                    {{ sandboxRecreating ? '重建中…' : '确认重建容器' }}
+                    {{ sandboxRecreating ? '应用中…' : '应用设置并重建' }}
                   </button>
                   <button class="secondary" :disabled="sandboxRecreating" @click="sandboxRecreateTarget = ''">取消</button>
                 </div>
