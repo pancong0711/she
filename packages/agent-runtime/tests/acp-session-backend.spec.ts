@@ -243,6 +243,7 @@ describe('AcpSessionBackend shared contract', () => {
     const child = new FakeAcpProcess({ withPermission: true, holdPrompt: true })
     const backend = createBackend(child)
     const session = await backend.createSession({ sessionKey: 'topic-exit', workspace: { key: 'workspace', path: '/workspace' } })
+    const firstGeneration = (await backend.health()).transportGeneration
     const promptEvents: AgentEvent[] = []
     const promptRun = (async () => {
       for await (const event of backend.prompt(session.sessionId, { promptId: 'p-exit-2', text: 'work' }, {
@@ -256,8 +257,29 @@ describe('AcpSessionBackend shared contract', () => {
     child.activePrompts.clear()
     child.emit('exit', 1, null)
     await promptRun
-    expect(promptEvents.some(event => event.kind === 'error')).toBe(true)
+    expect(promptEvents).toContainEqual({
+      kind: 'error',
+      error: expect.objectContaining({ code: 'runtime_restarted', retryable: true }),
+    })
     expect(promptEvents.at(-1)).toMatchObject({ kind: 'turn-end', reason: 'error' })
+
+    // The dead child is replaced on the next request; the generation moves on
+    // and the stale activePrompt slot no longer causes a conflict.
+    const restartedHealth = await backend.health()
+    expect(restartedHealth.transportGeneration).toBeGreaterThan(firstGeneration ?? 0)
+    const secondEvents: AgentEvent[] = []
+    const secondRun = (async () => {
+      for await (const event of backend.prompt(session.sessionId, { promptId: 'p-exit-3', text: 'again' }, {
+        signal: new AbortController().signal,
+        requestTool: async () => undefined,
+      })) secondEvents.push(event)
+    })()
+    while (!secondEvents.some(event => event.kind === 'tool-call')) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    child.finishAll()
+    await secondRun
+    expect(secondEvents.at(-1)).toMatchObject({ kind: 'turn-end', reason: 'completed' })
     await backend.close()
   })
 

@@ -38,7 +38,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required' | 'permission-request' | 'stall'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'runtime-restarted' | 'no-turn-end' | 'input-required' | 'permission-request' | 'stall'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -141,7 +141,7 @@ class FakeAgent implements AgentAdapter {
       }
       return
     }
-    if (this.behavior === 'error-event') {
+    if (this.behavior === 'error-event' || this.behavior === 'runtime-restarted') {
       yield {
         eventId: 'event-2',
         sessionId: 'session-topic-000001',
@@ -149,7 +149,9 @@ class FakeAgent implements AgentAdapter {
         emittedAt: this.clock.now(),
         event: {
           kind: 'error',
-          error: { code: 'internal', message: 'fake model failed', retryable: true },
+          error: this.behavior === 'runtime-restarted'
+            ? { code: 'runtime_restarted', message: 'sidecar replaced during prompt', retryable: true }
+            : { code: 'internal', message: 'fake model failed', retryable: true },
         },
       }
       return
@@ -473,6 +475,25 @@ describe('TaskRunner', () => {
     const result = await runner.runNext({ ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error).toMatchObject({ code: 'internal', message: 'fake model failed' })
+  })
+
+  it('maps runtime_restarted to a failed turn and releases the lease and session lock', async () => {
+    const { service, runner, tasks, requests, leases, events, agent } = createHarness('runtime-restarted')
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1',
+      request: 'run while sidecar restarts',
+    })
+
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('failed')
+    expect(result?.task.error).toMatchObject({ code: 'runtime_restarted', retryable: true })
+    expect((await tasks.get(submitted.task.id))?.status).toBe('failed')
+    expect(await requests.get(submitted.task.id)).toBeUndefined()
+    expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
+    expect(agent.promptRequests).toHaveLength(1)
+    const page = await events.readAfter(null)
+    expect(page.events.some(item => item.event.type === 'task.status_changed'
+      && item.event.payload.reason === 'runtime_restarted')).toBe(true)
   })
 
   it('fails closed when prompt stream ends without turn-end', async () => {

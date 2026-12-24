@@ -363,6 +363,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         ...(version === undefined ? {} : { version }),
         checkedAt: this.now(),
+        transportGeneration: this.transport.generation,
       }
     } catch (error) {
       return {
@@ -372,6 +373,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         ...(version === undefined ? {} : { version }),
         detail: this.exitDetail ?? (error instanceof Error ? error.message : String(error)),
         checkedAt: this.now(),
+        transportGeneration: this.transport.generation,
       }
     }
   }
@@ -898,11 +900,28 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     this.modelCatalog = undefined
     this.modelCatalogLoading = undefined
     this.exitDetail = detail
-    for (const active of this.activePrompts.values()) {
-      active.queue.push({ kind: 'error', error: sheError('unavailable', detail, { retryable: true }) })
-      active.queue.push({ kind: 'turn-end', reason: 'error', detail })
+    if (this.activePrompts.size === 0) return
+    // The ACP child (transport generation) was replaced while at least one
+    // prompt was in flight. Fence every active prompt with a distinct error,
+    // clear the in-memory activePrompt cache and revoke the limiter slots so a
+    // new prompt can proceed without waiting for the dead child.
+    const message = `${this.label} ACP transport restarted: ${detail}`
+    const activeSessionIds = new Set<string>()
+    for (const [sessionId, active] of this.activePrompts) {
+      activeSessionIds.add(sessionId)
+      active.queue.push({
+        kind: 'error',
+        error: sheError('runtime_restarted', message, { retryable: true }),
+      })
+      active.queue.push({ kind: 'turn-end', reason: 'error', detail: message })
       active.queue.close()
     }
+    this.activePrompts.clear()
+    for (const sessionId of activeSessionIds) {
+      const session = this.sessions.get(sessionId)
+      if (session?.activePrompt !== undefined) session.activePrompt = undefined
+    }
+    this.promptLimiter.releaseAll()
   }
 
   private toError(error: unknown): SheError {
@@ -911,7 +930,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       const record = error as Record<string, unknown>
       if (typeof record.code === 'string' && typeof record.message === 'string') {
         return sheError(
-          ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
+          ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'runtime_restarted', 'internal'].includes(record.code)
             ? record.code as SheError['code']
             : 'unavailable',
           redactSensitiveText(record.message, tokens),

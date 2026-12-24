@@ -115,6 +115,7 @@ export type SheErrorCode =
   | 'report_missing'
   | 'report_too_large'
   | 'report_outside_workspace'
+  | 'runtime_restarted'
   | 'internal'
 
 export interface SheError {

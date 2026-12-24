@@ -257,6 +257,14 @@ export interface AgentHealth {
   readonly version?: string
   readonly detail?: string
   readonly checkedAt: number
+  /** Runtime sidecar process identity; absent for in-process/host adapters. */
+  readonly pid?: number
+  /** Opaque per-sidecar-process id; changes whenever the sidecar restarts. */
+  readonly instanceId?: string
+  /** Sidecar process start epoch (ms), when known. */
+  readonly startedAt?: number
+  /** Backend child/transport generation; changes when the harness child restarts. */
+  readonly transportGeneration?: number
 }
 
 export interface WorkspaceAccessView {

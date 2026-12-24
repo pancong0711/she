@@ -85,7 +85,7 @@ function asRuntimeError(error: unknown): SheError {
     const record = error as Record<string, unknown>
     if (typeof record.code === 'string' && typeof record.message === 'string') {
       return sheError(
-        ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
+        ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'runtime_restarted', 'internal'].includes(record.code)
           ? record.code as SheError['code']
           : 'unavailable',
         record.message,
@@ -338,6 +338,55 @@ export interface RuntimeHttpAdapterOptions {
   readonly promptTimeoutMs?: number
   readonly agentId?: string
   readonly hostTools?: AgentHostToolHandler
+  /**
+   * While a prompt stream is in flight, poll `/v1/health` at this interval and
+   * fence the prompt if the sidecar PID/instance id or the backend transport
+   * generation changed. Default 5000ms; 0 disables active generation probing.
+   */
+  readonly identityProbeIntervalMs?: number
+  /** Per-probe timeout. Default 2000ms. */
+  readonly identityProbeTimeoutMs?: number
+}
+
+export interface RuntimeIdentitySnapshot {
+  readonly pid?: number
+  readonly instanceId?: string
+  readonly startedAt?: number
+  readonly transportGeneration?: number
+}
+
+function runtimeIdentityOf(health: RuntimeHealth): RuntimeIdentitySnapshot | undefined {
+  const snapshot: RuntimeIdentitySnapshot = {
+    ...(health.pid === undefined ? {} : { pid: health.pid }),
+    ...(health.instanceId === undefined || health.instanceId === '' ? {} : { instanceId: health.instanceId }),
+    ...(health.startedAt === undefined ? {} : { startedAt: health.startedAt }),
+    ...(health.transportGeneration === undefined ? {} : { transportGeneration: health.transportGeneration }),
+  }
+  return Object.keys(snapshot).length === 0 ? undefined : snapshot
+}
+
+function sameRuntimeIdentity(left: RuntimeIdentitySnapshot, right: RuntimeIdentitySnapshot): boolean {
+  if (left.instanceId !== undefined && right.instanceId !== undefined && left.instanceId !== right.instanceId) return false
+  if (left.pid !== undefined && right.pid !== undefined && left.pid !== right.pid) return false
+  if (left.startedAt !== undefined && right.startedAt !== undefined && left.startedAt !== right.startedAt) return false
+  if (left.transportGeneration !== undefined && right.transportGeneration !== undefined
+    && left.transportGeneration !== right.transportGeneration) return false
+  return true
+}
+
+function describeRuntimeIdentityChange(left: RuntimeIdentitySnapshot, right: RuntimeIdentitySnapshot): string {
+  const changes: string[] = []
+  if (left.instanceId !== undefined && right.instanceId !== undefined && left.instanceId !== right.instanceId) {
+    changes.push(`instance ${left.instanceId} -> ${right.instanceId}`)
+  }
+  if (left.pid !== undefined && right.pid !== undefined && left.pid !== right.pid) {
+    changes.push(`pid ${String(left.pid)} -> ${String(right.pid)}`)
+  }
+  if (left.transportGeneration !== undefined && right.transportGeneration !== undefined
+    && left.transportGeneration !== right.transportGeneration) {
+    changes.push(`transport generation ${String(left.transportGeneration)} -> ${String(right.transportGeneration)}`)
+  }
+  return changes.length === 0 ? 'runtime identity changed' : changes.join(', ')
 }
 
 export class RuntimeHttpAdapter implements AgentAdapter {
@@ -362,6 +411,9 @@ export class RuntimeHttpAdapter implements AgentAdapter {
   private readonly promptTimeoutMs: number
   private readonly agentId: string | undefined
   private readonly hostTools: AgentHostToolHandler | undefined
+  private readonly identityProbeIntervalMs: number
+  private readonly identityProbeTimeoutMs: number
+  private lastIdentity: RuntimeIdentitySnapshot | undefined
 
   constructor(options: RuntimeHttpAdapterOptions) {
     this.client = new RuntimeHttpClient({
@@ -372,6 +424,13 @@ export class RuntimeHttpAdapter implements AgentAdapter {
     this.promptTimeoutMs = options.promptTimeoutMs ?? 30 * 60_000
     this.agentId = options.agentId
     this.hostTools = options.hostTools
+    this.identityProbeIntervalMs = Math.max(0, Math.trunc(options.identityProbeIntervalMs ?? 5_000))
+    this.identityProbeTimeoutMs = Math.max(50, Math.trunc(options.identityProbeTimeoutMs ?? 2_000))
+  }
+
+  /** Last sidecar identity observed by this adapter, when the runtime reports one. */
+  runtimeIdentity(): RuntimeIdentitySnapshot | undefined {
+    return this.lastIdentity
   }
 
   async capabilities(): Promise<RuntimeCapabilities> {
@@ -381,12 +440,18 @@ export class RuntimeHttpAdapter implements AgentAdapter {
   async health(): Promise<AgentHealth> {
     try {
       const health = await this.client.health()
+      const identity = runtimeIdentityOf(health)
+      if (identity !== undefined) this.lastIdentity = identity
       return {
         adapterId: health.adapterId,
         ok: health.ok && health.protocolVersion === SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         ...(health.version === undefined ? {} : { version: health.version }),
         ...(health.detail === undefined ? {} : { detail: health.detail }),
         checkedAt: health.checkedAt,
+        ...(identity?.pid === undefined ? {} : { pid: identity.pid }),
+        ...(identity?.instanceId === undefined ? {} : { instanceId: identity.instanceId }),
+        ...(identity?.startedAt === undefined ? {} : { startedAt: identity.startedAt }),
+        ...(identity?.transportGeneration === undefined ? {} : { transportGeneration: identity.transportGeneration }),
       }
     } catch (error) {
       return {
@@ -443,7 +508,53 @@ export class RuntimeHttpAdapter implements AgentAdapter {
       }
     }
     const timeout = AbortSignal.timeout(this.promptTimeoutMs)
-    const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout])
+    const restartAbort = new AbortController()
+    const signal = AbortSignal.any([
+      ...(input.signal === undefined ? [] : [input.signal]),
+      timeout,
+      restartAbort.signal,
+    ])
+    const probeEnabled = this.identityProbeIntervalMs > 0
+    let baselineIdentity: RuntimeIdentitySnapshot | undefined
+    let restartDetail: string | undefined
+    let finished = false
+    let probing = false
+    const checkIdentity = async (): Promise<boolean> => {
+      if (!probeEnabled || finished || restartDetail !== undefined || probing) return restartDetail !== undefined
+      probing = true
+      try {
+        const health = await this.client.health(AbortSignal.timeout(this.identityProbeTimeoutMs))
+        if (finished) return restartDetail !== undefined
+        const next = runtimeIdentityOf(health)
+        if (next === undefined) return false
+        if (baselineIdentity === undefined) {
+          baselineIdentity = next
+          this.lastIdentity = next
+          return false
+        }
+        if (sameRuntimeIdentity(baselineIdentity, next)) return false
+        const detail = describeRuntimeIdentityChange(baselineIdentity, next)
+        baselineIdentity = next
+        this.lastIdentity = next
+        restartDetail = `runtime sidecar restarted during prompt (${detail})`
+        restartAbort.abort()
+        return true
+      } catch {
+        // A transient health-probe failure must not turn a live stream into a
+        // restart; the prompt stream itself remains the primary liveness source.
+        return false
+      } finally {
+        probing = false
+      }
+    }
+    let probeTimer: ReturnType<typeof setInterval> | undefined
+    if (probeEnabled) {
+      // Seed the baseline before opening the prompt stream so a restart that
+      // happens immediately after the stream begins is still observable.
+      await checkIdentity()
+      probeTimer = setInterval(() => { void checkIdentity() }, this.identityProbeIntervalMs)
+      probeTimer.unref?.()
+    }
     try {
       for await (const line of this.client.prompt(input.sessionId, {
         promptId: input.promptId,
@@ -464,18 +575,41 @@ export class RuntimeHttpAdapter implements AgentAdapter {
         if (line.type === 'end') return
       }
     } catch (error) {
-      if (signal.aborted) {
-        const reason = timeout.aborted ? 'timeout' : 'cancelled'
-        const mapped = reason === 'timeout'
-          ? sheError('timeout', 'runtime prompt timed out', { retryable: true })
-          : sheError('cancelled', 'runtime prompt was cancelled', { retryable: false })
+      if (restartAbort.signal.aborted || restartDetail !== undefined) {
+        const detail = restartDetail ?? 'runtime sidecar restarted during prompt'
+        const mapped = sheError('runtime_restarted', detail, { retryable: true })
         yield envelope({ kind: 'error', error: mapped })
-        yield envelope({ kind: 'turn-end', reason: reason === 'timeout' ? 'error' : 'cancelled', detail: mapped.message })
+        yield envelope({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+        return
+      }
+      if (input.signal?.aborted === true) {
+        const mapped = sheError('cancelled', 'runtime prompt was cancelled', { retryable: false })
+        yield envelope({ kind: 'error', error: mapped })
+        yield envelope({ kind: 'turn-end', reason: 'cancelled', detail: mapped.message })
+        return
+      }
+      if (timeout.aborted) {
+        const mapped = sheError('timeout', 'runtime prompt timed out', { retryable: true })
+        yield envelope({ kind: 'error', error: mapped })
+        yield envelope({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+        return
+      }
+      // The stream errored (for example the socket dropped when the sidecar
+      // was replaced). Probe once more to distinguish a restart from a plain
+      // transport failure before mapping the error.
+      if (await checkIdentity() || restartAbort.signal.aborted) {
+        const detail = restartDetail ?? 'runtime sidecar restarted during prompt'
+        const mapped = sheError('runtime_restarted', detail, { retryable: true })
+        yield envelope({ kind: 'error', error: mapped })
+        yield envelope({ kind: 'turn-end', reason: 'error', detail: mapped.message })
         return
       }
       const mapped = asRuntimeError(error)
       yield envelope({ kind: 'error', error: mapped })
       yield envelope({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+    } finally {
+      finished = true
+      if (probeTimer !== undefined) clearInterval(probeTimer)
     }
   }
 

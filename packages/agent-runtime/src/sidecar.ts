@@ -111,7 +111,7 @@ function asSheError(error: unknown): SheError {
     const record = error as Record<string, unknown>
     if (typeof record.code === 'string' && typeof record.message === 'string') {
       return sheError(
-        ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
+        ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'runtime_restarted', 'internal'].includes(record.code)
           ? record.code as SheError['code']
           : 'internal',
         record.message,
@@ -157,6 +157,8 @@ export class RuntimeSidecarServer {
   private readonly now: () => number
   private readonly pendingToolRequests = new Map<string, PendingToolRequest>()
   private readonly activePrompts = new Map<string, ActivePrompt>()
+  private readonly instanceId = randomUUID()
+  private readonly startedAt: number
   private server: Server | undefined
 
   constructor(options: RuntimeSidecarServerOptions) {
@@ -165,6 +167,7 @@ export class RuntimeSidecarServer {
     this.maxBodyBytes = options.maxBodyBytes ?? MAX_BODY_BYTES
     this.toolRequestTimeoutMs = options.toolRequestTimeoutMs ?? DEFAULT_TOOL_REQUEST_TIMEOUT_MS
     this.now = options.now ?? Date.now
+    this.startedAt = this.now()
   }
 
   async start(host = '127.0.0.1', port = 0): Promise<{ readonly host: string; readonly port: number; readonly endpoint: string }> {
@@ -227,7 +230,15 @@ export class RuntimeSidecarServer {
     const method = request.method ?? 'GET'
     const url = new URL(request.url ?? '/', 'http://she-agent-runtime.invalid')
     if (method === 'GET' && (url.pathname === '/v1/health' || url.pathname === '/health')) {
-      writeJson(response, 200, ok(await this.backend.health()))
+      const health = await this.backend.health()
+      writeJson(response, 200, ok({
+        ...health,
+        // The host uses this identity to fence an in-flight prompt when the
+        // sidecar process, or its harness child transport, has been replaced.
+        pid: process.pid,
+        instanceId: this.instanceId,
+        startedAt: this.startedAt,
+      } satisfies RuntimeHealth))
       return
     }
     if (method === 'GET' && url.pathname === '/v1/capabilities') {

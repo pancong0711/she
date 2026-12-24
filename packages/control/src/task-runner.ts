@@ -411,7 +411,10 @@ export class TaskRunner {
           } else if (heartbeatFailure !== undefined) {
             final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
           } else if (outcome.failure !== undefined) {
-            final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
+            const reason = outcome.failure.code === 'runtime_restarted'
+              ? 'runtime_restarted'
+              : 'agent_execution_failed'
+            final = await this.settleFailure(running.task, outcome.failure, reason)
           } else if (outcome.turnEnd?.reason === 'completed') {
             const currentTask = await this.deps.tasks.get(running.task.id) ?? running.task
             const activeWait = await this.deps.activeWaitForTask?.(running.task.id)

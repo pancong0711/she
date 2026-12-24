@@ -158,7 +158,14 @@ describe('SHE Agent Runtime protocol v1', () => {
   it('serves health, capabilities, models and session lifecycle', async () => {
     const { client, server } = await harness()
     try {
-      await expect(client.health()).resolves.toMatchObject({ ok: true, adapterId: 'fake', protocolVersion: 'she-agent-runtime.v1' })
+      await expect(client.health()).resolves.toMatchObject({
+        ok: true,
+        adapterId: 'fake',
+        protocolVersion: 'she-agent-runtime.v1',
+        pid: process.pid,
+        instanceId: expect.any(String),
+        startedAt: expect.any(Number),
+      })
       await expect(client.capabilities()).resolves.toMatchObject({ adapterId: 'fake', capabilities: expect.arrayContaining(['prompt.stream']) })
       await expect(client.listModels()).resolves.toEqual([{ providerId: 'fake', modelId: 'fake-model', variants: [] }])
       const session = await client.createSession({ sessionKey: 'topic-1', workspace: { key: 'workspace', path: '/workspace' } })
@@ -272,6 +279,68 @@ describe('SHE Agent Runtime protocol v1', () => {
     expect(report.ok).toBe(true)
     expect(report.checks.map(item => item.id)).toContain('prompt.stream')
   })
+  it('fences an in-flight prompt with runtime_restarted when the backend transport generation changes', async () => {
+    class GenerationBackend extends FakeBackend {
+      generation = 1
+
+      override health() {
+        return { ...super.health(), transportGeneration: this.generation }
+      }
+
+      override async *prompt(
+        _sessionId: string,
+        _input: RuntimePromptRequest,
+        context: RuntimeBackendPromptContext,
+      ): AsyncIterable<AgentEvent> {
+        yield { kind: 'text-delta', text: 'before-restart' }
+        await new Promise<void>(resolvePromise => {
+          if (context.signal.aborted) {
+            resolvePromise()
+            return
+          }
+          context.signal.addEventListener('abort', () => resolvePromise(), { once: true })
+        })
+      }
+    }
+
+    const backend = new GenerationBackend()
+    const server = new RuntimeSidecarServer({ backend })
+    const started = await server.start('127.0.0.1', 0)
+    const adapter = new RuntimeHttpAdapter({
+      baseUrl: started.endpoint,
+      identityProbeIntervalMs: 15,
+      identityProbeTimeoutMs: 500,
+    })
+    try {
+      const health = await adapter.health()
+      expect(health).toMatchObject({ ok: true, pid: process.pid, transportGeneration: 1 })
+      const session = await adapter.createSession({
+        adapterId: 'fake',
+        sessionKey: 'generation-test',
+        workspace: { key: 'workspace', path: '/workspace' },
+      })
+      const events: AgentEvent[] = []
+      for await (const envelope of adapter.prompt({
+        promptId: 'prompt-generation',
+        sessionId: session.sessionId,
+        text: 'work',
+      })) {
+        events.push(envelope.event)
+        if (envelope.event.kind === 'text-delta' && envelope.event.text === 'before-restart') {
+          backend.generation = 2
+        }
+      }
+      expect(events).toContainEqual({
+        kind: 'error',
+        error: expect.objectContaining({ code: 'runtime_restarted', retryable: true }),
+      })
+      expect(events.at(-1)).toMatchObject({ kind: 'turn-end', reason: 'error' })
+      expect(adapter.runtimeIdentity()).toMatchObject({ transportGeneration: 2 })
+    } finally {
+      await server.close()
+    }
+  })
+
   it('does not apply the control-request timeout to a long streaming prompt', async () => {
     const backend = new SlowStreamingBackend()
     const server = new RuntimeSidecarServer({ backend })

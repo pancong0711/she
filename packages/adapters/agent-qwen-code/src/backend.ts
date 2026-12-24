@@ -729,7 +729,7 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       const record = error as Record<string, unknown>
       if (typeof record.code === 'string' && typeof record.message === 'string') {
         return sheError(
-          ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
+          ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'runtime_restarted', 'internal'].includes(record.code)
             ? record.code as SheError['code']
             : 'unavailable',
           redactSensitiveText(record.message, this.mcpAuthToken === undefined ? [] : [this.mcpAuthToken]),

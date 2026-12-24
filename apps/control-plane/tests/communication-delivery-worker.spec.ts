@@ -26,6 +26,7 @@ class FakeAgent implements AgentAdapter {
   readonly disposed: string[] = []
   readonly cancelReasons: string[] = []
   stall = false
+  runtimeRestartedOnce = false
 
   async health(): Promise<AgentHealth> { return { adapterId: 'fake', ok: true, checkedAt: 1 } }
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
@@ -39,6 +40,21 @@ class FakeAgent implements AgentAdapter {
   }
   async *prompt(input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
     this.prompts.push(input)
+    if (this.runtimeRestartedOnce) {
+      this.runtimeRestartedOnce = false
+      yield { eventId: 'e1', sessionId: input.sessionId, sequence: 1, emittedAt: 1, event: { kind: 'text-delta', text: 'partial before restart' } }
+      yield {
+        eventId: 'e2',
+        sessionId: input.sessionId,
+        sequence: 2,
+        emittedAt: 2,
+        event: {
+          kind: 'error',
+          error: { code: 'runtime_restarted', message: 'sidecar generation changed during mailbox turn', retryable: true },
+        },
+      }
+      return
+    }
     yield { eventId: 'e1', sessionId: input.sessionId, sequence: 1, emittedAt: 1, event: { kind: 'text-delta', text: 'acknowledged' } }
     if (this.stall) {
       await new Promise<void>(() => {})
@@ -267,6 +283,45 @@ describe('CommunicationDeliveryWorker', () => {
       })
       expect(resolvedReports).toEqual(['comm-blocked-report'])
       expect(agent.prompts).toHaveLength(0)
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('fails a mailbox turn with runtime_restarted, releases its lock, then recovers on retry', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    agent.runtimeRestartedOnce = true
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-runtime-restart', { attempt: 0 }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => { await fn() },
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('comm-runtime-restart')).toMatchObject({ state: 'acked' })
+      })
+      expect(agent.prompts).toHaveLength(2)
+      expect(worker.activeTurnSessionIds()).toEqual([])
+      expect((await sessions.get('she-session-1'))?.state).toBe('idle')
+      const page = await events.readAfter(null)
+      expect(page.events.map(item => item.event.type)).toEqual(expect.arrayContaining([
+        'communication.failed',
+        'communication.delivered',
+        'communication.acked',
+      ]))
     } finally {
       await worker.stop()
     }

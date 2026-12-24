@@ -284,11 +284,14 @@ export class AcpProcessTransport {
       this.stderrBuffer.trim() === '' ? detail : `${detail}: ${this.stderrBuffer.trim()}`,
       tokens,
     )
+    // Notify the backend before rejecting pending RPCs. The backend can then
+    // fence active prompt streams with `runtime_restarted`; rejecting first
+    // would enqueue a generic `unavailable` ahead of the restart signal.
+    this.options.onExit(redactedDetail)
     for (const [id, pending] of this.pendingRequests) {
       clearTimeout(pending.timer)
       pending.reject(Object.assign(new Error(redactedDetail), { code: 'unavailable' }))
       this.pendingRequests.delete(id)
     }
-    this.options.onExit(redactedDetail)
   }
 }

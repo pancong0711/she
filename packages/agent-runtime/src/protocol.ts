@@ -47,6 +47,14 @@ export interface RuntimeHealth {
   readonly version?: string
   readonly detail?: string
   readonly checkedAt: number
+  /** Sidecar host-process id. Filled by RuntimeSidecarServer when omitted. */
+  readonly pid?: number
+  /** Opaque id for one sidecar process incarnation; changes on restart. */
+  readonly instanceId?: string
+  /** Sidecar process start timestamp (epoch ms). */
+  readonly startedAt?: number
+  /** Backend transport/child generation; changes when the ACP child restarts. */
+  readonly transportGeneration?: number
 }
 
 export interface RuntimeSessionCreateRequest {

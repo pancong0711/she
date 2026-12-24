@@ -48,6 +48,7 @@ const CODE_STATUS: Readonly<Record<string, { readonly status: number; readonly s
   timeout: { status: 504, sheCode: 'timeout', retryable: true },
   cancelled: { status: 409, sheCode: 'cancelled' },
   cursor_expired: { status: 409, sheCode: 'cursor_expired' },
+  runtime_restarted: { status: 409, sheCode: 'runtime_restarted', retryable: true },
 }
 
 export function asSheError(error: unknown): SheError {

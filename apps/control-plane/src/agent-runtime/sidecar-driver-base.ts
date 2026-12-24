@@ -134,6 +134,10 @@ export class SidecarSandboxDriver implements SandboxAgentRuntimeDriver {
         ok: true,
         ...(health.version === undefined ? {} : { version: health.version }),
         ...(health.detail === undefined ? {} : { detail: health.detail }),
+        ...(health.pid === undefined ? {} : { pid: health.pid }),
+        ...(health.instanceId === undefined ? {} : { instanceId: health.instanceId }),
+        ...(health.startedAt === undefined ? {} : { startedAt: health.startedAt }),
+        ...(health.transportGeneration === undefined ? {} : { transportGeneration: health.transportGeneration }),
         runtimeCapabilities,
         checkedAt: Date.now(),
       }
@@ -265,6 +269,9 @@ export class SidecarSandboxDriver implements SandboxAgentRuntimeDriver {
         runtime: 'she-runtime-sidecar',
         protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         ...(health.version === undefined ? {} : { version: health.version }),
+        ...(health.pid === undefined ? {} : { pid: health.pid }),
+        ...(health.instanceId === undefined ? {} : { instanceId: health.instanceId }),
+        ...(health.transportGeneration === undefined ? {} : { transportGeneration: health.transportGeneration }),
         ...(agentConfig === undefined ? {} : {
           modelProxyStatus: agentConfig.status,
           ...(agentConfig.path === undefined ? {} : { modelProxyPath: agentConfig.path }),

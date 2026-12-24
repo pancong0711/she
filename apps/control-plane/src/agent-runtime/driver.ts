@@ -44,6 +44,11 @@ export interface SandboxDriverHealth {
   readonly version?: string
   readonly detail?: string
   readonly checkedAt: number
+  /** Runtime sidecar process identity, when the sidecar exposes it. */
+  readonly pid?: number
+  readonly instanceId?: string
+  readonly startedAt?: number
+  readonly transportGeneration?: number
   /**
    * Capabilities advertised by the live sidecar during the health handshake.
    * Presence means the profile must intersect recipe intent with these facts.
@@ -84,5 +89,9 @@ export function driverHealthHealth(adapterId: string, health: SandboxDriverHealt
     ...(health.version === undefined ? {} : { version: health.version }),
     ...(health.detail === undefined ? {} : { detail: health.detail }),
     checkedAt: health.checkedAt,
+    ...(health.pid === undefined ? {} : { pid: health.pid }),
+    ...(health.instanceId === undefined ? {} : { instanceId: health.instanceId }),
+    ...(health.startedAt === undefined ? {} : { startedAt: health.startedAt }),
+    ...(health.transportGeneration === undefined ? {} : { transportGeneration: health.transportGeneration }),
   }
 }
