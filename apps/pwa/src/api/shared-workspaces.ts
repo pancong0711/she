@@ -10,6 +10,8 @@ import type {
   SharedTopologyView,
   CrossTeamCoordinatorShareRequest,
   CrossTeamCoordinatorShareView,
+  SharedTopologyApplyRequest,
+  SharedTopologyApplyResult,
   SyncTeamSharedFoldersRequest,
   TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
@@ -171,4 +173,10 @@ export async function revokeCrossTeamCoordinator(
     '/v1/shared-topology/cross-team-revoke',
     input,
   )
+}
+
+export async function applySharedTopology(
+  input: SharedTopologyApplyRequest,
+): Promise<SharedTopologyApplyResult> {
+  return await mutateResult<SharedTopologyApplyResult>('POST', '/v1/shared-topology/apply', input)
 }

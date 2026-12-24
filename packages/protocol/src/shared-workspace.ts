@@ -232,3 +232,55 @@ export interface CrossTeamCoordinatorShareView {
     readonly sandboxStatus: SandboxStatus
   }
 }
+
+/** One explicit topology mutation in a Save & Apply request. */
+export type SharedTopologyApplyOperation =
+  | {
+      readonly kind: 'team-sync'
+      readonly teamGroupId: string
+      readonly rebind?: boolean
+    }
+  | {
+      readonly kind: 'workspace-bind'
+      readonly resourceId: string
+      readonly agentId: string
+      readonly mode: SharedWorkspaceMountMode
+      readonly rebind?: boolean
+    }
+  | {
+      readonly kind: 'workspace-unbind'
+      readonly resourceId: string
+      readonly agentId: string
+      readonly rebind?: boolean
+    }
+  | {
+      readonly kind: 'cross-team-share'
+      readonly sourceAgentId: string
+      readonly targetAgentId: string
+      readonly sourceTeamId?: string
+      readonly targetTeamId?: string
+    }
+  | {
+      readonly kind: 'cross-team-revoke'
+      readonly sourceAgentId: string
+      readonly targetAgentId: string
+      readonly sourceTeamId?: string
+      readonly targetTeamId?: string
+    }
+
+export interface SharedTopologyApplyRequest {
+  readonly operations: readonly SharedTopologyApplyOperation[]
+}
+
+export interface SharedTopologyApplyItemResult {
+  readonly index: number
+  readonly kind: SharedTopologyApplyOperation['kind']
+  readonly status: 'applied' | 'failed'
+  readonly reason?: string
+}
+
+export interface SharedTopologyApplyResult {
+  readonly applied: number
+  readonly failed: number
+  readonly results: readonly SharedTopologyApplyItemResult[]
+}

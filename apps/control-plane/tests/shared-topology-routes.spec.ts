@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryEventStore } from '@she/control'
-import type { CrossTeamCoordinatorShareRequest, CrossTeamCoordinatorShareView, SharedTopologyView } from '@she/protocol'
+import type { CrossTeamCoordinatorShareRequest, CrossTeamCoordinatorShareView, SharedTopologyApplyRequest, SharedTopologyView } from '@she/protocol'
 import { ControlPlaneServer, type SharedTopologyRouteHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -124,6 +124,29 @@ describe('shared topology route', () => {
     expect(revoked.json).toMatchObject({ ok: true, value: { action: 'revoked' } })
     expect(calls.map(item => item.action)).toEqual(['share', 'revoke'])
     expect((await jsonRequest(socketPath, 'POST', '/v1/shared-topology/cross-team-share', [])).status).toBe(400)
+  })
+
+  it('forwards POST /v1/shared-topology/apply draft operations', async () => {
+    const calls: SharedTopologyApplyRequest[] = []
+    const socketPath = await setup({
+      get: async () => topology,
+      apply: async input => {
+        calls.push(input)
+        return {
+          applied: 1,
+          failed: 0,
+          results: [{ index: 0, kind: 'workspace-bind', status: 'applied' }],
+        }
+      },
+    })
+    const response = await jsonRequest(socketPath, 'POST', '/v1/shared-topology/apply', {
+      operations: [{ kind: 'workspace-bind', resourceId: 'shr-docs', agentId: 'coord', mode: 'ro' }],
+    })
+    expect(response.status).toBe(200)
+    expect(response.json).toMatchObject({ ok: true, value: { applied: 1, failed: 0 } })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.operations[0]).toMatchObject({ kind: 'workspace-bind', mode: 'ro' })
+    expect((await jsonRequest(socketPath, 'POST', '/v1/shared-topology/apply', [])).status).toBe(400)
   })
 
   it('rejects non-GET requests and returns 404 when unconfigured', async () => {

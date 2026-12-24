@@ -487,6 +487,14 @@ export interface CrossTeamShareAuditPayload {
   readonly actor: string
 }
 
+export interface SharedTopologyApplyAuditPayload {
+  readonly operationCount: number
+  readonly applied: number
+  readonly failed: number
+  readonly operationKinds: readonly string[]
+  readonly actor: string
+}
+
 export interface SandboxSettingsAuditPayload {
   readonly sandboxName: string
   readonly changes?: readonly string[]
@@ -510,6 +518,7 @@ export type SandboxLifecycleEvent =
   | DomainEvent<'sandbox.rollback', SandboxSettingsAuditPayload>
   | DomainEvent<'shared_topology.cross_team_shared', CrossTeamShareAuditPayload>
   | DomainEvent<'shared_topology.cross_team_revoked', CrossTeamShareAuditPayload>
+  | DomainEvent<'shared_topology.applied', SharedTopologyApplyAuditPayload>
 export type TeamFederationEvent =
   | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
   | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>
