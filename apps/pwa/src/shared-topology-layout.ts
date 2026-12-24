@@ -198,20 +198,58 @@ function folderPosition(
   }
 }
 
+function sameTeamPairKeys(agents: readonly PlacedAgent[]): ReadonlySet<string> {
+  const byTeam = new Map<string, string[]>()
+  for (const agent of agents) {
+    if (agent.teamId === undefined) continue
+    const list = byTeam.get(agent.teamId) ?? []
+    list.push(agent.agentId)
+    byTeam.set(agent.teamId, list)
+  }
+  const keys = new Set<string>()
+  for (const agentIds of byTeam.values()) {
+    const sorted = [...agentIds].sort((left, right) => left.localeCompare(right))
+    for (let left = 0; left < sorted.length; left += 1) {
+      for (let right = left + 1; right < sorted.length; right += 1) {
+        keys.add(collaborationPairKey(sorted[left]!, sorted[right]!))
+      }
+    }
+  }
+  return keys
+}
+
 function normalizePairWeights(
   collaboration: ReadonlyMap<string, CollaborationSignal> | undefined,
+  eligiblePairs: ReadonlySet<string>,
 ): ReadonlyMap<string, number> {
   const result = new Map<string, number>()
   if (collaboration === undefined || collaboration.size === 0) return result
   let max = 0
-  for (const signal of collaboration.values()) {
+  for (const [key, signal] of collaboration) {
+    if (!eligiblePairs.has(key)) continue
     max = Math.max(max, collaborationSignalWeight(signal))
   }
   if (max <= 0) return result
   for (const [key, signal] of collaboration) {
+    if (!eligiblePairs.has(key)) continue
     result.set(key, clamp(collaborationSignalWeight(signal) / max, 0, 1))
   }
   return result
+}
+
+function clampToShiftBudget(
+  position: { x: number; y: number },
+  baseX: number,
+  baseY: number,
+  maxShift: number,
+): void {
+  const dx = position.x - baseX
+  const dy = position.y - baseY
+  const distance = Math.hypot(dx, dy)
+  if (distance <= maxShift || distance === 0) return
+  const ratio = maxShift / distance
+  position.x = baseX + dx * ratio
+  position.y = baseY + dy * ratio
 }
 
 function relaxCollaboration(
@@ -256,10 +294,13 @@ function relaxCollaboration(
             pb.y += uy * push
           }
           if (weight > 0) {
-            // A stronger observed collaboration shortens the pair distance,
-            // bounded by `maxShift` from the structural ring placement.
-            const desired = island.ringRadius * (1 - Math.min(0.5, strength * weight) * 0.62)
-            const pull = (distance - desired) * 0.055 * weight
+            // Shorten relative to this pair's own structural distance. Using
+            // the island radius here would push close ring neighbours apart.
+            const baseDistance = Math.max(1, Math.hypot(b.baseX - a.baseX, b.baseY - a.baseY))
+            const desired = baseDistance * (1 - Math.min(0.5, strength * weight) * 0.62)
+            // Attraction only: collaboration must never push a pair farther
+            // apart than the pure topology layout.
+            const pull = Math.max(0, distance - desired) * 0.055 * weight
             pa.x += ux * pull
             pa.y += uy * pull
             pb.x -= ux * pull
@@ -269,17 +310,15 @@ function relaxCollaboration(
       }
       for (const agent of teamAgents) {
         const position = positions.get(agent.agentId)!
-        // Gentle gravity keeps the cluster inside its Team island.
-        position.x += (island.centerX - position.x) * 0.015
-        position.y += (island.centerY - position.y) * 0.015
-        position.x = clamp(position.x, agent.baseX - maxShift, agent.baseX + maxShift)
-        position.y = clamp(position.y, agent.baseY - maxShift, agent.baseY + maxShift)
+        // Keep nodes inside their Team island, then enforce a Euclidean (not
+        // per-axis) shift budget so the documented maximum displacement holds.
         const minX = island.x + ISLAND_PADDING
         const maxX = island.x + island.width - ISLAND_PADDING
         const minY = island.y + ISLAND_PADDING
         const maxY = island.y + island.height - ISLAND_PADDING
         position.x = clamp(position.x, minX, maxX)
         position.y = clamp(position.y, minY, maxY)
+        clampToShiftBudget(position, agent.baseX, agent.baseY, maxShift)
       }
     }
   }
@@ -306,7 +345,6 @@ export function buildSharedTopologyLayout(
   const agentsById = new Map(topology.agents.map(agent => [agent.agentId, agent]))
   const collaboration = options.collaboration
   const collaborationStrength = clamp(options.collaborationStrength ?? 0.28, 0, 0.5)
-  const pairWeights = normalizePairWeights(collaboration)
 
   // Resolve one primary team placement per Agent. A multi-Team Agent is still
   // one graph node; it is anchored in its coordinator Team when possible.
@@ -440,6 +478,9 @@ export function buildSharedTopologyLayout(
     })
   }
 
+  // Normalise only signals between Agents that are actually drawn in the
+  // same Team island. Cross-Team or hidden pairs cannot influence spacing.
+  const pairWeights = normalizePairWeights(collaboration, sameTeamPairKeys(placedAgents))
   const relaxed = relaxCollaboration(
     placedAgents,
     islandByTeam,

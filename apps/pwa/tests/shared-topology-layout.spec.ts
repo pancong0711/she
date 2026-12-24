@@ -136,6 +136,72 @@ describe('shared topology layout', () => {
     expect(multiLayout.nodes.filter(node => node.key === 'agent:a')).toHaveLength(1)
   })
 
+
+  it('never pushes close ring neighbours apart and keeps every shift within the Euclidean budget', () => {
+    const workers = Array.from({ length: 10 }, (_, index) => String.fromCharCode('b'.charCodeAt(0) + index))
+    const topology: SharedTopologyView = {
+      schema: 1,
+      generatedAt: 1,
+      teams: [{
+        teamId: 'team-big',
+        name: 'Big Team',
+        coordinatorAgentId: 'a',
+        memberAgentIds: ['a', ...workers],
+      }],
+      agents: [
+        agent('a', 'Coordinator A', 'team-big', 'coordinator'),
+        ...workers.map(workerId => agent(workerId, `Worker ${workerId}`, 'team-big', 'worker')),
+      ],
+      workspaces: [],
+      edges: [],
+      warnings: [],
+    }
+    const heavy: CollaborationSignal = {
+      taskInteractions: 100,
+      outputFiles: 30,
+      outputBytes: 1024 ** 3,
+      outputByteSquareSum: 1024 ** 6,
+    }
+    const strength = 0.28
+    const plain = buildSharedTopologyLayout(topology)
+    const weighted = buildSharedTopologyLayout(topology, {
+      collaboration: new Map([[collaborationPairKey('b', 'c'), heavy]]),
+      collaborationStrength: strength,
+    })
+    const plainBc = distance(plain.nodes, 'agent:b', 'agent:c')
+    const weightedBc = distance(weighted.nodes, 'agent:b', 'agent:c')
+    expect(weightedBc).toBeLessThan(plainBc)
+
+    // The shift budget is 26px * strength in Euclidean distance, not per axis.
+    const budget = 26 * strength + 1e-6
+    for (const id of ['b', 'c']) {
+      const before = plain.nodes.find(node => node.key === `agent:${id}`)!
+      const after = weighted.nodes.find(node => node.key === `agent:${id}`)!
+      expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThanOrEqual(budget)
+    }
+  })
+
+  it('normalises only visible same-Team pairs so unrelated signals cannot distort spacing', () => {
+    const topology = fixture()
+    const withinTeam = new Map<string, CollaborationSignal>([[
+      collaborationPairKey('b', 'c'),
+      { taskInteractions: 5, outputFiles: 2, outputBytes: 4096, outputByteSquareSum: 4096 ** 2 },
+    ]])
+    const baseline = buildSharedTopologyLayout(topology, { collaboration: withinTeam })
+    const withCrossTeam = buildSharedTopologyLayout(topology, {
+      collaboration: new Map([
+        ...withinTeam,
+        [collaborationPairKey('a', 'd'), {
+          taskInteractions: 10_000,
+          outputFiles: 10_000,
+          outputBytes: 1024 ** 4,
+          outputByteSquareSum: 1024 ** 12,
+        }],
+      ]),
+    })
+    expect(withCrossTeam).toEqual(baseline)
+  })
+
   it('treats task/file evidence as a bounded secondary spacing signal', () => {
     const topology = fixture()
     const lightKey = collaborationPairKey('b', 'c')
