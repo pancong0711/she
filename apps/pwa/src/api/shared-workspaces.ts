@@ -7,6 +7,7 @@ import type {
   SharedWorkspaceFileView,
   SharedWorkspacePolicyDetachRequest,
   SharedWorkspaceView,
+  SharedTopologyView,
   SyncTeamSharedFoldersRequest,
   TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
@@ -144,4 +145,8 @@ export async function uploadSharedWorkspaceFile(
   }
   invalidateQueries()
   return payload.value
+}
+
+export async function loadSharedTopology(signal?: AbortSignal): Promise<SharedTopologyView> {
+  return await getResult<SharedTopologyView>('/v1/shared-topology', signal)
 }

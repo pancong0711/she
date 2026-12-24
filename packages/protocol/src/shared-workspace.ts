@@ -119,3 +119,90 @@ export interface SharedWorkspaceDeletionView {
   readonly deletable: boolean
   readonly blockers: readonly SharedWorkspaceDeletionBlockerView[]
 }
+
+/** Derived Team/membership view for the shared-folder topology graph. */
+export interface SharedTopologyTeamView {
+  readonly teamId: string
+  readonly name: string
+  readonly coordinatorAgentId?: string
+  readonly memberAgentIds: readonly string[]
+}
+
+export interface SharedTopologyRoleView {
+  readonly teamId: string
+  readonly role: 'coordinator' | 'worker'
+}
+
+export interface SharedTopologyPersonalFolderView {
+  readonly resourceId: string
+  readonly name: string
+  readonly mountPath: string
+  /** System-created per-Agent folder, not a manually created shared workspace. */
+  readonly source: 'system-auto'
+  readonly mounted: boolean
+  readonly readOnly: boolean
+}
+
+export interface SharedTopologyAgentNodeView {
+  readonly agentId: string
+  readonly displayName: string
+  readonly sandboxName?: string
+  readonly enabled: boolean
+  readonly health: 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+  readonly rolesByTeam: readonly SharedTopologyRoleView[]
+  readonly personalFolder?: SharedTopologyPersonalFolderView
+}
+
+export interface SharedTopologyWorkspaceBindingView {
+  readonly agentId: string
+  readonly sandboxName: string
+  readonly mode: SharedWorkspaceMountMode
+  readonly sandboxStatus: SandboxStatus
+  readonly pendingRecreate: boolean
+}
+
+export interface SharedTopologyWorkspaceNodeView {
+  readonly resourceId: string
+  readonly name: string
+  readonly ownerAgentId?: string
+  readonly mountPath: string
+  readonly source: 'manual'
+  readonly expiresAt?: number
+  readonly bindings: readonly SharedTopologyWorkspaceBindingView[]
+}
+
+export type SharedTopologyNodeRef =
+  | { readonly kind: 'agent'; readonly id: string }
+  | { readonly kind: 'personal-folder'; readonly id: string }
+  | { readonly kind: 'workspace'; readonly id: string }
+
+export type SharedTopologyEdgeKind =
+  | 'personal-folder-owner'
+  | 'team-star'
+  | 'workspace-mount'
+  | 'cross-team-coordinator'
+
+export interface SharedTopologyEdgeView {
+  readonly edgeId: string
+  readonly kind: SharedTopologyEdgeKind
+  readonly source: SharedTopologyNodeRef
+  readonly target: SharedTopologyNodeRef
+  readonly mode: SharedWorkspaceMountMode
+  /** Derived edges cannot be edited directly; users change the source relationship. */
+  readonly editable: boolean
+  readonly derived: boolean
+  readonly teamId?: string
+  readonly status: 'applied' | 'drift'
+  readonly statusReason?: string
+}
+
+/** Read-only projection of shared-folder topology; never a second source of truth. */
+export interface SharedTopologyView {
+  readonly schema: 1
+  readonly generatedAt: number
+  readonly teams: readonly SharedTopologyTeamView[]
+  readonly agents: readonly SharedTopologyAgentNodeView[]
+  readonly workspaces: readonly SharedTopologyWorkspaceNodeView[]
+  readonly edges: readonly SharedTopologyEdgeView[]
+  readonly warnings: readonly string[]
+}

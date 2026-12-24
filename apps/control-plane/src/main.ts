@@ -101,6 +101,7 @@ import { SandboxBatchLifecycleService } from './sandbox-batch-lifecycle-service.
 import { SandboxSettingsService } from './sandbox-settings-service.js'
 import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
+import { SharedTopologyService } from './shared-topology-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
 import { TopicMigrationDryRunService } from './topic-migration-dry-run-service.js'
 import { createWorkspaceRuntime } from './workspace-runtime.js'
@@ -2496,6 +2497,13 @@ async function main(): Promise<void> {
     groups: store.agentGroups,
     getAgent: agentId => agentRuntime.get(agentId),
   })
+  const sharedTopologyService = new SharedTopologyService({
+    groups: store.agentGroups,
+    listAgents: async () => await agentRuntime.list(),
+    listSharedWorkspaces: async () => await sharedWorkspaceService.list(),
+    listSandboxes: async () => await brokerClient.list(),
+    clock,
+  })
   const sandboxBatchLifecycleService = new SandboxBatchLifecycleService({
     broker: brokerClient,
     groups: store.agentGroups,
@@ -3290,6 +3298,9 @@ async function main(): Promise<void> {
       create: (input: Parameters<UserAgentGrantService['create']>[0]) => userAgentGrantService.create(input, localActorId),
       update: (grantId: string, input: Parameters<UserAgentGrantService['update']>[1]) => userAgentGrantService.update(grantId, input),
       revoke: (grantId: string, input: { readonly reason?: string }) => userAgentGrantService.revoke(grantId, localActorId, input.reason),
+    },
+    sharedTopology: {
+      get: () => sharedTopologyService.get(),
     },
     sharedWorkspaces: {
       list: () => sharedWorkspaceService.list(),
