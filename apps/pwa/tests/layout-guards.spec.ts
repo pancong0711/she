@@ -110,6 +110,7 @@ describe('PWA layout guards', () => {
     const tasks = readFileSync(join(SRC, 'pages/TasksPage.vue'), 'utf8')
     expect(tasks).toContain('createLivePoller')
     expect(tasks).toContain('TASK_PAGE_SIZE = 50')
+    expect(tasks).toContain('invalidateQueries()')
     expect(tasks).not.toContain('setInterval(')
     const gateway = readFileSync(join(SRC, 'components/GatewayPanel.vue'), 'utf8')
     expect(gateway).toContain('createLivePoller')

@@ -12,6 +12,7 @@ export {
   brokerBase,
   getCompanionUrl,
   getPairingToken,
+  invalidateQueries,
   isLocalOrigin,
   setCompanionUrl,
   setPairingToken,

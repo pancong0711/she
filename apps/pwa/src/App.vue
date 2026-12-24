@@ -47,6 +47,7 @@ import {
   REPO_URL,
   checkCoreUpdate,
   getCompanionUrl,
+  invalidateQueries,
   isLocalOrigin,
   loadAgentRegistry,
   loadCompanionHealth,
@@ -196,6 +197,7 @@ function syncPagePollers(tab: Tab, refreshImmediately: boolean): void {
 
 async function refresh(): Promise<void> {
   loading.value = true
+  invalidateQueries()
   const wantsSnapshot = active.value === 'dashboard'
   const wantsReferences = active.value === 'dashboard' || active.value === 'schedules'
   const [healthResult, snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, agentRegistryResult] = await Promise.allSettled([

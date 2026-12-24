@@ -13,6 +13,7 @@ import {
   loadUserAgentGrants,
   checkFeishu4dshConnectorLatest,
   installFeishu4dshConnector,
+  invalidateQueries,
   restartConnector,
   saveConnectorEnv,
   saveConnectors,
@@ -201,6 +202,7 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 
 async function refresh(): Promise<void> {
   loading.value = true
+  invalidateQueries()
   const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),

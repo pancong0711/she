@@ -8,6 +8,7 @@ import {
   loadAgentRegistry,
   loadAgentWork,
   loadAgentRuntime,
+  invalidateQueries,
   loadGatewayHealth,
   refreshAgentHealth,
   updateAgentRegistration,
@@ -44,6 +45,7 @@ const enabledRegistry = computed(() => registry.value.filter(agent => agent.enab
 
 async function refresh(): Promise<void> {
   busy.value = 'refresh'
+  invalidateQueries()
   const [healthResult, runtimeResult, registryResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRuntime(),

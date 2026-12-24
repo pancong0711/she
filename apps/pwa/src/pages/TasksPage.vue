@@ -8,6 +8,7 @@ import {
   loadCommunications,
   loadRuntimeActivity,
   loadTaskDetail,
+  invalidateQueries,
   loadTasks,
   retryTaskRequest,
   subscribeGatewayEvents,
@@ -85,8 +86,13 @@ function canRetry(status: string): boolean {
 }
 
 async function refresh(silent = false, signal?: AbortSignal): Promise<void> {
-  if (!silent) loading.value = true
-  if (!silent) error.value = ''
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+    // A user-triggered refresh or post-mutation reload must bypass the
+    // short-lived read cache; background polls still benefit from it.
+    invalidateQueries()
+  }
   try {
     // The task endpoint itself proves control-plane reachability; avoid a
     // second health request on every Tasks page poll.
@@ -187,6 +193,9 @@ function scheduleEventRefresh(): void {
   if (document.visibilityState === 'hidden' || eventRefreshTimer !== undefined) return
   eventRefreshTimer = setTimeout(() => {
     eventRefreshTimer = undefined
+    // SSE is the source of truth for incremental updates; invalidate the
+    // read cache so the coalesced refresh observes the new task state.
+    invalidateQueries()
     void refresh(true)
   }, 300)
 }

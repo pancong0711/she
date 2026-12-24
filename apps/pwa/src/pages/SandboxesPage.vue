@@ -37,6 +37,7 @@ import {
   loadSandboxes,
   loadSandboxStats,
   loadWorkspaces,
+  invalidateQueries,
   pullSandboxImage,
   recordSandboxAgentInstall,
   applySandboxSettings,
@@ -553,6 +554,7 @@ CMD ["sleep", "infinity"]
 
 async function refresh(): Promise<void> {
   refreshing.value = true
+  invalidateQueries()
   try {
     const result = await loadSandboxes()
     brokerHealth.value = result.health
