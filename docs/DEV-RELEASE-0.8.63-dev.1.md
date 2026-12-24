@@ -4,7 +4,7 @@
 > Companion: `0.8.63-dev.1`
 > Core: `0.4.60-dev.1`
 > 主题：A2A 消息指针化、Task 报告前缀与 Team 星型共享空间
-> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke（Windows + macOS）/ Pages workflow 均通过。
 
 ## 发布内容
 
@@ -120,7 +120,12 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待本地构建、在线发布与复核。
+- 本地构建与校验完成：core/companion bundle smoke、companion bundle verify、PWA build、`pnpm typecheck`、`pnpm test`（234 files / 1359 tests）、notices、security 与 release hygiene（1516 files）通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.63-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.63-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.60-dev.1` / `0.8.63-dev.1`（buildId `20261224091407`，source commit `479c963`），在线 core/companion bundle 与 launcher SHA-256 及 bytes 均与下方校验值一致；
+- GitHub Release fallback URL 已复核 core/companion manifest、bundle 与 launcher 的 SHA-256/bytes，并与 Pages dev 在线产物逐字节一致；
+- GitHub Actions：发布提交 `0cfd3e6` 的 CI run `51480734786` 与 Pages run `51480734827` success；Platform Smoke run `51480734887`（`windows-latest` + `macos-latest`）首轮 `macos-latest` 排队后被取消，重跑失败 job 后成功；
+- 本次发布已完成去敏检查：tracked + generated release hygiene（1516 files）通过；发布说明与两个解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
