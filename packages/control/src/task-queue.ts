@@ -83,7 +83,7 @@ export interface TaskQueueRecoveredLease {
   readonly lease: TaskLease
   readonly task: Task | undefined
   readonly topic: Topic | undefined
-  readonly reason: 'lease_expired' | 'task_missing' | 'task_not_active'
+  readonly reason: 'lease_expired' | 'worker_restarted' | 'task_missing' | 'task_not_active'
 }
 
 export interface TaskQueueDeps extends TaskServiceDeps {
@@ -309,10 +309,25 @@ export class TaskQueue {
    * Deliberately never silently re-dispatches tasks with possible side effects.
    */
   async recoverExpiredLeases(at = this.deps.clock.now()): Promise<readonly TaskQueueRecoveredLease[]> {
+    return await this.recoverLeases(await this.deps.leases.listExpired(at), 'lease_expired')
+  }
+
+  /**
+   * Startup recovery: this process has no in-flight turns yet, so every
+   * persisted lease belongs to a previous process incarnation. Recover them
+   * immediately instead of waiting for the lease TTL to expire.
+   */
+  async recoverOrphanedLeases(): Promise<readonly TaskQueueRecoveredLease[]> {
+    return await this.recoverLeases(
+      await this.deps.leases.listExpired(Number.MAX_SAFE_INTEGER),
+      'worker_restarted',
+    )
+  }
+
+  private async recoverLeases(leases: readonly TaskLease[], reason: 'lease_expired' | 'worker_restarted'): Promise<readonly TaskQueueRecoveredLease[]> {
     return await this.atomic(async () => {
-      const expired = await this.deps.leases.listExpired(at)
       const recovered: TaskQueueRecoveredLease[] = []
-      for (const lease of expired) {
+      for (const lease of leases) {
         const currentLease = await this.deps.leases.get(lease.id)
         if (currentLease === undefined) continue
         const task = await this.deps.tasks.get(currentLease.taskId)
@@ -331,10 +346,12 @@ export class TaskQueue {
           })
           continue
         }
-        const result = await this.taskService.transitionTask(task, 'needs_attention', 'lease_expired', {
+        const result = await this.taskService.transitionTask(task, 'needs_attention', reason, {
           error: {
-            code: 'lease_expired',
-            message: `task lease ${currentLease.id} expired`,
+            code: reason,
+            message: reason === 'worker_restarted'
+              ? `task lease ${currentLease.id} orphaned by a worker restart`
+              : `task lease ${currentLease.id} expired`,
             retryable: true,
           },
         })
@@ -345,7 +362,7 @@ export class TaskQueue {
           topic: result.topic ?? (result.task.topicId === undefined
             ? undefined
             : await this.deps.topics.get(result.task.topicId)),
-          reason: 'lease_expired',
+          reason,
         })
       }
       return recovered

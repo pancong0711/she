@@ -158,6 +158,51 @@ describe('TaskWaitService', () => {
     expect(await ctx.service.isSessionOccupied('session-occupied')).toBe(false)
   })
 
+  it('resolves a waiting_reply parent when a child task.report arrives', async () => {
+    const ctx = await setup()
+    const child = await ctx.commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'child writes report',
+      agentId: 'worker-1',
+      parentTaskId: ctx.taskId,
+    })
+    await ctx.service.beginReply({ taskId: ctx.taskId, messageId: 'comm-parent-request', threadId: 'thread-parent' })
+    await ctx.commands.transitionTask(ctx.taskId, 'waiting_reply', 'awaiting_reply')
+
+    const resolved = await ctx.service.resolveReplyForTaskReport({
+      childTaskId: child.task.id,
+      summary: '[task child-1 · child writes report]\nstatus: completed',
+      senderAgentId: 'worker-1',
+      messageId: 'comm-report-1',
+    })
+    expect(resolved).toMatchObject({ status: 'resolved', reason: 'task_report_received' })
+    expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'ready' })
+    const resume = await ctx.service.resumePromptForTask(ctx.taskId)
+    expect(resume).toContain(child.task.id)
+    expect(resume).toContain('status: completed')
+    expect(await ctx.service.isSessionOccupied('session-occupied')).toBe(false)
+  })
+
+  it('does not settle a pending reply wait while the parent turn is still running', async () => {
+    const ctx = await setup()
+    const child = await ctx.commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'child work',
+      agentId: 'worker-1',
+      parentTaskId: ctx.taskId,
+    })
+    const wait = await ctx.service.beginReply({ taskId: ctx.taskId, messageId: 'comm-still-running' })
+    expect(wait?.status).toBe('active')
+    const resolved = await ctx.service.resolveReplyForTaskReport({
+      childTaskId: child.task.id,
+      summary: 'child finished',
+      senderAgentId: 'worker-1',
+    })
+    expect(resolved).toBeUndefined()
+    expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'running' })
+    expect(await ctx.waits.findActiveByRef('reply', 'comm-still-running')).toBeDefined()
+  })
+
   it('expires overdue reply waits into needs_attention and records the timeout', async () => {
     const ctx = await setup()
     await ctx.service.beginReply({ taskId: ctx.taskId, messageId: 'comm-expire', deadlineAt: 1_100 })

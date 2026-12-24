@@ -47,6 +47,7 @@ export function topicTaskView(task: Task): GatewayTaskSnapshot {
     ...(task.attachments.length === 0 ? {} : { attachments: task.attachments }),
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
     ...(task.agentId === undefined ? {} : { agentId: task.agentId }),
+    ...(task.resultPath === undefined ? {} : { resultPath: task.resultPath }),
     ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),
     ...(task.scheduleId === undefined ? {} : { scheduleId: task.scheduleId }),
     ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),

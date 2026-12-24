@@ -44,6 +44,8 @@ export class TaskServiceError extends Error {
 }
 
 export interface SubmitTaskInput {
+  /** Host-only preallocated task id; public callers never set this. */
+  readonly taskId?: string
   /** Optional Topic label. Omitted for Workspace/Team/Session scoped tasks. */
   readonly topicId?: string
   /** Hard project/file scope. */
@@ -184,7 +186,13 @@ export class TaskService {
     const resolvedWorkspaceId = input.workspaceId?.trim() || parentTask?.workspaceId
     const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent
       ?? parentTask?.workspaceWriteIntent
-    const taskId = this.deps.ids.next('task')
+    const explicitTaskId = input.taskId?.trim()
+    if (explicitTaskId !== undefined && explicitTaskId !== '') {
+      if (await this.deps.tasks.get(explicitTaskId) !== undefined) {
+        throw new TaskServiceError('conflict', `task id already exists: ${explicitTaskId}`)
+      }
+    }
+    const taskId = explicitTaskId !== undefined && explicitTaskId !== '' ? explicitTaskId : this.deps.ids.next('task')
     const resolvedRootTaskId = input.rootTaskId?.trim()
       || parentTask?.rootTaskId
       || parentTask?.id

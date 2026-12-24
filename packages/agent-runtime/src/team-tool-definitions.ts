@@ -159,7 +159,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session. Write the requirements brief and input files under your own shared folder first, then pass only task title plus briefPath/inputPaths/resultPath under /shared/...; never paste the Coordinator session history, file contents, logs or base64 into the request. The Worker reads the files directly and writes result.md into its own shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path).',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates a new child task id and Team session. Write the requirements brief and input files under your own shared folder first, then pass title plus briefPath/inputPaths under /shared/...; omit resultPath so SHE generates and validates the child Worker path. Never reuse your own task id as the Worker folder, and never paste session history, file contents, logs or base64 into the request. The Worker writes result.md into its own writable shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -173,7 +173,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
           items: { type: 'string' },
           description: 'Shared-folder paths (/shared/...) of required input files/directories.',
         },
-        resultPath: { type: 'string', description: 'Optional shared-folder path (/shared/...) where the Worker should write result.md.' },
+        resultPath: { type: 'string', description: 'Optional override only when the path is inside the target Worker own writable /shared mount. Omit to let SHE generate and persist the default child-task path.' },
         request: { type: 'string', description: 'Optional short note (backward-compatible). Do not use for long requirements or session history.' },
         sharedWorkspaces: {
           type: 'array',

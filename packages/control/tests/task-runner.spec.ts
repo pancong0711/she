@@ -38,7 +38,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required' | 'permission-request'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required' | 'permission-request' | 'stall'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -54,6 +54,7 @@ class FakeAgent implements AgentAdapter {
   readonly resumedSpecs: Array<Parameters<AgentAdapter['resumeSession']>[1]> = []
   readonly prompts: string[] = []
   readonly promptRequests: AgentPromptRequest[] = []
+  readonly cancelReasons: string[] = []
 
   constructor(
     private readonly clock: FixedClock,
@@ -121,6 +122,10 @@ class FakeAgent implements AgentAdapter {
         },
       }
     }
+    if (this.behavior === 'stall') {
+      await new Promise<void>(() => {})
+      return
+    }
     if (this.behavior === 'input-required') {
       yield {
         eventId: 'event-2',
@@ -159,7 +164,7 @@ class FakeAgent implements AgentAdapter {
     }
   }
 
-  async cancel(_sessionId: string): Promise<void> {}
+  async cancel(_sessionId: string, reason?: string): Promise<void> { this.cancelReasons.push(reason ?? '') }
 
   async status(sessionId: string): Promise<AgentSessionStatus> {
     return { sessionId, state: 'idle' }
@@ -186,6 +191,9 @@ function createHarness(
     readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
     readonly activeWaitForTask?: import('@she/control').TaskRunnerDeps['activeWaitForTask']
     readonly reportPointerForTask?: import('@she/control').TaskRunnerDeps['reportPointerForTask']
+    readonly turnTimeoutMs?: number
+    readonly noEventTimeoutMs?: number
+    readonly cancelTask?: import('@she/control').TaskRunnerDeps['cancelTask']
   } = {},
 ) {
   const clock = new FixedClock(1_000)
@@ -242,6 +250,9 @@ function createHarness(
       ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
       ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
       ...(options.reportPointerForTask === undefined ? {} : { reportPointerForTask: options.reportPointerForTask }),
+      ...(options.turnTimeoutMs === undefined ? {} : { turnTimeoutMs: options.turnTimeoutMs }),
+      ...(options.noEventTimeoutMs === undefined ? {} : { noEventTimeoutMs: options.noEventTimeoutMs }),
+      ...(options.cancelTask === undefined ? {} : { cancelTask: options.cancelTask }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -779,6 +790,45 @@ describe('TaskRunner', () => {
       payload: { type: 'task-report', reportKind: 'input-required', summary: `[task ${submitted.task.id} · needs help]\nneed the API key location from the secretary` },
     })
     expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
+  })
+
+  it('fails a stalled turn via the no-event watchdog and cancels the runtime', async () => {
+    const cancelCalls: string[] = []
+    const { service, runner, tasks, agent } = createHarness('stall', undefined, undefined, undefined, undefined, {
+      noEventTimeoutMs: 25,
+      turnTimeoutMs: 500,
+      cancelTask: (taskId, reason) => { cancelCalls.push(`${taskId}:${reason}`) },
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1', request: 'stalled task', agentId: 'fake',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('failed')
+    expect(await tasks.get(submitted.task.id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'runtime_stalled' },
+    })
+    expect(cancelCalls).toEqual([`${submitted.task.id}:runtime_stalled`])
+    expect(agent.cancelReasons).toContain('runtime_stalled')
+  })
+
+  it('fails a long-running turn via the hard turn timeout', async () => {
+    const cancelCalls: string[] = []
+    const { service, runner, tasks } = createHarness('stall', undefined, undefined, undefined, undefined, {
+      noEventTimeoutMs: 1_000,
+      turnTimeoutMs: 25,
+      cancelTask: (taskId, reason) => { cancelCalls.push(`${taskId}:${reason}`) },
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1', request: 'too long task', agentId: 'fake',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('failed')
+    expect(await tasks.get(submitted.task.id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'turn_timeout' },
+    })
+    expect(cancelCalls).toEqual([`${submitted.task.id}:turn_timeout`])
   })
 
   it('returns undefined when the queue is empty', async () => {

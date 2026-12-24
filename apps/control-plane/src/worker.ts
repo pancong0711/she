@@ -116,6 +116,14 @@ export class TaskWorker {
     this.updatedAt = Date.now()
   }
 
+  async recoverExpiredLeases(at?: number): Promise<readonly import('@she/control').TaskQueueRecoveredLease[]> {
+    return await this.runner.recoverExpiredLeases(at)
+  }
+
+  async recoverOrphanedLeases(): Promise<readonly import('@she/control').TaskQueueRecoveredLease[]> {
+    return await this.runner.recoverOrphanedLeases()
+  }
+
   status(): GatewayWorkerHealth {
     return {
       enabled: true,

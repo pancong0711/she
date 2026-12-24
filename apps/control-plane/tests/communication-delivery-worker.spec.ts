@@ -24,6 +24,8 @@ class FakeAgent implements AgentAdapter {
   readonly resumedSpecs: Array<Parameters<AgentAdapter['resumeSession']>[1]> = []
   readonly created: AgentSessionSpec[] = []
   readonly disposed: string[] = []
+  readonly cancelReasons: string[] = []
+  stall = false
 
   async health(): Promise<AgentHealth> { return { adapterId: 'fake', ok: true, checkedAt: 1 } }
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
@@ -38,9 +40,13 @@ class FakeAgent implements AgentAdapter {
   async *prompt(input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
     this.prompts.push(input)
     yield { eventId: 'e1', sessionId: input.sessionId, sequence: 1, emittedAt: 1, event: { kind: 'text-delta', text: 'acknowledged' } }
+    if (this.stall) {
+      await new Promise<void>(() => {})
+      return
+    }
     yield { eventId: 'e2', sessionId: input.sessionId, sequence: 2, emittedAt: 2, event: { kind: 'turn-end', reason: 'completed' } }
   }
-  async cancel(): Promise<void> {}
+  async cancel(_sessionId: string, reason?: string): Promise<void> { this.cancelReasons.push(reason ?? '') }
   async status(sessionId: string): Promise<AgentSessionStatus> { return { sessionId, state: 'idle' } }
   async dispose(sessionId: string): Promise<void> { this.disposed.push(sessionId) }
 }
@@ -224,6 +230,80 @@ describe('CommunicationDeliveryWorker', () => {
         expect(await communications.get('comm-blocked')).toMatchObject({ state: 'acked' })
       })
       expect(agent.prompts).toHaveLength(1)
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('consumes a task.report as the wake-up event when a reply wait blocks the recipient session', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-blocked-report', { attempt: 0 }))
+    const resolvedReports: string[] = []
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => { await fn() },
+      isSessionBlocked: async () => true,
+      resolveBlockedTaskReport: async item => {
+        resolvedReports.push(item.id)
+        return true
+      },
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('comm-blocked-report')).toMatchObject({ state: 'acked' })
+      })
+      expect(resolvedReports).toEqual(['comm-blocked-report'])
+      expect(agent.prompts).toHaveLength(0)
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('releases a stalled mailbox turn via the watchdog and records the timeout', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    agent.stall = true
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-stalled', { attempt: 0 }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => { await fn() },
+      turnTimeoutMs: 25,
+      noEventTimeoutMs: 1_000,
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        const current = await communications.get('comm-stalled')
+        expect(current?.state).toBe('dead-letter')
+        expect(current?.lastError).toContain('turn_timeout')
+      })
+      expect(agent.cancelReasons).toContain('turn_timeout')
+      expect(agent.prompts.length).toBe(3)
+      expect((await sessions.get('she-session-1'))?.state).toBe('failed')
     } finally {
       await worker.stop()
     }

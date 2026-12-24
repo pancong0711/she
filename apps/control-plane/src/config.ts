@@ -48,6 +48,12 @@ export interface ControlPlaneConfig {
   readonly workerConcurrency: number
   /** Serialize active non-read-only tasks that share a WorkspaceId. */
   readonly workerWorkspaceWriteLock: boolean
+  /** Poll interval for expired task-lease recovery; 0 disables the sweep. */
+  readonly workerRecoveryIntervalMs: number
+  /** Hard per-turn timeout for task execution; 0 disables. */
+  readonly taskTurnTimeoutMs: number
+  /** No-event watchdog for task execution; 0 disables. */
+  readonly taskNoEventTimeoutMs: number
   /** Loopback companion HTTP API used only for owner-triggered SHE updates. */
   readonly companionApiUrl?: string
   readonly agentDefaultConcurrency: number
@@ -135,6 +141,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
   const workerWorkspaceWriteLock = env.SHE_QUEUE_WORKSPACE_LOCK !== '0'
+  const workerRecoveryIntervalMs = Number(env.SHE_WORKER_RECOVERY_POLL_MS ?? 60_000)
+  const taskTurnTimeoutMs = Number(env.SHE_TASK_TURN_TIMEOUT_MS ?? 30 * 60_000)
+  const taskNoEventTimeoutMs = Number(env.SHE_TASK_NO_EVENT_TIMEOUT_MS ?? 10 * 60_000)
   const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
   const agentMaxQueuedTasks = Number(env.SHE_AGENT_MAX_QUEUED_TASKS ?? 5)
   const agentMaxWaitingTasks = Number(env.SHE_AGENT_MAX_WAITING_TASKS ?? 50)
@@ -195,6 +204,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
     workerWorkspaceWriteLock,
+    workerRecoveryIntervalMs: Number.isInteger(workerRecoveryIntervalMs) && workerRecoveryIntervalMs >= 0 ? workerRecoveryIntervalMs : 60_000,
+    taskTurnTimeoutMs: Number.isFinite(taskTurnTimeoutMs) && taskTurnTimeoutMs >= 0 ? Math.floor(taskTurnTimeoutMs) : 30 * 60_000,
+    taskNoEventTimeoutMs: Number.isFinite(taskNoEventTimeoutMs) && taskNoEventTimeoutMs >= 0 ? Math.floor(taskNoEventTimeoutMs) : 10 * 60_000,
     ...(env.SHE_COMPANION_API_URL?.trim() ? { companionApiUrl: env.SHE_COMPANION_API_URL.trim().replace(/\/+$/, '') } : {}),
     agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
       ? Math.min(agentDefaultConcurrency, 64)

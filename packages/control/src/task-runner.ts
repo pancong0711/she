@@ -69,6 +69,12 @@ export interface TaskRunnerDeps extends TaskServiceDeps {
   readonly agentRuns?: AgentRunRepository
   /** Optional per-task abort signal, used by control-plane cancellation. */
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
+  /** Optional abort callback used when the turn watchdog expires. */
+  readonly cancelTask?: (taskId: string, reason: string) => void
+  /** Hard cap for one agent turn (0/undefined disables). */
+  readonly turnTimeoutMs?: number
+  /** Cap on time between agent events (0/undefined disables). */
+  readonly noEventTimeoutMs?: number
   /** Durable Communication Log; task reports are appended here when present. */
   readonly communications?: CommunicationRepository
   /** Optional per-agent + per-AgentSession serialization shared with inbox delivery. */
@@ -164,6 +170,22 @@ function sheErrorToDomainError(error: { readonly code: string; readonly message:
   return { code: error.code, message: error.message, retryable: error.retryable }
 }
 
+type TaskWatchdogCode = 'turn_timeout' | 'runtime_stalled'
+
+class TaskWatchdogError extends Error {
+  readonly code: TaskWatchdogCode
+
+  constructor(code: TaskWatchdogCode, message: string) {
+    super(message)
+    this.name = 'TaskWatchdogError'
+    this.code = code
+  }
+}
+
+function positiveTimeoutMs(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
 /**
  * Human- and machine-readable task identity prefix. Task reports are shown in
  * shared app dialogs alongside unrelated conversations, so every report must
@@ -222,6 +244,16 @@ export class TaskRunner {
 
   private async atomic<T>(fn: () => Promise<T>): Promise<T> {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
+  /** Recovery entry used by the control-plane startup and periodic sweeps. */
+  async recoverExpiredLeases(at?: number): Promise<readonly import('./task-queue.js').TaskQueueRecoveredLease[]> {
+    return await this.taskQueue.recoverExpiredLeases(at)
+  }
+
+  /** Startup-only recovery for leases left by a previous process incarnation. */
+  async recoverOrphanedLeases(): Promise<readonly import('./task-queue.js').TaskQueueRecoveredLease[]> {
+    return await this.taskQueue.recoverOrphanedLeases()
   }
 
   /**
@@ -901,6 +933,14 @@ export class TaskRunner {
       cancelSent = true
       void agent.cancel(session.sessionId, reason).catch(() => undefined)
     }
+    const requestWatchdogCancel = (code: TaskWatchdogCode): void => {
+      this.deps.cancelTask?.(task.id, code)
+      requestCancel(code)
+    }
+    const turnTimeoutMs = positiveTimeoutMs(this.deps.turnTimeoutMs)
+    const noEventTimeoutMs = positiveTimeoutMs(this.deps.noEventTimeoutMs)
+    const startedAtMs = Date.now()
+    let lastEventAtMs = startedAtMs
     const onAbort = (): void => { requestCancel('task cancelled') }
     if (signal?.aborted === true) onAbort()
     else signal?.addEventListener('abort', onAbort, { once: true })
@@ -915,17 +955,28 @@ export class TaskRunner {
       ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
       agentSessionId: sheSessionId,
     }
+    const iterator = agent.prompt({
+      promptId: task.id,
+      sessionId: session.sessionId,
+      text: requestText,
+      ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+      idempotencyKey: task.id,
+      ...(model === undefined ? {} : { model }),
+      ...(signal === undefined ? {} : { signal }),
+      metadata,
+    })[Symbol.asyncIterator]()
     try {
-      for await (const envelope of agent.prompt({
-        promptId: task.id,
-        sessionId: session.sessionId,
-        text: requestText,
-        ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
-        idempotencyKey: task.id,
-        ...(model === undefined ? {} : { model }),
-        ...(signal === undefined ? {} : { signal }),
-        metadata,
-      })) {
+      while (true) {
+        const next = await this.nextPromptEvent(iterator, {
+          turnTimeoutMs,
+          noEventTimeoutMs,
+          startedAtMs,
+          lastEventAtMs,
+          requestWatchdogCancel,
+        })
+        if (next.done === true) break
+        lastEventAtMs = Date.now()
+        const envelope = next.value
         events.push(envelope)
         if (
           envelope.event.kind === 'text-delta'
@@ -981,11 +1032,86 @@ export class TaskRunner {
         }
       }
     } catch (error) {
-      failure = toDomainError(error)
+      if (error instanceof TaskWatchdogError) {
+        failure = { code: error.code, message: error.message, retryable: true }
+      } else {
+        failure = toDomainError(error)
+      }
     } finally {
       signal?.removeEventListener('abort', onAbort)
+      // Best-effort cleanup; a watchdog cancellation is expected to make the
+      // runtime iterator settle, but must never block the task settlement.
+      void iterator.return?.().catch(() => undefined)
     }
     return { events, outputEventIds, failure, turnEnd, report }
+  }
+
+  private async nextPromptEvent(
+    iterator: AsyncIterator<AgentEventEnvelope>,
+    timing: {
+      readonly turnTimeoutMs: number | undefined
+      readonly noEventTimeoutMs: number | undefined
+      readonly startedAtMs: number
+      readonly lastEventAtMs: number
+      readonly requestWatchdogCancel: (code: TaskWatchdogCode) => void
+    },
+  ): Promise<IteratorResult<AgentEventEnvelope>> {
+    const now = Date.now()
+    const turnRemaining = timing.turnTimeoutMs === undefined
+      ? undefined
+      : timing.turnTimeoutMs - (now - timing.startedAtMs)
+    const idleRemaining = timing.noEventTimeoutMs === undefined
+      ? undefined
+      : timing.noEventTimeoutMs - (now - timing.lastEventAtMs)
+    const remaining = [turnRemaining, idleRemaining]
+      .filter((value): value is number => value !== undefined)
+    if (remaining.some(value => value <= 0)) {
+      const code: TaskWatchdogCode = turnRemaining !== undefined && turnRemaining <= 0
+        ? 'turn_timeout'
+        : 'runtime_stalled'
+      timing.requestWatchdogCancel(code)
+      throw new TaskWatchdogError(
+        code,
+        code === 'turn_timeout'
+          ? `agent turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
+          : `agent produced no events for ${String(timing.noEventTimeoutMs)}ms`,
+      )
+    }
+    const waitMs = remaining.length === 0 ? undefined : Math.min(...remaining)
+    return await new Promise<IteratorResult<AgentEventEnvelope>>((resolvePromise, rejectPromise) => {
+      let settled = false
+      const timer = waitMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            if (settled) return
+            settled = true
+            const code: TaskWatchdogCode = turnRemaining !== undefined
+              && (idleRemaining === undefined || turnRemaining <= idleRemaining)
+              ? 'turn_timeout'
+              : 'runtime_stalled'
+            timing.requestWatchdogCancel(code)
+            rejectPromise(new TaskWatchdogError(
+              code,
+              code === 'turn_timeout'
+                ? `agent turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
+                : `agent produced no events for ${String(timing.noEventTimeoutMs)}ms`,
+            ))
+          }, Math.max(1, waitMs ?? 1))
+      iterator.next().then(
+        result => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          resolvePromise(result)
+        },
+        error => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          rejectPromise(error)
+        },
+      )
+    })
   }
 
   private async settleFailure(

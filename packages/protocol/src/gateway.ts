@@ -578,6 +578,8 @@ export interface GatewayTaskSnapshot {
   readonly attachments?: readonly AttachmentRef[]
   readonly agentSessionId?: string
   readonly agentId?: string
+  /** Host-owned shared-folder result path for delegated tasks. */
+  readonly resultPath?: string
   readonly sandboxName?: string
   readonly scheduleId?: string
   readonly parentTaskId?: string

@@ -27,6 +27,7 @@ import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { TeamToolService, type TeamToolSharedWorkspaceAccess } from '../src/team-tool-service.js'
 import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
+import { personalSharedMountPath, personalTaskDirAtMountPath } from '../src/agent-shared-folder-service.js'
 
 const secretary: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -702,6 +703,11 @@ describe('TeamToolService', () => {
 
   it('accepts pointer-only delegation with task title and shared-folder paths', async () => {
     const { service, tasks, communications } = await setup()
+    const coordinatorMount = personalSharedMountPath(secretary.id)
+    const workerMount = personalSharedMountPath(workerA.id)
+    const briefPath = `${coordinatorMount}/projects/workspace-1/tasks/t1/brief.md`
+    const inputPath = `${coordinatorMount}/projects/workspace-1/tasks/t1/inputs/spec.md`
+    const explicitResultPath = `${workerMount}/projects/workspace-1/tasks/t1/result.md`
     const delegated = await service.execute(
       'team_delegate_task',
       actor(secretary.id, 'tool-pointer-delegate', { workspaceId: 'workspace-1' }),
@@ -709,32 +715,35 @@ describe('TeamToolService', () => {
         teamId: 'team-alpha',
         workerAgentId: workerA.id,
         title: '迁移脚本',
-        briefPath: '/shared/agent-secretary-shared/projects/workspace-1/tasks/t1/brief.md',
-        inputPaths: ['/shared/agent-secretary-shared/projects/workspace-1/tasks/t1/inputs/spec.md'],
-        resultPath: '/shared/agent-worker-shared/projects/workspace-1/tasks/t1/result.md',
+        briefPath,
+        inputPaths: [inputPath],
+        resultPath: explicitResultPath,
         request: '请按 brief 执行',
       },
-    ) as { task: { taskId: string; title?: string; resultPath?: string } }
+    ) as { task: { taskId: string; title?: string; resultPath?: string }; resultPath: string; workerSharedPath: string }
     expect(await tasks.get(delegated.task.taskId)).toMatchObject({
       title: '迁移脚本',
-      resultPath: '/shared/agent-worker-shared/projects/workspace-1/tasks/t1/result.md',
+      resultPath: explicitResultPath,
     })
+    expect(delegated.resultPath).toBe(explicitResultPath)
+    expect(delegated.workerSharedPath).toBe(workerMount)
     const assignment = (await communications.list({ recipientAgentId: workerA.id, limit: 20 }))
       .find(message => message.correlation.taskId === delegated.task.taskId)
     expect(assignment?.payload.type).toBe('text')
     const text = assignment?.payload.type === 'text' ? assignment.payload.text : ''
     expect(text).toContain('[SHE delegated task]')
     expect(text).toContain('title: 迁移脚本')
-    expect(text).toContain('brief: /shared/agent-secretary-shared/projects/workspace-1/tasks/t1/brief.md')
-    expect(text).toContain('- /shared/agent-secretary-shared/projects/workspace-1/tasks/t1/inputs/spec.md')
-    expect(text).toContain('result: /shared/agent-worker-shared/projects/workspace-1/tasks/t1/result.md')
+    expect(text).toContain(`brief: ${briefPath}`)
+    expect(text).toContain(`- ${inputPath}`)
+    expect(text).toContain(`result: ${explicitResultPath}`)
     expect(text).toContain('note: 请按 brief 执行')
     // Pointer mode does not require inline request text when briefPath is set.
     const minimal = await service.execute('team_delegate_task', actor(secretary.id, 'tool-pointer-minimal'), {
       teamId: 'team-alpha',
       workerAgentId: workerA.id,
-      briefPath: '/shared/agent-secretary-shared/tasks/t2/brief.md',
-    }) as { task: { taskId: string } }
+      briefPath: `${coordinatorMount}/tasks/t2/brief.md`,
+    }) as { task: { taskId: string }; resultPath: string }
+    expect(minimal.resultPath).toBe(`${personalTaskDirAtMountPath(workerMount, minimal.task.taskId, undefined)}/result.md`)
     expect(minimal.task.taskId).toBeTruthy()
     await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-pointer-invalid'), {
       teamId: 'team-alpha',
@@ -747,6 +756,75 @@ describe('TeamToolService', () => {
       briefPath: '/shared/agent-secretary-shared/tasks/t3/brief.md',
       request: 'x'.repeat(301),
     })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('generates a child-scoped Worker resultPath and rejects cross-mount paths', async () => {
+    const { service, tasks, taskSubmission } = await setup()
+    const coordinatorMount = personalSharedMountPath(secretary.id)
+    const workerMount = personalSharedMountPath(workerA.id)
+    const parent = await taskSubmission.submit({
+      topicId: 'topic-alpha',
+      workspaceId: 'workspace-1',
+      request: 'coordinate parent task',
+      agentId: secretary.id,
+    })
+    const delegated = await service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-default-result-path', { taskId: parent.task.taskId, workspaceId: 'workspace-1' }),
+      {
+        teamId: 'team-alpha',
+        workerAgentId: workerA.id,
+        request: 'write the child result',
+      },
+    ) as {
+      taskId: string
+      resultPath: string
+      workerSharedPath: string
+      title?: string
+      parentTaskId?: string
+    }
+    expect(delegated.workerSharedPath).toBe(workerMount)
+    expect(delegated.resultPath).toBe(`${personalTaskDirAtMountPath(workerMount, delegated.taskId, 'workspace-1')}/result.md`)
+    expect(delegated.resultPath).not.toContain(parent.task.taskId)
+    expect(delegated.parentTaskId).toBe(parent.task.taskId)
+    expect(await tasks.get(delegated.taskId)).toMatchObject({
+      title: 'write the child result',
+      resultPath: delegated.resultPath,
+      parentTaskId: parent.task.taskId,
+    })
+
+    await expect(service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-coordinator-result-path'),
+      {
+        teamId: 'team-alpha',
+        workerAgentId: workerA.id,
+        request: 'bad coordinator path',
+        resultPath: `${coordinatorMount}/tasks/child/result.md`,
+      },
+    )).rejects.toMatchObject({ code: 'invalid_request' })
+
+    await expect(service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-parent-task-result-path', { taskId: parent.task.taskId }),
+      {
+        teamId: 'team-alpha',
+        workerAgentId: workerA.id,
+        request: 'bad parent task path',
+        resultPath: `${workerMount}/tasks/${parent.task.taskId}/result.md`,
+      },
+    )).rejects.toMatchObject({ code: 'invalid_request' })
+
+    await expect(service.execute(
+      'team_delegate_task',
+      actor(secretary.id, 'tool-unmounted-brief-path'),
+      {
+        teamId: 'team-alpha',
+        workerAgentId: workerA.id,
+        request: 'bad brief path',
+        briefPath: '/shared/not-my-resource/tasks/t1/brief.md',
+      },
+    )).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('inherits Workspace hard scope from the parent task or actor tool context', async () => {

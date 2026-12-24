@@ -254,6 +254,20 @@ describe('TaskQueue v2', () => {
     expect((await service.getTask(two.task.id))?.status).toBe('queued')
   })
 
+  it('recovers unexpired leases left by a previous worker process on startup', async () => {
+    const { service, queue, tasks, leases, clock } = createHarness()
+    const submitted = await service.submit({ workspaceId: 'workspace-1', request: 'orphan on restart' })
+    const claimed = await queue.claimNext({ ownerId: 'old-worker', leaseTtlMs: 60_000 })
+    expect(claimed?.lease.expiresAt).toBeGreaterThan(clock.now())
+    expect(await leases.findByTaskId(claimed!.task.id)).toBeDefined()
+
+    const recovered = await queue.recoverOrphanedLeases()
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({ reason: 'worker_restarted', task: { status: 'needs_attention' } })
+    expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
+    expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
+  })
+
   it('validates claim input and supports optional filters', async () => {
     const { service, queue } = createHarness()
     await expect(queue.claimNext({ ownerId: '  ' })).rejects.toBeInstanceOf(TaskServiceError)

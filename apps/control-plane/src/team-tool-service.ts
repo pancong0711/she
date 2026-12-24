@@ -77,6 +77,7 @@ import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
 import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 import { topicTaskView } from './topic-query-service.js'
+import { personalSharedMountPath, personalTaskDirAtMountPath } from './agent-shared-folder-service.js'
 import { pickTeamSession, stampTeamSessionGroup, teamSessionGroupId } from './team-session-scope.js'
 import { teamSessionEpochMetadata } from './team-session-rotation.js'
 import type { TeamMutationLock } from './team-mutation-lock.js'
@@ -1030,6 +1031,79 @@ export class TeamToolService {
     return { ...communicationDetailView(message), teamId }
   }
 
+  private pathInsideMount(path: string, mountPath: string): boolean {
+    const normalized = path.replace(/\/+$/, '')
+    const mount = mountPath.replace(/\/+$/, '')
+    return normalized === mount || normalized.startsWith(`${mount}/`)
+  }
+
+  /**
+   * Resolve the actual shared mounts visible to the Coordinator and Worker.
+   * The broker view is authoritative when configured; unit/legacy contexts
+   * without it fall back to the deterministic personal-folder contract.
+   */
+  private async resolveDelegationMountPlan(
+    coordinatorAgentId: string,
+    workerAgentId: string,
+  ): Promise<{
+    readonly workerMountPath: string
+    readonly workerWritableMounts: readonly string[]
+    readonly workerReadableMounts: readonly string[]
+    readonly coordinatorReadableMounts: readonly string[]
+  }> {
+    const fallbackWorkerMount = personalSharedMountPath(workerAgentId)
+    const fallbackCoordinatorMount = personalSharedMountPath(coordinatorAgentId)
+    const fallback = {
+      workerMountPath: fallbackWorkerMount,
+      workerWritableMounts: [fallbackWorkerMount],
+      workerReadableMounts: [fallbackWorkerMount, fallbackCoordinatorMount],
+      coordinatorReadableMounts: [fallbackCoordinatorMount, fallbackWorkerMount],
+    }
+    if (this.deps.sharedWorkspaces === undefined) return fallback
+    const views = await Promise.resolve(this.deps.sharedWorkspaces.list()).catch(() => undefined)
+    if (views === undefined) return fallback
+    const bindingsFor = (agentId: string) => views.flatMap(view =>
+      view.bindings
+        .filter(binding => binding.agentId === agentId)
+        .map(binding => ({ mountPath: view.mountPath, mode: binding.mode })))
+    const workerBindings = bindingsFor(workerAgentId)
+    const coordinatorBindings = bindingsFor(coordinatorAgentId)
+    if (workerBindings.length === 0 && coordinatorBindings.length === 0) return fallback
+    const workerWritableMounts = [...new Set([
+      ...workerBindings.filter(binding => binding.mode === 'rw').map(binding => binding.mountPath),
+      // The deterministic personal folder remains the canonical Worker write
+      // target even when a partial view only lists extra shared resources.
+      fallbackWorkerMount,
+    ])]
+    const workerReadableMounts = [...new Set([
+      ...workerBindings.map(binding => binding.mountPath),
+      fallbackWorkerMount,
+    ])]
+    const coordinatorReadableMounts = [...new Set([
+      ...coordinatorBindings.map(binding => binding.mountPath),
+      fallbackCoordinatorMount,
+    ])]
+    return {
+      workerMountPath: workerBindings.find(binding => binding.mode === 'rw')?.mountPath ?? fallbackWorkerMount,
+      workerWritableMounts,
+      workerReadableMounts,
+      coordinatorReadableMounts,
+    }
+  }
+
+  private assertPathUnderMounts(
+    path: string,
+    field: string,
+    mounts: readonly string[],
+    message: string,
+  ): void {
+    if (mounts.some(mount => this.pathInsideMount(path, mount))) return
+    throw new TopicManagementError(
+      'invalid_request',
+      `${field} ${message}: ${mounts.length === 0 ? '(none mounted)' : mounts.join(', ')}`,
+    )
+  }
+
   async delegateTask(actor: TeamToolActorContext, input: TeamToolDelegateTaskInput): Promise<TeamToolDelegateTaskResult> {
     if (this.deps.teamLock === undefined) return await this.delegateTaskUnlocked(actor, input)
     return await this.deps.teamLock.runExclusive(input.teamId, async () => await this.delegateTaskUnlocked(actor, input))
@@ -1055,10 +1129,6 @@ export class TeamToolService {
     const worker = await this.deps.getAgent(workerAgentId)
     if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${workerAgentId}`)
     if (worker.id === actor.agentId) throw new TopicManagementError('conflict', 'cannot delegate a task to the same agent')
-    const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, [worker.id])
-    const title = this.derivedDelegationTitle(input)
-    const requestText = this.composeDelegateRequest({ ...input, title }, resourceText)
-    this.assertTextSize(requestText)
 
     let parentTask: Task | undefined
     let delegationDepth = 1
@@ -1104,6 +1174,66 @@ export class TeamToolService {
     // never force a hidden placeholder for Workspace/Team scoped delegation.
     const inheritedTopicId = parentTask?.topicId ?? membership.group.topicId
     const inheritedWorkspaceId = parentTask?.workspaceId ?? actor.workspaceId
+
+    // C1: the host owns the Worker result path. If the caller omitted it, we
+    // preallocate the child task id so the request, task record, assignment
+    // message and Worker prompt all receive the exact same path atomically.
+    const mountPlan = await this.resolveDelegationMountPlan(actor.agentId, worker.id)
+    if (mountPlan.workerWritableMounts.length === 0) {
+      throw new TopicManagementError(
+        'conflict',
+        `target Worker ${worker.id} has no writable shared mount; run Team shared-folder sync before delegating`,
+      )
+    }
+    const preallocatedTaskId = input.resultPath === undefined ? this.deps.ids.next('task') : undefined
+    const resolvedResultPath = input.resultPath
+      ?? `${personalTaskDirAtMountPath(mountPlan.workerMountPath, preallocatedTaskId!, inheritedWorkspaceId)}/result.md`
+    if (parentTask !== undefined && resolvedResultPath.includes(`/tasks/${parentTask.id}/`)) {
+      throw new TopicManagementError(
+        'invalid_request',
+        'resultPath must use the delegated child task id; omit resultPath to let SHE generate the Worker path',
+      )
+    }
+    this.assertPathUnderMounts(
+      resolvedResultPath,
+      'resultPath',
+      mountPlan.workerWritableMounts,
+      "must be inside the target Worker's writable shared mount",
+    )
+    for (const [index, briefPath] of (input.briefPath === undefined ? [] : [input.briefPath]).entries()) {
+      this.assertPathUnderMounts(
+        briefPath,
+        index === 0 ? 'briefPath' : `briefPath[${String(index)}]`,
+        mountPlan.coordinatorReadableMounts,
+        'must be readable by the Coordinator',
+      )
+      this.assertPathUnderMounts(
+        briefPath,
+        'briefPath',
+        mountPlan.workerReadableMounts,
+        'must be readable by the target Worker',
+      )
+    }
+    for (const [index, inputPath] of (input.inputPaths ?? []).entries()) {
+      this.assertPathUnderMounts(
+        inputPath,
+        `inputPaths[${String(index)}]`,
+        mountPlan.coordinatorReadableMounts,
+        'must be readable by the Coordinator',
+      )
+      this.assertPathUnderMounts(
+        inputPath,
+        `inputPaths[${String(index)}]`,
+        mountPlan.workerReadableMounts,
+        'must be readable by the target Worker',
+      )
+    }
+
+    const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, [worker.id])
+    const title = this.derivedDelegationTitle({ ...input, resultPath: resolvedResultPath })
+    const requestText = this.composeDelegateRequest({ ...input, title, resultPath: resolvedResultPath }, resourceText)
+    this.assertTextSize(requestText)
+
     const submitted = await taskServices.taskSubmission.submit({
       ...(inheritedTopicId === undefined ? {} : { topicId: inheritedTopicId }),
       ...(inheritedWorkspaceId === undefined ? {} : { workspaceId: inheritedWorkspaceId }),
@@ -1126,7 +1256,8 @@ export class TeamToolService {
       // Callers may explicitly request workspace-root through the strictly
       // validated TeamToolDelegateTaskInput enum when root writes are needed.
       workspaceWriteIntent: input.workspaceWriteIntent ?? 'personal-shared-folder',
-      ...(input.resultPath === undefined ? {} : { resultPath: input.resultPath }),
+      resultPath: resolvedResultPath,
+      ...(preallocatedTaskId === undefined ? {} : { preallocatedTaskId }),
     })
     if (actorSession !== undefined && actorSession.agentId === actor.agentId) {
       const stamped = stampTeamSessionGroup(actorSession, membership.group.id)
@@ -1140,7 +1271,17 @@ export class TeamToolService {
         })
       }
     }
-    return { task: submitted.task, delegationDepth }
+    return {
+      task: submitted.task,
+      delegationDepth,
+      taskId: submitted.task.taskId,
+      ...(submitted.task.title === undefined ? {} : { title: submitted.task.title }),
+      seq: submitted.task.seq,
+      ...(submitted.task.parentTaskId === undefined ? {} : { parentTaskId: submitted.task.parentTaskId }),
+      ...(submitted.task.rootTaskId === undefined ? {} : { rootTaskId: submitted.task.rootTaskId }),
+      workerSharedPath: mountPlan.workerMountPath,
+      resultPath: resolvedResultPath,
+    }
   }
 
   async escalateToCoordinator(

@@ -89,6 +89,8 @@ export interface InternalTaskSubmissionOptions {
   }
   /** Used only to tailor model-readiness errors shown to gateway principal kinds. */
   readonly requesterKind?: 'owner' | 'user' | 'local'
+  /** Host-only task id preallocated when resultPath needs the child task id. */
+  readonly preallocatedTaskId?: string
 }
 
 export class TaskSubmissionService {
@@ -502,6 +504,9 @@ export class TaskSubmissionService {
 
     const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent ?? internal.workspaceWriteIntent
     const submitted = await this.deps.commands.submit({
+      ...(internal.preallocatedTaskId === undefined || internal.preallocatedTaskId.trim() === ''
+        ? {}
+        : { taskId: internal.preallocatedTaskId.trim() }),
       ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
       ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),

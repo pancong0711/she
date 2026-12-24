@@ -288,6 +288,16 @@ export interface TeamToolDelegateTaskInput {
 export interface TeamToolDelegateTaskResult {
   readonly task: GatewayTaskSnapshot
   readonly delegationDepth: number
+  /** Host-owned identity fields repeated at top level for easy model use. */
+  readonly taskId: string
+  readonly title?: string
+  readonly seq?: number
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
+  /** The resolved Worker shared-folder mount root. */
+  readonly workerSharedPath: string
+  /** Exact result document the Worker must create. */
+  readonly resultPath: string
 }
 
 export interface TeamToolEscalateToCoordinatorInput {

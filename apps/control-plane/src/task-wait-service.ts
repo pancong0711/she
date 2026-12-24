@@ -228,6 +228,49 @@ export class TaskWaitService {
     })
   }
 
+  /**
+   * Resolve an active reply wait when a child task finishes and its automatic
+   * task.report arrives. `task.report` has no reply message id, so the child's
+   * parentTaskId is the correlation key back to the waiting Coordinator task.
+   * Only waiting_reply is promoted; if the parent turn is still running its
+   * wait remains active and the mailbox delivery path will retry later.
+   */
+  async resolveReplyForTaskReport(input: {
+    readonly childTaskId: string
+    readonly summary: string
+    readonly senderAgentId?: string
+    readonly messageId?: string
+  }): Promise<TaskWait | undefined> {
+    const child = await this.deps.tasks.get(input.childTaskId)
+    if (child?.parentTaskId === undefined) return undefined
+    const parent = await this.deps.tasks.get(child.parentTaskId)
+    if (parent?.status !== 'waiting_reply') return undefined
+    const wait = (await this.deps.waits.list({
+      taskId: parent.id,
+      kind: 'reply',
+      status: 'active',
+      limit: 1,
+    }))[0]
+    if (wait === undefined) return undefined
+    const summary = input.summary.trim()
+    const resumeText = [
+      '[SHE task resumed after waiting for reply]',
+      `childTaskId: ${child.id}`,
+      `replyFrom: ${input.senderAgentId ?? 'worker'}`,
+      ...(input.messageId === undefined ? [] : [`taskReportMessageId: ${input.messageId}`]),
+      'The delegated child task finished and produced an automatic task.report.',
+      'Continue the parent task using this result; do not call team_send_message to repeat it.',
+      '',
+      summary,
+    ].join('\n')
+    return await this.settle(wait, {
+      status: 'resolved',
+      reason: 'task_report_received',
+      resumeText,
+      resumeTaskTo: 'ready',
+    })
+  }
+
   /** Return the latest reply resume prompt for a task promoted to ready. */
   async resumePromptForTask(taskId: string): Promise<string | undefined> {
     const waits = await this.deps.waits.list({ taskId, kind: 'reply', status: 'resolved', limit: 20 })

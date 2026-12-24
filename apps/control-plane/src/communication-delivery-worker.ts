@@ -57,8 +57,36 @@ export interface CommunicationDeliveryWorkerOptions {
   readonly freshSessionForMessage?: (message: CommunicationMessage) => Promise<boolean> | boolean
   /** Bound graceful-stop waiting time for an in-flight mailbox prompt. */
   readonly stopTimeoutMs?: number
+  /** Hard cap for one mailbox prompt turn (0/undefined disables). */
+  readonly turnTimeoutMs?: number
+  /** Cap on time between mailbox prompt events (0/undefined disables). */
+  readonly noEventTimeoutMs?: number
   /** Session-level occupancy probe (durable task waits reserve their session). */
   readonly isSessionBlocked?: (sessionId: string) => Promise<boolean> | boolean
+  /**
+   * Called before releasing a claimed task.report while the recipient session
+   * is reserved by a durable reply wait. Returning true means the report was
+   * consumed as the wait's wake-up event (parent task promoted to ready), so
+   * the worker marks the mailbox message delivered/acked without starting a
+   * second prompt.
+   */
+  readonly resolveBlockedTaskReport?: (message: CommunicationMessage) => Promise<boolean> | boolean
+}
+
+type MailboxWatchdogCode = 'turn_timeout' | 'runtime_stalled'
+
+class MailboxWatchdogError extends Error {
+  readonly code: MailboxWatchdogCode
+
+  constructor(code: MailboxWatchdogCode, message: string) {
+    super(message)
+    this.name = 'MailboxWatchdogError'
+    this.code = code
+  }
+}
+
+function positiveTimeoutMs(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
 }
 
 function messageCorrelationLines(message: CommunicationMessage): string[] {
@@ -279,12 +307,34 @@ export class CommunicationDeliveryWorker {
       group.push(message)
       groups.set(sessionId, group)
     }
-    for (const [sessionId, group] of groups) {
-      // A waiting task reserves the session; release the claim and let the
-      // durable wait's control event resume the task instead of racing it.
+    for (const [sessionId, claimedGroup] of groups) {
+      let group = claimedGroup
+      // A waiting task reserves the session; normally release the claim and
+      // let the durable wait's control event resume the task. task.report is
+      // special: it is a first-class wake source for waiting_reply, so consume
+      // it as the wait resolution instead of starving it in a claim loop.
       if (await this.options.isSessionBlocked?.(sessionId) === true) {
-        for (const message of group) await this.options.service.releaseClaim(message.id)
-        continue
+        const remaining: CommunicationMessage[] = []
+        let consumedReport = false
+        for (const message of group) {
+          if (message.kind === 'task.report' && this.options.resolveBlockedTaskReport !== undefined) {
+            const resolved = await Promise.resolve(this.options.resolveBlockedTaskReport(message)).catch(() => false)
+            if (resolved) {
+              await this.options.service.deliver(message.id)
+              await this.options.service.ack(message.id)
+              processed = true
+              consumedReport = true
+              continue
+            }
+          }
+          remaining.push(message)
+        }
+        group = remaining
+        if (group.length === 0) continue
+        if (!consumedReport || await this.options.isSessionBlocked?.(sessionId) === true) {
+          for (const message of group) await this.options.service.releaseClaim(message.id)
+          continue
+        }
       }
       processed = true
       this.lastCommunicationId = group[0]?.id
@@ -465,6 +515,68 @@ export class CommunicationDeliveryWorker {
     }])
   }
 
+  private async nextMailboxEvent(
+    iterator: AsyncIterator<AgentEventEnvelope>,
+    timing: {
+      readonly turnTimeoutMs: number | undefined
+      readonly noEventTimeoutMs: number | undefined
+      readonly startedAtMs: number
+      readonly lastEventAtMs: number
+      readonly requestWatchdogCancel: (code: MailboxWatchdogCode) => void
+    },
+  ): Promise<IteratorResult<AgentEventEnvelope>> {
+    const now = Date.now()
+    const turnRemaining = timing.turnTimeoutMs === undefined
+      ? undefined
+      : timing.turnTimeoutMs - (now - timing.startedAtMs)
+    const idleRemaining = timing.noEventTimeoutMs === undefined
+      ? undefined
+      : timing.noEventTimeoutMs - (now - timing.lastEventAtMs)
+    const remaining = [turnRemaining, idleRemaining]
+      .filter((value): value is number => value !== undefined)
+    if (remaining.some(value => value <= 0)) {
+      const code: MailboxWatchdogCode = turnRemaining !== undefined && turnRemaining <= 0
+        ? 'turn_timeout'
+        : 'runtime_stalled'
+      timing.requestWatchdogCancel(code)
+      throw new MailboxWatchdogError(code, code === 'turn_timeout'
+        ? `turn_timeout: mailbox turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
+        : `runtime_stalled: mailbox turn produced no events for ${String(timing.noEventTimeoutMs)}ms`)
+    }
+    const waitMs = remaining.length === 0 ? undefined : Math.min(...remaining)
+    return await new Promise<IteratorResult<AgentEventEnvelope>>((resolvePromise, rejectPromise) => {
+      let settled = false
+      const timer = waitMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            if (settled) return
+            settled = true
+            const code: MailboxWatchdogCode = turnRemaining !== undefined
+              && (idleRemaining === undefined || turnRemaining <= idleRemaining)
+              ? 'turn_timeout'
+              : 'runtime_stalled'
+            timing.requestWatchdogCancel(code)
+            rejectPromise(new MailboxWatchdogError(code, code === 'turn_timeout'
+              ? `turn_timeout: mailbox turn exceeded hard timeout (${String(timing.turnTimeoutMs)}ms)`
+              : `runtime_stalled: mailbox turn produced no events for ${String(timing.noEventTimeoutMs)}ms`))
+          }, Math.max(1, waitMs ?? 1))
+      iterator.next().then(
+        result => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          resolvePromise(result)
+        },
+        error => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          rejectPromise(error)
+        },
+      )
+    })
+  }
+
   private async deliverPromptBatch(
     recipientAgentId: string,
     session: AgentSession,
@@ -564,28 +676,45 @@ export class CommunicationDeliveryWorker {
           ? reportMessage.payload.summary.trimStart().split('\n')[0]
           : `[task ${reportMessage.correlation.taskId ?? 'unknown'}]`
       let pendingReportHeader = reportHeader
+      const promptIterator = runtime.agent.prompt({
+        promptId: claimed.length === 1 && pendingPassive.length === 0
+          ? `communication:${first.id}`
+          : `communication-batch:${first.id}`,
+        sessionId: runtimeSessionId,
+        text: promptText,
+        idempotencyKey: claimed.length === 1 && pendingPassive.length === 0
+          ? first.idempotencyKey
+          : `mailbox-batch:${first.id}:${claimed[claimed.length - 1]?.id ?? first.id}:${String(promptMessages.length)}`,
+        signal: this.controller.signal,
+        metadata: {
+          source: 'mailbox',
+          communicationId: first.id,
+          ...(promptMessages.length > 1
+            ? { communicationIds: promptMessages.map(message => message.id).join(','), mailboxBatchSize: String(promptMessages.length) }
+            : {}),
+          agentSessionId: session.id,
+          ...(first.correlation.taskId === undefined ? {} : { taskId: first.correlation.taskId }),
+          ...(first.correlation.topicId === undefined ? {} : { topicId: first.correlation.topicId }),
+        },
+      })[Symbol.asyncIterator]()
+      const turnTimeoutMs = positiveTimeoutMs(this.options.turnTimeoutMs)
+      const noEventTimeoutMs = positiveTimeoutMs(this.options.noEventTimeoutMs)
+      const startedAtMs = Date.now()
+      let lastEventAtMs = startedAtMs
       try {
-        for await (const envelope of runtime.agent.prompt({
-          promptId: claimed.length === 1 && pendingPassive.length === 0
-            ? `communication:${first.id}`
-            : `communication-batch:${first.id}`,
-          sessionId: runtimeSessionId,
-          text: promptText,
-          idempotencyKey: claimed.length === 1 && pendingPassive.length === 0
-            ? first.idempotencyKey
-            : `mailbox-batch:${first.id}:${claimed[claimed.length - 1]?.id ?? first.id}:${String(promptMessages.length)}`,
-          signal: this.controller.signal,
-          metadata: {
-            source: 'mailbox',
-            communicationId: first.id,
-            ...(promptMessages.length > 1
-              ? { communicationIds: promptMessages.map(message => message.id).join(','), mailboxBatchSize: String(promptMessages.length) }
-              : {}),
-            agentSessionId: session.id,
-            ...(first.correlation.taskId === undefined ? {} : { taskId: first.correlation.taskId }),
-            ...(first.correlation.topicId === undefined ? {} : { topicId: first.correlation.topicId }),
-          },
-        })) {
+        while (true) {
+          const next = await this.nextMailboxEvent(promptIterator, {
+            turnTimeoutMs,
+            noEventTimeoutMs,
+            startedAtMs,
+            lastEventAtMs,
+            requestWatchdogCancel: code => {
+              void runtime.agent.cancel(runtimeSessionId!, code).catch(() => undefined)
+            },
+          })
+          if (next.done === true) break
+          lastEventAtMs = Date.now()
+          const envelope = next.value
           let storedEvent = envelope.event
           if (pendingReportHeader !== undefined && storedEvent.kind === 'text-delta') {
             const header = pendingReportHeader
@@ -618,8 +747,14 @@ export class CommunicationDeliveryWorker {
             break
           }
         }
+      } catch (error) {
+        // Watchdog and transport failures are reported through the same
+        // durable failure path as normal runtime errors so the session lock
+        // and mailbox claim are always released.
+        throw error
       } finally {
         clearInterval(heartbeat)
+        void promptIterator.return?.().catch(() => undefined)
       }
       const finishedAt = this.options.clock.now()
       if (failure !== undefined || !completed) {

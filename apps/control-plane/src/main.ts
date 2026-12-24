@@ -15,6 +15,7 @@ import {
   TopicManagementError,
   TopicManagementService,
   TaskService,
+  TaskQueue,
   FileTaskExecutionGrantStore,
   FileTaskProposalRepository,
   FileWorkTaskStore,
@@ -419,6 +420,7 @@ async function main(): Promise<void> {
     pendingStaleMs: config.materializationPendingStaleMs,
   })
   let materializationReconcileTimer: NodeJS.Timeout | undefined
+  let workerRecoveryTimer: NodeJS.Timeout | undefined
   const reconcileMaterializations = async (): Promise<void> => {
     try {
       const result = await materializationReconciler.runOnce()
@@ -834,6 +836,48 @@ async function main(): Promise<void> {
     },
     pollIntervalMs: 15_000,
   })
+  // Startup/periodic orphan recovery is independent of the worker loop. A
+  // previous control-plane process may have left dispatching/running tasks
+  // and leases behind; those barriers block new work until reconciled.
+  const taskQueueRecovery = new TaskQueue({
+    clock,
+    ids,
+    topics: store.topics,
+    tasks: store.tasks,
+    artifacts: store.artifacts,
+    requests: store.requests,
+    events: store.events,
+    leases: store.leases,
+    unitOfWork: store,
+  })
+  const reconcileRecoveredLeases = async (startup: boolean): Promise<void> => {
+    try {
+      const recovered = startup
+        ? await taskQueueRecovery.recoverOrphanedLeases()
+        : await taskQueueRecovery.recoverExpiredLeases()
+      for (const item of recovered) {
+        const sessionId = item.task?.agentSessionId ?? undefined
+        if (sessionId === undefined || sessionId === '') continue
+        const session = await store.agentSessions.get(sessionId)
+        if (session === undefined) continue
+        if (session.state === 'busy' || session.state === 'starting' || session.state === 'failed') {
+          await store.agentSessions.save({
+            ...session,
+            state: 'idle',
+            updatedAt: clock.now(),
+          })
+        }
+      }
+      if (recovered.length > 0) {
+        process.stdout.write(
+          `she-control-plane recovered ${String(recovered.length)} orphaned task lease${recovered.length === 1 ? '' : 's'} (${startup ? 'startup' : 'sweep'})\n`,
+        )
+      }
+    } catch (error) {
+      process.stderr.write(`she-control-plane task lease recovery failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
+  }
+  await reconcileRecoveredLeases(true)
   if (config.workerEnabled) {
     try {
       // Task workers can execute pure sandbox tasks without any host OpenCode
@@ -854,6 +898,9 @@ async function main(): Promise<void> {
           agentRuns: store.agentRuns,
           communications: store.communications,
           unitOfWork: store,
+          turnTimeoutMs: config.taskTurnTimeoutMs,
+          noEventTimeoutMs: config.taskNoEventTimeoutMs,
+          cancelTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
         },
         resolveAgent: async task => await agentRuntime.resolve(task.agentId),
         workspacePath,
@@ -981,6 +1028,20 @@ async function main(): Promise<void> {
         },
         runAgentTurn: async (agentId, fn, sessionId) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId), sessionId === undefined ? {} : { sessionId }),
         isSessionBlocked: async sessionId => await taskWaitService.isSessionOccupied(sessionId),
+        turnTimeoutMs: config.taskTurnTimeoutMs,
+        noEventTimeoutMs: config.taskNoEventTimeoutMs,
+        resolveBlockedTaskReport: async message => {
+          if (message.kind !== 'task.report' || message.payload.type !== 'task-report') return false
+          const childTaskId = message.correlation.taskId
+          if (childTaskId === undefined || childTaskId === '') return false
+          const resolved = await taskWaitService.resolveReplyForTaskReport({
+            childTaskId,
+            summary: message.payload.summary,
+            ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+            messageId: message.id,
+          })
+          return resolved?.status === 'resolved'
+        },
         allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         // Background task completion must not reload the Coordinator's whole
         // interactive chat history into the model turn.
@@ -2075,18 +2136,29 @@ async function main(): Promise<void> {
     },
     rememberCommandTask: async (command, result) => {
       if (result.agentId === undefined || result.agentId.trim() === '') return
-      const bound = await resolveBoundConnectorRoute(command)
-      if (bound !== undefined && 'access' in bound && bound.access.kind === 'user') return
       const connectorId = command.connectorId?.trim() || undefined
+      const bound = await resolveBoundConnectorRoute(command)
+      const access = bound !== undefined && 'access' in bound ? bound.access : undefined
+      const routeConversationKey = access?.kind === 'user'
+        ? (bound !== undefined && 'conversationKey' in bound && bound.conversationKey !== undefined
+            ? bound.conversationKey
+            : connectorId === undefined
+              ? command.conversation.id
+              : connectorConversationKey({
+                  connectorId,
+                  conversationId: command.conversation.id,
+                  access,
+                }))
+        : command.conversation.id
       const stored = await store.tasks.get(result.taskId)
-      const previous = await conversationRouteService.get(connectorId, command.conversation.id)
+      const previous = await conversationRouteService.get(connectorId, routeConversationKey)
       const workspaceId = result.workspaceId ?? stored?.workspaceId ?? previous?.workspaceId
       const agentSessionId = result.agentSessionId
         ?? (stored?.agentSessionId === null ? undefined : stored?.agentSessionId)
         ?? (previous?.activeAgentId === result.agentId.trim() ? previous.activeAgentSessionId : undefined)
       await conversationRouteService.remember({
         ...(connectorId === undefined ? {} : { connectorId }),
-        conversationKey: command.conversation.id,
+        conversationKey: routeConversationKey,
         ...(result.topicId === undefined ? {} : { topicId: result.topicId }),
         ...(workspaceId === undefined ? {} : { workspaceId }),
         agentId: result.agentId.trim(),
@@ -2111,12 +2183,26 @@ async function main(): Promise<void> {
         ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
         requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
       })
-      if (route.agentId !== undefined && route.agentId.trim() !== '' && (!('access' in route) || route.access?.kind !== 'user')) {
+      if (route.agentId !== undefined && route.agentId.trim() !== '') {
+        const connectorId = message.connectorId?.trim() || undefined
+        // User connector routes are keyed by the principal-scoped conversation
+        // key so two humans sharing one platform chat never share a session or
+        // task scope. Persist the route after every successful submission so
+        // subsequent /list, /status, /stop and /cancel use the same hard scope
+        // as the task that was just created.
+        const routeConversationKey = route.access?.kind === 'user'
+          ? route.conversationKey
+            ?? (connectorId === undefined
+              ? message.conversation.id
+              : connectorConversationKey({
+                  connectorId,
+                  conversationId: message.conversation.id,
+                  access: route.access,
+                }))
+          : message.conversation.id
         await conversationRouteService.remember({
-          ...(message.connectorId === undefined || message.connectorId.trim() === ''
-            ? {}
-            : { connectorId: message.connectorId.trim() }),
-          conversationKey: message.conversation.id,
+          ...(connectorId === undefined ? {} : { connectorId }),
+          conversationKey: routeConversationKey,
           ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
           ...(submitted.task.workspaceId === undefined ? {} : { workspaceId: submitted.task.workspaceId }),
           agentId: route.agentId.trim(),
@@ -3206,6 +3292,12 @@ async function main(): Promise<void> {
     })
   }, config.taskWaitPollMs)
   taskWaitExpiryTimer.unref()
+  if (config.workerRecoveryIntervalMs > 0) {
+    workerRecoveryTimer = setInterval(() => {
+      void reconcileRecoveredLeases(false)
+    }, config.workerRecoveryIntervalMs)
+    workerRecoveryTimer.unref()
+  }
   await server.start()
   if (config.approvalExpiryPollMs > 0) {
     approvalExpiryWorker.start()
@@ -3246,6 +3338,7 @@ async function main(): Promise<void> {
       clearInterval(eventRetentionTimer)
       clearInterval(taskWaitExpiryTimer)
       if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
+      if (workerRecoveryTimer !== undefined) clearInterval(workerRecoveryTimer)
       await scheduler?.stop()
       await Promise.allSettled([
         communicationWorker?.stop(),
