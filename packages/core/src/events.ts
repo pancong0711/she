@@ -301,7 +301,7 @@ export interface AgentGroupSharedFolderSyncPayload {
 /** Audit payload for a bulk sandbox restart/recreate batch. */
 export interface SandboxBatchLifecycleEventPayload {
   readonly batchId: string
-  readonly mode: 'restart' | 'recreate' | 'stop'
+  readonly mode: 'restart' | 'recreate' | 'stop' | 'apply'
   readonly scopeKind: 'all' | 'team' | 'agents'
   readonly teamGroupId?: string
   readonly agentIds?: readonly string[]
@@ -309,6 +309,7 @@ export interface SandboxBatchLifecycleEventPayload {
   readonly busyPolicy: 'skip' | 'wait' | 'force'
   readonly refreshSharedMounts: boolean
   readonly startAfterRecreate: boolean
+  readonly startAfterApply?: boolean
   readonly startedAt: number
   readonly finishedAt?: number
   readonly okCount?: number
@@ -319,16 +320,19 @@ export interface SandboxBatchLifecycleEventPayload {
 /** Per-sandbox audit payload for a bulk lifecycle item. */
 export interface SandboxBatchLifecycleItemEventPayload {
   readonly batchId: string
-  readonly mode: 'restart' | 'recreate' | 'stop'
+  readonly mode: 'restart' | 'recreate' | 'stop' | 'apply'
   readonly sandboxName: string
   readonly agentId?: string
   readonly status: 'ok' | 'skipped' | 'failed'
-  readonly action?: 'restart' | 'recreate' | 'stop'
+  readonly action?: 'restart' | 'recreate' | 'stop' | 'apply'
   readonly reason?: string
   readonly busy?: boolean
   readonly forced?: boolean
   readonly sharedMountsRefreshed?: boolean
   readonly startedAfterRecreate?: boolean
+  readonly appliedChanges?: readonly string[]
+  readonly sessionsInvalidated?: boolean
+  readonly rollbackPerformed?: boolean
 }
 
 export interface TaskWaitEventPayload {

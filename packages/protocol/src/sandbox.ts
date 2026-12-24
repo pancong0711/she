@@ -627,7 +627,7 @@ export interface SandboxRecreateRequest {
 }
 
 /** Batch lifecycle mode for control-plane sandbox operations. */
-export type SandboxBatchLifecycleMode = 'restart' | 'recreate' | 'stop'
+export type SandboxBatchLifecycleMode = 'restart' | 'recreate' | 'stop' | 'apply'
 
 /** How a batch lifecycle operation treats an Agent with active work. */
 export type SandboxBatchBusyPolicy = 'skip' | 'wait' | 'force'
@@ -647,6 +647,10 @@ export interface SandboxBatchLifecycleRequest {
   readonly refreshSharedMounts?: boolean
   /** Recreate only: start an originally stopped sandbox after recreation. Defaults to true. */
   readonly startAfterRecreate?: boolean
+  /** Apply mode: container-level settings applied to every selected sandbox. */
+  readonly settings?: SandboxApplySettingsPatch
+  /** Apply mode: start the sandbox after a successful apply. Defaults to true. */
+  readonly startAfterApply?: boolean
   /** Explicit second confirmation required for busyPolicy=force. */
   readonly confirmForce?: boolean
   /** Maximum time busyPolicy=wait waits per sandbox. Defaults to 5 minutes. */
@@ -659,13 +663,17 @@ export interface SandboxBatchLifecycleItemResult {
   readonly sandboxName: string
   readonly agentId?: string
   readonly status: 'ok' | 'skipped' | 'failed'
-  readonly action?: 'restart' | 'recreate' | 'stop'
+  readonly action?: 'restart' | 'recreate' | 'stop' | 'apply'
   readonly reason?: string
   readonly busy?: boolean
   readonly forced?: boolean
   readonly sharedMountsRefreshed?: boolean
   /** True when a recreated sandbox was started afterwards. */
   readonly startedAfterRecreate?: boolean
+  /** Apply mode changes and rollback outcome for this sandbox. */
+  readonly appliedChanges?: readonly string[]
+  readonly sessionsInvalidated?: boolean
+  readonly rollbackPerformed?: boolean
 }
 
 export interface SandboxBatchLifecycleResult {
@@ -675,6 +683,7 @@ export interface SandboxBatchLifecycleResult {
   readonly scope: SandboxBatchLifecycleScope
   readonly refreshSharedMounts: boolean
   readonly startAfterRecreate: boolean
+  readonly startAfterApply?: boolean
   readonly startedAt: number
   readonly finishedAt: number
   readonly results: readonly SandboxBatchLifecycleItemResult[]

@@ -19,6 +19,9 @@ import type {
 import { TopicManagementError } from '@she/control'
 import type {
   AgentInstanceView,
+  SandboxApplySettingsPatch,
+  SandboxApplySettingsRequest,
+  SandboxApplySettingsResult,
   SandboxBatchBusyPolicy,
   SandboxBatchLifecycleItemResult,
   SandboxBatchLifecycleMode,
@@ -42,6 +45,7 @@ export interface SandboxBatchLifecycleBroker {
   stop(name: string): Promise<SandboxView>
   start(name: string): Promise<SandboxView>
   recreate(name: string, input?: { readonly sharedMounts?: readonly SandboxSharedMount[] }): Promise<SandboxView>
+  applySettings?(name: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult>
 }
 
 export interface SandboxBatchLifecycleDeps {
@@ -71,6 +75,8 @@ interface BatchContext {
   readonly busyPolicy: SandboxBatchBusyPolicy
   readonly refreshSharedMounts: boolean
   readonly startAfterRecreate: boolean
+  readonly settings: SandboxApplySettingsPatch
+  readonly startAfterApply: boolean
   readonly waitTimeoutMs: number
 }
 
@@ -131,12 +137,14 @@ function validateRequest(input: SandboxBatchLifecycleRequest): {
   readonly busyPolicy: SandboxBatchBusyPolicy
   readonly refreshSharedMounts: boolean
   readonly startAfterRecreate: boolean
+  readonly settings: SandboxApplySettingsPatch
+  readonly startAfterApply: boolean
   readonly waitTimeoutMs: number
   readonly concurrency: number
 } {
   if (!isRecord(input)) throw new TopicManagementError('invalid_request', 'batch lifecycle input is required')
-  if (input.mode !== 'restart' && input.mode !== 'recreate' && input.mode !== 'stop') {
-    throw new TopicManagementError('invalid_request', 'mode must be restart, recreate or stop')
+  if (input.mode !== 'restart' && input.mode !== 'recreate' && input.mode !== 'stop' && input.mode !== 'apply') {
+    throw new TopicManagementError('invalid_request', 'mode must be restart, recreate, stop or apply')
   }
   const scope = normalizeScope(input.scope)
   const busyPolicy = input.busyPolicy ?? 'skip'
@@ -149,12 +157,24 @@ function validateRequest(input: SandboxBatchLifecycleRequest): {
   if (input.startAfterRecreate !== undefined && typeof input.startAfterRecreate !== 'boolean') {
     throw new TopicManagementError('invalid_request', 'startAfterRecreate must be a boolean')
   }
+  if (input.startAfterApply !== undefined && typeof input.startAfterApply !== 'boolean') {
+    throw new TopicManagementError('invalid_request', 'startAfterApply must be a boolean')
+  }
+  if (input.settings !== undefined && !isRecord(input.settings)) {
+    throw new TopicManagementError('invalid_request', 'settings must be an object')
+  }
+  if (input.mode === 'apply' && input.settings === undefined) {
+    throw new TopicManagementError('invalid_request', 'mode=apply requires settings')
+  }
+  if (input.mode !== 'apply' && input.settings !== undefined) {
+    throw new TopicManagementError('invalid_request', 'settings is only supported with mode=apply')
+  }
   if (input.confirmForce !== undefined && typeof input.confirmForce !== 'boolean') {
     throw new TopicManagementError('invalid_request', 'confirmForce must be a boolean')
   }
   const refreshSharedMounts = input.refreshSharedMounts === true
-  if (refreshSharedMounts && input.mode !== 'recreate') {
-    throw new TopicManagementError('invalid_request', 'refreshSharedMounts is only supported with mode=recreate')
+  if (refreshSharedMounts && input.mode !== 'recreate' && input.mode !== 'apply') {
+    throw new TopicManagementError('invalid_request', 'refreshSharedMounts is only supported with mode=recreate or mode=apply')
   }
   if (busyPolicy === 'force' && input.confirmForce !== true) {
     throw new TopicManagementError('invalid_request', 'busyPolicy=force requires confirmForce=true')
@@ -182,6 +202,8 @@ function validateRequest(input: SandboxBatchLifecycleRequest): {
     busyPolicy,
     refreshSharedMounts,
     startAfterRecreate: input.startAfterRecreate !== false,
+    settings: (input.settings ?? {}) as SandboxApplySettingsPatch,
+    startAfterApply: input.startAfterApply !== false,
     waitTimeoutMs,
     concurrency,
   }
@@ -221,6 +243,8 @@ export class SandboxBatchLifecycleService {
       busyPolicy: request.busyPolicy,
       refreshSharedMounts: request.refreshSharedMounts,
       startAfterRecreate: request.startAfterRecreate,
+      settings: request.settings,
+      startAfterApply: request.startAfterApply,
       waitTimeoutMs,
     }
     const normalizedScope = this.scopeForAudit(request.scope)
@@ -236,6 +260,7 @@ export class SandboxBatchLifecycleService {
         busyPolicy: request.busyPolicy,
         refreshSharedMounts: request.refreshSharedMounts,
         startAfterRecreate: request.startAfterRecreate,
+        ...(request.mode === 'apply' ? { startAfterApply: request.startAfterApply } : {}),
         startedAt,
       })
       const results = await this.executeTargets(targets, context, request.concurrency)
@@ -250,6 +275,7 @@ export class SandboxBatchLifecycleService {
         busyPolicy: request.busyPolicy,
         refreshSharedMounts: request.refreshSharedMounts,
         startAfterRecreate: request.startAfterRecreate,
+        ...(request.mode === 'apply' ? { startAfterApply: request.startAfterApply } : {}),
         startedAt,
         finishedAt,
         okCount: results.filter(item => item.status === 'ok').length,
@@ -263,6 +289,7 @@ export class SandboxBatchLifecycleService {
         scope: normalizedScope,
         refreshSharedMounts: request.refreshSharedMounts,
         startAfterRecreate: request.startAfterRecreate,
+        ...(request.mode === 'apply' ? { startAfterApply: request.startAfterApply } : {}),
         startedAt,
         finishedAt,
         results,
@@ -373,6 +400,9 @@ export class SandboxBatchLifecycleService {
           ...(result.forced === undefined ? {} : { forced: result.forced }),
           ...(result.sharedMountsRefreshed === undefined ? {} : { sharedMountsRefreshed: result.sharedMountsRefreshed }),
           ...(result.startedAfterRecreate === undefined ? {} : { startedAfterRecreate: result.startedAfterRecreate }),
+          ...(result.appliedChanges === undefined ? {} : { appliedChanges: result.appliedChanges }),
+          ...(result.sessionsInvalidated === undefined ? {} : { sessionsInvalidated: result.sessionsInvalidated }),
+          ...(result.rollbackPerformed === undefined ? {} : { rollbackPerformed: result.rollbackPerformed }),
         })
       }
     }
@@ -396,6 +426,72 @@ export class SandboxBatchLifecycleService {
         sandboxName: target.sandboxName,
         ...(agentId === undefined ? {} : { agentId }),
       }
+      if (context.mode === 'apply') {
+        if (sandbox.status === 'destroyed') {
+          return { ...withAgent, status: 'skipped', reason: 'sandbox_destroyed' }
+        }
+        if (this.deps.broker.applySettings === undefined) {
+          return this.failedResult(withAgent, 'apply_settings_unavailable')
+        }
+        const busy = await this.resolveBusy(agentId, context)
+        if (!busy.allow) {
+          return {
+            ...withAgent,
+            status: 'skipped',
+            busy: true,
+            ...(busy.forced === true ? { forced: true } : {}),
+            reason: busy.reason ?? 'agent_busy',
+          }
+        }
+        let settings = context.settings
+        let refreshed = false
+        if (context.refreshSharedMounts) {
+          if (agentId === undefined || this.deps.resolveSharedMounts === undefined) {
+            return this.failedResult(withAgent, 'shared_mount_resolution_unavailable', busy.forced === true)
+          }
+          try {
+            settings = {
+              ...settings,
+              sharedMounts: await this.deps.resolveSharedMounts({
+                agentId,
+                sandboxName: target.sandboxName,
+              }),
+            }
+            refreshed = true
+          } catch (error) {
+            return this.failedResult(withAgent, `shared_mount_resolution_failed: ${errorMessage(error)}`, busy.forced === true)
+          }
+        }
+        try {
+          const applied = await this.deps.broker.applySettings(target.sandboxName, {
+            settings,
+            startAfterApply: context.startAfterApply,
+          })
+          if (applied.status === 'skipped') {
+            return {
+              ...withAgent,
+              status: 'skipped',
+              busy: applied.busy === true,
+              ...(applied.forced === true ? { forced: true } : {}),
+              ...(applied.reason === undefined ? {} : { reason: applied.reason }),
+            }
+          }
+          return {
+            ...withAgent,
+            status: 'ok',
+            action: 'apply',
+            busy: busy.busy,
+            ...(busy.forced === true ? { forced: true } : {}),
+            ...(refreshed ? { sharedMountsRefreshed: true } : {}),
+            appliedChanges: applied.appliedChanges,
+            sessionsInvalidated: applied.sessionsInvalidated,
+            rollbackPerformed: applied.rollbackPerformed,
+          }
+        } catch (error) {
+          return this.failedResult(withAgent, `apply_failed: ${errorMessage(error)}`, busy.forced === true)
+        }
+      }
+
       if (context.mode === 'stop') {
         if (sandbox.status === 'stopped') {
           return { ...withAgent, status: 'skipped', reason: 'sandbox_already_stopped' }

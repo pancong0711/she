@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { InMemoryAgentGroupRepository, InMemoryEventStore } from '@she/control'
-import type { AgentInstanceView, SandboxBatchLifecycleRequest, SandboxSharedMount, SandboxView } from '@she/protocol'
+import type { AgentInstanceView, SandboxApplySettingsRequest, SandboxApplySettingsResult, SandboxBatchLifecycleRequest, SandboxSharedMount, SandboxView } from '@she/protocol'
 import { KeyedAsyncLock } from '../src/keyed-async-lock.js'
 import { SandboxBatchLifecycleService, type SandboxBatchLifecycleBroker } from '../src/sandbox-batch-lifecycle-service.js'
 
@@ -66,6 +66,40 @@ class FakeBroker implements SandboxBatchLifecycleBroker {
     const next = { ...current, status: 'running' as const }
     this.sandboxes.set(name, next)
     return next
+  }
+
+  async applySettings(name: string, input: SandboxApplySettingsRequest): Promise<SandboxApplySettingsResult> {
+    this.calls.push(`apply:${name}`)
+    if (this.fail.has(`apply:${name}`)) throw new Error(`apply failed: ${name}`)
+    const current = this.sandboxes.get(name)!
+    const sharedMounts = input.settings.sharedMounts === undefined
+      ? current.sharedMounts
+      : input.settings.sharedMounts.map(mount => ({
+          resourceId: mount.resourceId,
+          mountPath: `/shared/${mount.resourceId}`,
+          readOnly: mount.readOnly !== false,
+        }))
+    const next: SandboxView = {
+      ...current,
+      status: input.startAfterApply === false ? 'stopped' : 'running',
+      ...(sharedMounts === undefined ? {} : { sharedMounts }),
+    }
+    this.sandboxes.set(name, next)
+    return {
+      status: 'applied',
+      sandbox: next,
+      appliedChanges: Object.keys(input.settings),
+      preservedData: ['/home/agent', '/workspace'],
+      recreated: ['main-container'],
+      sharedMounts: {
+        before: (current.sharedMounts ?? []).map(mount => ({ resourceId: mount.resourceId, readOnly: mount.readOnly })),
+        after: (sharedMounts ?? []).map(mount => ({ resourceId: mount.resourceId, readOnly: mount.readOnly })),
+        refreshed: false,
+      },
+      sessionsInvalidated: input.settings.image !== undefined,
+      warnings: [],
+      rollbackPerformed: false,
+    }
   }
 
   async recreate(name: string, input: { readonly sharedMounts?: readonly SandboxSharedMount[] } = {}): Promise<SandboxView> {
@@ -347,6 +381,73 @@ describe('SandboxBatchLifecycleService', () => {
       { sandboxName: 'sbx-b', agentId: 'sandbox:sbx-b:dsh', status: 'ok' },
       { sandboxName: '', agentId: 'unknown-agent', status: 'skipped', reason: 'agent_not_found' },
     ])
+  })
+
+  it('applies container settings across selected sandboxes and refreshes shared mounts', async () => {
+    const ctx = await setup({
+      sandboxes: [
+        sandboxView('sbx-apply-a', 'running'),
+        sandboxView('sbx-apply-b', 'stopped'),
+      ],
+      agents: [
+        agentView('sandbox:sbx-apply-a:dsh', 'sbx-apply-a'),
+        agentView('sandbox:sbx-apply-b:dsh', 'sbx-apply-b'),
+      ],
+    })
+    const result = await ctx.service.run({
+      mode: 'apply',
+      scope: { kind: 'all' },
+      settings: { resources: { cpus: 2, memoryMb: 512 }, image: 'she-opencode:new' },
+      refreshSharedMounts: true,
+      startAfterApply: false,
+    })
+    expect(result).toMatchObject({ mode: 'apply', startAfterApply: false, refreshSharedMounts: true })
+    expect(result.results.map(item => [item.sandboxName, item.status, item.action])).toEqual([
+      ['sbx-apply-a', 'ok', 'apply'],
+      ['sbx-apply-b', 'ok', 'apply'],
+    ])
+    expect(result.results[0]).toMatchObject({
+      sharedMountsRefreshed: true,
+      sessionsInvalidated: true,
+      rollbackPerformed: false,
+    })
+    expect(result.results[0]?.appliedChanges).toEqual(expect.arrayContaining([
+      'resources',
+      'image',
+      'sharedMounts',
+    ]))
+    expect(ctx.broker.calls).toEqual(['apply:sbx-apply-a', 'apply:sbx-apply-b'])
+    expect(ctx.broker.sandboxes.get('sbx-apply-a')?.status).toBe('stopped')
+    expect(ctx.broker.sandboxes.get('sbx-apply-a')?.sharedMounts).toMatchObject([
+      { resourceId: 'agent-self-shared', readOnly: false },
+      { resourceId: 'agent-peer-shared', readOnly: true },
+    ])
+    const stored = await ctx.events.listByAggregate('sandbox', result.batchId, 20)
+    const itemEvent = stored.find(item => item.event.type === 'sandbox.batch_lifecycle.item')
+    expect(itemEvent?.event.payload).toMatchObject({
+      mode: 'apply',
+      action: 'apply',
+      appliedChanges: expect.arrayContaining(['resources', 'sharedMounts']),
+    })
+  })
+
+  it('validates apply batch settings and mutual exclusivity', async () => {
+    const ctx = await setup({ sandboxes: [sandboxView('sbx-validate', 'running')] })
+    await expect(ctx.service.run({
+      mode: 'apply',
+      scope: { kind: 'all' },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(ctx.service.run({
+      mode: 'restart',
+      scope: { kind: 'all' },
+      settings: { resources: { cpus: 2 } },
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(ctx.service.run({
+      mode: 'apply',
+      scope: { kind: 'all' },
+      settings: { resources: { cpus: 2 } },
+      busyPolicy: 'force',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('rejects overlapping batches and invalid refresh/restart combinations', async () => {
