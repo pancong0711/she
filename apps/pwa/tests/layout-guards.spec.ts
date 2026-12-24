@@ -134,6 +134,14 @@ describe('PWA layout guards', () => {
     expect(page).not.toContain('await recreateSandbox(')
   })
 
+  it('surfaces per-task active turns, durable waits and a single cancel entry', () => {
+    const page = readFileSync(join(SRC, 'pages/TasksPage.vue'), 'utf8')
+    expect(page).toContain('selectedTurns')
+    expect(page).toContain('selectedWaits')
+    expect(page).toContain('active turn')
+    expect(page).toContain('/cancel {{ selected.task.taskId }}')
+  })
+
   it('supports Ctrl+Enter and Cmd+Enter for Chat submission', () => {
     const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
     expect(chat).toContain('@keydown.ctrl.enter.prevent="submit"')

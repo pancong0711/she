@@ -43,6 +43,17 @@ let poller: LivePoller | undefined
 let eventAbort: AbortController | undefined
 let eventRefreshTimer: ReturnType<typeof setTimeout> | undefined
 
+const selectedTurns = computed(() => {
+  const taskId = selected.value?.task.taskId
+  if (taskId === undefined) return []
+  return (runtimeActivity.value?.activeTurns ?? []).filter(turn => turn.taskId === taskId)
+})
+const selectedWaits = computed(() => {
+  const taskId = selected.value?.task.taskId
+  if (taskId === undefined) return []
+  return (runtimeActivity.value?.activeWaits ?? []).filter(wait => wait.taskId === taskId)
+})
+
 const activeLanes = computed(() => {
   const groups = new Map<string, { topicId?: string; laneKey: string; statuses: string[]; tasks: string[] }>()
   for (const task of tasks.value) {
@@ -350,10 +361,32 @@ watch(() => props.initialTaskId, taskId => {
               <div v-if="selected.lease"><span>lease expiry</span><b>{{ relativeTime(selected.lease.expiresAt) }} · TTL {{ selected.lease.ttlMs }}ms</b></div>
               <div><span>started / finished</span><b>{{ relativeTime(selected.task.startedAt) }} / {{ relativeTime(selected.task.finishedAt) }}</b></div>
             </div>
-            <div class="job-actions">
-              <button v-if="canCancel(selected.task.status)" class="secondary" @click="cancelTask(selected.task.taskId)">取消任务</button>
-              <button v-if="canRetry(selected.task.status)" class="secondary" @click="retryTask(selected.task)">重试为新任务</button>
+            <div class="runtime-selected small-note">
+              <template v-if="selectedTurns.length > 0 || selectedWaits.length > 0">
+                <div v-for="turn in selectedTurns" :key="turn.turnId">
+                  <span class="pill running">active turn</span>
+                  <code>{{ turn.turnId }}</code> · source <b>{{ turn.source }}</b>
+                  · holding agent slot {{ turn.holdingAgentSlot ? 'yes' : 'no' }}
+                  · started {{ relativeTime(turn.startedAt) }} · last event {{ relativeTime(turn.lastEventAt) }}
+                </div>
+                <div v-for="wait in selectedWaits" :key="wait.waitId">
+                  <span class="pill">{{ wait.kind }} wait</span>
+                  <code>{{ wait.waitId }}</code> · {{ wait.status }}
+                  <template v-if="wait.deadlineAt"> · deadline {{ new Date(wait.deadlineAt).toLocaleString() }}</template>
+                  <template v-if="wait.reason"> · {{ wait.reason }}</template>
+                </div>
+              </template>
+              <span v-else class="muted">当前没有该任务的活跃 turn 或 durable wait。</span>
             </div>
+            <div class="job-actions">
+              <button v-if="canCancel(selected.task.status)" class="secondary" :disabled="busy === `cancel:${selected.task.taskId}`" @click="cancelTask(selected.task.taskId)">
+                {{ busy === `cancel:${selected.task.taskId}` ? '取消中…' : '取消任务' }}
+              </button>
+              <button v-if="canRetry(selected.task.status)" class="secondary" :disabled="busy === `retry:${selected.task.taskId}`" @click="retryTask(selected.task)">重试为新任务</button>
+            </div>
+            <p v-if="canCancel(selected.task.status)" class="muted small-note">
+              取消入口：本按钮、Gateway <code>/cancel {{ selected.task.taskId }}</code> 或 <code>POST /v1/tasks/{{ selected.task.taskId }}/cancel</code>；宿主会中止 runtime、释放锁并在宽限期后强制清理无响应 turn。
+            </p>
             <div v-if="selected.task.status === 'needs_attention'" class="gateway-form">
               <label>
                 Secretary clarification
@@ -435,4 +468,5 @@ watch(() => props.initialTaskId, taskId => {
 .lane-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
 .runtime-metrics { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin: 0.55rem 0; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; }
 .runtime-metrics span { white-space: nowrap; }
+.runtime-selected { display: grid; gap: 0.4rem; margin: 0.65rem 0; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; }
 </style>
