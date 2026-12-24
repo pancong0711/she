@@ -16,6 +16,7 @@ import type {
   ModelProxyStatusView,
 } from '../api'
 import {
+  assignSandboxModelProxyCredential,
   backupStore,
   COMPANION_MIN_VERSION,
   PWA_BUILD_VERSION,
@@ -108,6 +109,8 @@ const credentialDraft = ref({ id: '', provider: '', label: '', secret: '' })
 const modelProxyStatus = ref<ModelProxyStatusView | null>(null)
 const modelProxyCapabilities = ref<readonly ModelProxyCapabilityView[]>([])
 const modelProxyLoading = ref(false)
+const capabilityRepairing = ref('')
+const modelProxyRepairError = ref('')
 
 
 const coreStatus = ref<CoreStatus | null>(null)
@@ -412,6 +415,30 @@ async function loadCredentialStore(): Promise<void> {
     credentialError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     credentialLoading.value = false
+  }
+}
+
+async function clearCapabilityQuota(capability: ModelProxyCapabilityView): Promise<void> {
+  if (capabilityRepairing.value !== '') return
+  capabilityRepairing.value = capability.id
+  modelProxyRepairError.value = ''
+  try {
+    // Broker normalizes 0 to unlimited and rebinds the existing capability in
+    // place (same id/token) so an exhausted legacy 1000-request cap clears
+    // without deleting or recreating the sandbox.
+    await assignSandboxModelProxyCredential(capability.sandboxName, {
+      provider: capability.provider,
+      credentialId: capability.credentialId,
+      upstreamBaseUrl: capability.upstreamBaseUrl,
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+    })
+    await loadProxyStatus()
+  } catch (cause) {
+    modelProxyRepairError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    capabilityRepairing.value = ''
   }
 }
 
@@ -770,9 +797,10 @@ onMounted(() => {
           </p>
           <p v-if="modelProxyStatus?.priceTableError" class="warn-text small-note">price table: {{ modelProxyStatus.priceTableError }}</p>
           <p v-if="modelProxyStatus?.lastError" class="error-text">{{ modelProxyStatus.lastError }}</p>
+          <p v-if="modelProxyRepairError" class="error-text">{{ modelProxyRepairError }}</p>
           <div v-if="modelProxyCapabilities.length > 0" class="support-table-wrap">
             <table class="support-table">
-              <thead><tr><th>Capability</th><th>Sandbox</th><th>Provider</th><th>Requests</th><th>Tokens</th><th>Expires</th></tr></thead>
+              <thead><tr><th>Capability</th><th>Sandbox</th><th>Provider</th><th>Requests</th><th>Tokens</th><th>Expires</th><th>Actions</th></tr></thead>
               <tbody>
                 <tr v-for="capability in modelProxyCapabilities" :key="capability.id">
                   <td><code>{{ capability.id.slice(0, 8) }}…</code></td>
@@ -781,6 +809,15 @@ onMounted(() => {
                   <td>{{ capability.requestCount }}<template v-if="capability.maxRequests !== undefined"> / {{ capability.maxRequests }}</template></td>
                   <td>{{ capability.totalTokens }}<template v-if="capability.maxTotalTokens !== undefined"> / {{ capability.maxTotalTokens }}</template></td>
                   <td>{{ relativeTime(capability.expiresAt) }}</td>
+                  <td>
+                    <button
+                      v-if="capability.maxRequests !== undefined || capability.maxTotalTokens !== undefined || capability.maxEstimatedCostUsd !== undefined"
+                      class="secondary"
+                      :disabled="capabilityRepairing !== ''"
+                      @click="clearCapabilityQuota(capability)"
+                    >{{ capabilityRepairing === capability.id ? '清除中…' : '设为无限' }}</button>
+                    <span v-else class="muted small-note">无限</span>
+                  </td>
                 </tr>
               </tbody>
             </table>

@@ -72,6 +72,9 @@ describe('sandbox model-proxy helpers', () => {
       upstreamBaseUrl: 'https://api.openai.com/v1',
       allowedModels: ['gpt-a'],
     })
+    // 0 means unlimited and must not persist a quota on the spec/route.
+    expect(convert.maxRequests).toBeUndefined()
+    expect(convert.routes?.[0]?.maxRequests).toBeUndefined()
   })
 
   it('propagates apiProtocols/authMode into route specs and enforces recipe compatibility', () => {

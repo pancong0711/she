@@ -57,7 +57,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerModelProxyRouteRecord, 
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, normalizeModelProxySpec, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -1675,6 +1675,9 @@ export class SandboxBrokerService implements SandboxProvider {
         throw new BrokerError('invalid_request', 'agentRuntime requires egress/bridge networking')
       }
     }
+    if (spec.modelProxy !== undefined) {
+      spec = { ...spec, modelProxy: normalizeModelProxySpec(spec.modelProxy) }
+    }
     assertModelProxySpec(spec)
     const usesModelProxy = isCredentialProxyMode(spec.networkMode)
     if (usesModelProxy) {
@@ -1982,7 +1985,7 @@ export class SandboxBrokerService implements SandboxProvider {
       ...specWithoutAgentImage(record.spec),
       image,
       networkMode: 'model-proxy',
-      modelProxy: input.modelProxy,
+      modelProxy: normalizeModelProxySpec(input.modelProxy),
       ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
     }
     assertModelProxySpec(nextSpec)
@@ -2003,7 +2006,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const previousDescriptor = await readFile(record.paths.descriptor, 'utf8').catch(() => undefined)
     const proxyContainerName = modelProxyContainerName(name)
     const tokenPath = modelProxyTokenPath(record.paths.root)
-    const nextRoutes = modelProxyRoutesOf(input.modelProxy)
+    const nextRoutes = modelProxyRoutesOf(nextSpec.modelProxy)
     const nextRoutesPath = modelProxyRoutesPath(record.paths.root)
     let issuedCapability: ModelProxyCapabilityProvision | undefined
     const issuedRouteCapabilities: Array<{
@@ -2032,7 +2035,7 @@ export class SandboxBrokerService implements SandboxProvider {
           ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
           ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
           ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
-          ttlMs: route.ttlMs ?? input.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+          ttlMs: route.ttlMs ?? nextSpec.modelProxy?.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
         })
         issuedRouteCapabilities.push({ routeId: route.id, provider: route.provider, credentialId: route.credentialId, issued })
       }
@@ -2873,7 +2876,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
       }
     }
-    const nextRoutes = previousRoutes.map((route, index) => index === 0 ? mergeFirstRouteAssignment(route) : route)
+    const mergedRoutes = previousRoutes.map((route, index) => index === 0 ? mergeFirstRouteAssignment(route) : route)
     const {
       allowedModels: previousAllowedModels,
       upstreamHeaders: previousUpstreamHeaders,
@@ -2903,9 +2906,11 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
       ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
-      ...(previousRouteList === undefined ? {} : { routes: nextRoutes }),
+      ...(previousRouteList === undefined ? {} : { routes: mergedRoutes }),
     }
-    const nextSpec: SandboxSpec = { ...record.spec, modelProxy: nextModelProxy }
+    const normalizedModelProxy = normalizeModelProxySpec(nextModelProxy)
+    const nextRoutes = modelProxyRoutesOf(normalizedModelProxy)
+    const nextSpec: SandboxSpec = { ...record.spec, modelProxy: normalizedModelProxy }
     assertModelProxySpec(nextSpec)
     const previousRegistry = this.registry
     let activeCapabilityId = previousCapabilityId
@@ -2934,7 +2939,7 @@ export class SandboxBrokerService implements SandboxProvider {
             ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
             ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
             ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
-            ttlMs: route.ttlMs ?? nextModelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+            ttlMs: route.ttlMs ?? normalizedModelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
           })
           issuedRouteCapabilities.push({ routeId: route.id, provider: route.provider, credentialId: route.credentialId, issued })
         }
@@ -2954,17 +2959,17 @@ export class SandboxBrokerService implements SandboxProvider {
         }
       } else {
         await this.options.modelProxyProvisioner.rebind(previousCapabilityId, {
-          provider: nextModelProxy.provider,
-          credentialId: nextModelProxy.credentialId,
-          upstreamBaseUrl: nextModelProxy.upstreamBaseUrl,
-          ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
-          ...(nextModelProxy.apiProtocols === undefined ? {} : { apiProtocols: nextModelProxy.apiProtocols }),
-          ...(nextModelProxy.authMode === undefined ? {} : { authMode: nextModelProxy.authMode }),
-          ...(nextModelProxy.upstreamHeaders === undefined ? {} : { upstreamHeaders: nextModelProxy.upstreamHeaders }),
-          ...(nextModelProxy.maxRequests === undefined ? {} : { maxRequests: nextModelProxy.maxRequests }),
-          ...(nextModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: nextModelProxy.maxRequestBytes }),
-          ...(nextModelProxy.maxTotalTokens === undefined ? {} : { maxTotalTokens: nextModelProxy.maxTotalTokens }),
-          ...(nextModelProxy.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: nextModelProxy.maxEstimatedCostUsd }),
+          provider: normalizedModelProxy.provider,
+          credentialId: normalizedModelProxy.credentialId,
+          upstreamBaseUrl: normalizedModelProxy.upstreamBaseUrl,
+          ...(normalizedModelProxy.allowedModels === undefined ? {} : { allowedModels: normalizedModelProxy.allowedModels }),
+          ...(normalizedModelProxy.apiProtocols === undefined ? {} : { apiProtocols: normalizedModelProxy.apiProtocols }),
+          ...(normalizedModelProxy.authMode === undefined ? {} : { authMode: normalizedModelProxy.authMode }),
+          ...(normalizedModelProxy.upstreamHeaders === undefined ? {} : { upstreamHeaders: normalizedModelProxy.upstreamHeaders }),
+          ...(normalizedModelProxy.maxRequests === undefined ? {} : { maxRequests: normalizedModelProxy.maxRequests }),
+          ...(normalizedModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: normalizedModelProxy.maxRequestBytes }),
+          ...(normalizedModelProxy.maxTotalTokens === undefined ? {} : { maxTotalTokens: normalizedModelProxy.maxTotalTokens }),
+          ...(normalizedModelProxy.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: normalizedModelProxy.maxEstimatedCostUsd }),
         })
       }
       if (activeCapabilityId === undefined) throw new BrokerError('unavailable', 'model proxy capability id is unavailable')
@@ -3014,22 +3019,22 @@ export class SandboxBrokerService implements SandboxProvider {
       }))
       const firstBinding = routeBindings[0]
       const binding = {
-        endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, nextModelProxy.upstreamBaseUrl),
-        provider: firstBinding?.provider ?? nextModelProxy.provider,
-        credentialId: firstBinding?.credentialId ?? nextModelProxy.credentialId,
+        endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, normalizedModelProxy.upstreamBaseUrl),
+        provider: firstBinding?.provider ?? normalizedModelProxy.provider,
+        credentialId: firstBinding?.credentialId ?? normalizedModelProxy.credentialId,
         capabilityId: activeCapabilityId,
         ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
         ...(routeBindings.length === 0 ? {} : { routes: routeBindings }),
       }
       await writeModelProxyBinding(record.paths.home, binding)
       let agentConfig = record.modelProxyAgentConfig
-      if (nextModelProxy.autoConfigureAgent !== false) {
+      if (normalizedModelProxy.autoConfigureAgent !== false) {
         agentConfig = await configureAgentForModelProxy({
           homeRoot: record.paths.home,
           agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
           endpoint: binding.endpoint,
-          ...(nextModelProxy.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: nextModelProxy.upstreamBaseUrl }),
-          ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+          ...(normalizedModelProxy.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: normalizedModelProxy.upstreamBaseUrl }),
+          ...(normalizedModelProxy.allowedModels === undefined ? {} : { allowedModels: normalizedModelProxy.allowedModels }),
           ...(routeBindings.length === 0 ? {} : {
             routes: routeBindings
               .filter(route => (route.allowedModels?.length ?? 0) > 0)
@@ -3061,8 +3066,8 @@ export class SandboxBrokerService implements SandboxProvider {
       await this.audit.append('sandbox.model_proxy_credential_assigned', {
         name,
         capabilityId: activeCapabilityId,
-        provider: nextModelProxy.provider,
-        credentialId: nextModelProxy.credentialId,
+        provider: normalizedModelProxy.provider,
+        credentialId: normalizedModelProxy.credentialId,
         ...(agentConfig === undefined ? {} : { modelProxyAgentConfigStatus: agentConfig.status }),
       }, now).catch(() => undefined)
       return await this.viewOf(finalRecord)

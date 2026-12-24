@@ -679,6 +679,7 @@ describe('sandbox broker service', () => {
       },
     }])
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
+
     expect(JSON.parse(await readFile(bindingPath, 'utf8'))).toMatchObject({
       capabilityId: 'cap-fake-1',
       provider: 'openrouter',
@@ -737,6 +738,30 @@ describe('sandbox broker service', () => {
       { type: 'sandbox.model_proxy_detached' },
       { type: 'sandbox.model_proxy_credential_assigned' },
     ])
+
+    // maxRequests=0 clears an existing quota in place and the normalized spec
+    // no longer persists the stale cap.
+    await service.assignModelProxyCredential('sbx-auto-proxy', {
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+    })
+    expect(modelProxyProvisioner.rebound.at(-1)).toEqual({
+      capabilityId: 'cap-fake-2',
+      input: {
+        provider: 'openrouter',
+        credentialId: 'openrouter-team',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+        upstreamHeaders: { 'x-opencode-session': 'session-123' },
+      },
+    })
+    const clearedRecord = service.registryView.sandboxes.find(item => item.name === 'sbx-auto-proxy')
+    expect(clearedRecord?.spec.modelProxy?.maxRequests).toBeUndefined()
+    expect(clearedRecord?.spec.modelProxy?.maxTotalTokens).toBeUndefined()
+    expect(clearedRecord?.spec.modelProxy?.maxEstimatedCostUsd).toBeUndefined()
 
     await service.destroy('sbx-auto-proxy', { preserveData: true })
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-2'])

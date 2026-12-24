@@ -13,6 +13,7 @@ afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) }
 async function upstreamServer(options: {
   readonly usage?: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
   readonly sse?: boolean
+  readonly status?: number
 } = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; seenHeaders: Array<Record<string, string | string[] | undefined>>; seenBodies: Array<Record<string, unknown>>; close: () => Promise<void> }> {
   const seenAuth: string[] = []
   const seenPaths: string[] = []
@@ -30,6 +31,11 @@ async function upstreamServer(options: {
       try { body = JSON.parse(raw) as typeof body } catch { /* discovery and streaming requests may be empty */ }
     }
     seenBodies.push(body as Record<string, unknown>)
+    if (options.status !== undefined) {
+      response.writeHead(options.status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { type: 'rate_limit_error', message: 'upstream provider rate limited' } }))
+      return
+    }
     if (options.sse === true) {
       response.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'should-not-forward' })
       response.write('data: {"choices":[{"delta":{"content":"hello"}}]}\n\n')
@@ -578,7 +584,48 @@ describe('HostModelProxy', () => {
     })
     const headers = { authorization: `Bearer ${quota.token}`, 'content-type': 'application/json' }
     expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(200)
-    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(429)
+    const localQuota = await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })
+    expect(localQuota.status).toBe(429)
+    expect(localQuota.headers.get('x-she-error-code')).toBe('model_proxy_quota_exceeded')
+    expect(await localQuota.json()).toMatchObject({
+      error: {
+        type: 'she_model_proxy_quota_exceeded',
+        code: 'model_proxy_quota_exceeded',
+        repair: 'set_capability_unlimited',
+      },
+    })
+
+    // Clearing quota fields to 0/null means unlimited and immediately restores
+    // an already-exhausted capability without changing its id/token.
+    const unlimited = manager.rebind(quota.capability.id, {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url,
+      maxRequests: 0,
+      maxTotalTokens: null as unknown as number,
+      maxEstimatedCostUsd: 0,
+    })
+    expect(unlimited.maxRequests).toBeUndefined()
+    expect(unlimited.maxTotalTokens).toBeUndefined()
+    expect(unlimited.maxEstimatedCostUsd).toBeUndefined()
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(200)
+
+    const upstreamLimited = await upstreamServer({ status: 429 })
+    cleanup.push(upstreamLimited.close)
+    const upstreamCapability = manager.issue({
+      sandboxName: 'sbx-upstream-429', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: upstreamLimited.url,
+    })
+    const upstream429 = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${upstreamCapability.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(upstream429.status).toBe(429)
+    expect(upstream429.headers.get('x-she-error-code')).toBeNull()
+    expect(await upstream429.json()).toMatchObject({
+      error: { type: 'rate_limit_error', message: 'upstream provider rate limited' },
+    })
 
     const small = manager.issue({
       sandboxName: 'sbx-small', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url, maxRequestBytes: 1_024,
@@ -595,7 +642,7 @@ describe('HostModelProxy', () => {
     expect(audit).toContain('"status":413')
     expect(audit).not.toContain('sk-real-provider-secret')
     expect(audit).not.toContain(quota.token)
-    expect(manager.list().find(item => item.id === quota.capability.id)).toMatchObject({ requestCount: 1, lastUsedAt: expect.any(Number) })
+    expect(manager.list().find(item => item.id === quota.capability.id)).toMatchObject({ requestCount: 2, lastUsedAt: expect.any(Number) })
   })
 
   it('supports a private Unix socket transport for a Docker sidecar bridge', async () => {

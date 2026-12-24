@@ -221,7 +221,7 @@ async function submit(): Promise<void> {
         credentials: [selectedCredential.value],
         legacyCredentialId: '',
         hostCredentials: credentials.value,
-        maxRequests: 1000,
+        maxRequests: 0,
         maxTotalTokens: 0,
         maxEstimatedCostUsd: 0,
         autoConfigureAgent: true,

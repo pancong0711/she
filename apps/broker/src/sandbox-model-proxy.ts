@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES, type ModelProxyApiProtocol, type ModelProxyAuthMode, type SandboxModelProxyRouteSpec, type SandboxSpec } from '@she/protocol'
+import { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES, type ModelProxyApiProtocol, type ModelProxyAuthMode, type SandboxModelProxyRouteSpec, type SandboxModelProxySpec, type SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import { assertAgentModelProxyProtocolCompatibility } from './model-proxy-protocol.js'
 
@@ -66,6 +66,30 @@ export interface ResolvedSandboxModelProxyRoute {
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
   readonly maxEstimatedCostUsd?: number
+}
+
+const UNLIMITED_QUOTA_KEYS = ['maxRequests', 'maxTotalTokens', 'maxEstimatedCostUsd'] as const
+
+/**
+ * `0`/`null` mean unlimited for model-proxy quota fields. Normalize them out
+ * of persisted specs so a cleared old capability cannot keep enforcing a
+ * stale 1000-request limit after rebind/recreate.
+ */
+function normalizeQuotaFields<T extends object>(value: T): T {
+  const copy = { ...(value as Record<string, unknown>) }
+  for (const key of UNLIMITED_QUOTA_KEYS) {
+    if (copy[key] === undefined || copy[key] === null || copy[key] === 0) delete copy[key]
+  }
+  return copy as T
+}
+
+export function normalizeModelProxySpec(spec: SandboxModelProxySpec): SandboxModelProxySpec {
+  const normalized = normalizeQuotaFields(spec)
+  if (spec.routes === undefined) return normalized
+  return {
+    ...normalized,
+    routes: spec.routes.map(route => normalizeQuotaFields(route)),
+  }
 }
 
 export function modelProxyRoutesOf(spec: SandboxSpec['modelProxy']): readonly ResolvedSandboxModelProxyRoute[] {

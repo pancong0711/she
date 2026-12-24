@@ -282,6 +282,27 @@ function assertPositiveCost(value: number | undefined, field: string): void {
   }
 }
 
+/**
+ * Normalize quota inputs: undefined/null/0 all mean "unlimited" and are
+ * omitted from persisted capabilities. Explicit positive values are validated.
+ */
+function optionalQuotaInteger(
+  value: number | null | undefined,
+  field: string,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === undefined || value === null || value === 0) return undefined
+  assertPositiveInteger(value, field, min, max)
+  return value
+}
+
+function optionalQuotaCost(value: number | null | undefined, field: string): number | undefined {
+  if (value === undefined || value === null || value === 0) return undefined
+  assertPositiveCost(value, field)
+  return value
+}
+
 const BLOCKED_UPSTREAM_HOSTS = new Set([
   '169.254.169.254',
   'metadata.google.internal',
@@ -731,10 +752,10 @@ export class ModelProxyCapabilityManager {
     validateUpstreamPolicy(upstream, this.upstreamPolicy)
     const ttlMs = input.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')
-    assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
+    const maxRequests = optionalQuotaInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
-    assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
-    assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
+    const maxTotalTokens = optionalQuotaInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
+    const maxEstimatedCostUsd = optionalQuotaCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
     const apiProtocols = normalizeApiProtocols(input.apiProtocols)
     const authMode = normalizeAuthMode(input.authMode)
@@ -752,10 +773,10 @@ export class ModelProxyCapabilityManager {
       ...(apiProtocols === undefined ? {} : { apiProtocols }),
       ...(authMode === undefined ? {} : { authMode }),
       ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
-      ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+      ...(maxRequests === undefined ? {} : { maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
-      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
-      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
+      ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
+      ...(maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd }),
       createdAt,
       expiresAt: createdAt + ttlMs,
     }
@@ -930,10 +951,10 @@ export class ModelProxyCapabilityManager {
     if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
     if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
     if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
-    assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
+    const maxRequests = optionalQuotaInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
-    assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
-    assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
+    const maxTotalTokens = optionalQuotaInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
+    const maxEstimatedCostUsd = optionalQuotaCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
     const apiProtocols = normalizeApiProtocols(input.apiProtocols)
     const authMode = normalizeAuthMode(input.authMode)
@@ -949,10 +970,10 @@ export class ModelProxyCapabilityManager {
       ...(apiProtocols === undefined ? {} : { apiProtocols }),
       ...(authMode === undefined ? {} : { authMode }),
       ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
-      ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+      ...(maxRequests === undefined ? {} : { maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
-      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
-      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
+      ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
+      ...(maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd }),
       createdAt: record.capability.createdAt,
       expiresAt: record.capability.expiresAt,
     }
@@ -1521,8 +1542,21 @@ export class HostModelProxy {
     } catch (error) {
       if (error instanceof ModelProxyCapabilityError && error.code === 'quota_exceeded') {
         await this.audit(request, capability, path, 429, model, body.byteLength, startedAt)
-        response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '60' })
-        response.end(JSON.stringify({ error: { type: 'rate_limit_error', message: 'model proxy capability request quota exceeded' } }))
+        response.writeHead(429, {
+          'content-type': 'application/json',
+          'retry-after': '60',
+          // Distinguishes SHE-local capability quota from an upstream provider 429.
+          'x-she-error-code': 'model_proxy_quota_exceeded',
+        })
+        response.end(JSON.stringify({
+          error: {
+            type: 'she_model_proxy_quota_exceeded',
+            code: 'model_proxy_quota_exceeded',
+            message: 'model proxy capability quota exceeded (SHE local quota, not upstream provider rate limit); set the capability quota to unlimited to recover',
+            retryable: false,
+            repair: 'set_capability_unlimited',
+          },
+        }))
         return
       }
       await this.audit(request, capability, path, 401, model, body.byteLength, startedAt)
