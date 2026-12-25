@@ -1,3 +1,31 @@
+## 0.8.68-dev.1 (2026-12-25)
+
+**Sandbox 重建修复、新镜像构建与新镜像选择**
+
+### Added
+
+- Broker 新增只读 `POST /v1/images/inspect`（能力 `image.inspect`），返回本地镜像不可变 image ID、RepoDigest 与过滤后的 `she.agent.*` 非 secret labels；client、PWA API 与重建向导已接线。
+- PWA「应用设置 / 重建」面板新增受管 recipe 的镜像构建区：可编辑 Agent 版本、新镜像 tag、基础镜像与 `--no-cache`，复用 Companion `agent-image-build` job，构建完成后自动选中并发现新 image ID。
+- 重建面板新增本地镜像选择器，候选包含当前镜像、recipe 默认/标准构建 tag、本地 `she-` 镜像与本次构建产物；选择后自动检测 image ID、recipe 一致性与 `she.agent.asset-revision` 状态。
+- `SandboxApplySettingsRequest` 新增 `forceRecreate?: boolean`，用于显式“应用设置并重建”场景。
+
+### Fixed
+
+- 修复 Broker recreate 在旧容器已 `missing` 时仍尝试 rename 导致 `No such container` 的问题：第二次 inspect 明确区分 `missing` / `stopped` / `running` / `unknown`，只有 `stopped` 才 rename 到 backup，`unknown` fail-closed。
+- 增强 `DockerCliRuntime.inspect()` 解析：`[]`、`{}`、`null` 或缺少合法 State 的响应返回 `unknown`，不再被误判为 `stopped`；`No such object` / `No such container` 统一映射为 `missing`。
+- 修复 `apply-settings` 在无配置变化时静默 no-op 的问题：Broker 在 no-op 判断前检查 main container，显式 `forceRecreate` 或容器 `missing` 均执行重建；`unknown` 仍返回 `unavailable`。
+- 修复切换镜像后可能残留上一张镜像固定 image ID 的风险：镜像选择/输入变化与检测失败会清理自动 pin，检测到新本地镜像后再填入；手动编辑固定 ID 后不再自动覆盖。
+- 重建向导最终提交会携带完整 `agentImage` pin（image ID/digest/recipe/version/asset revision/requireMetadata）并固定发送 `forceRecreate: true`。
+
+### Compatibility
+
+- 不修改 gateway/companion/broker 既有 SSRF、capability、credential 或 SQLite schema；新增字段与 `/v1/images/inspect` 均为 additive。
+- 同名 tag 重建仍会把 tag 指向新 image ID，旧容器继续引用旧 image ID；需要并行保留旧镜像时应在构建区改用新 tag。
+- 仅更新 image ID 不会更新旧镜像内的 sidecar/harness；需使用面板内构建能力或先外部重建 worker 镜像，再重建 sandbox。
+- 自动发现仅填充并提示，仍需用户确认，不绕过 broker fail-closed image pin 校验。
+- `SandboxSettingsService.canonicalAgentId()` 的 recipe ID / canonical Agent ID 语义问题仍是独立待办；修复前重建时仍建议不要勾选“按 Team/Workspace 当前关系重算共享挂载”。
+- core `0.4.65-dev.1` 随 dev 通道统一版本号并包含本次 control-plane/broker 契约与修复。
+
 ## 0.8.67-dev.1 (2026-12-25)
 
 **安全审核整改：挂载边界、附件配额、事件流背压与 model-proxy DNS pinning**
