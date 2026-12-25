@@ -4,7 +4,7 @@
 > Companion: `0.8.64-dev.1`
 > Core: `0.4.61-dev.1`
 > 主题：Task Origin、取消与运行态恢复、Sandbox 事务与共享拓扑
-> 状态：准备发布。
+> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -51,11 +51,48 @@
 
 ## 验证
 
-待构建与校验后写入。
+```text
+pnpm release:check-versions              ✓ companion=0.8.64-dev.1 core=0.4.61-dev.1
+pnpm security:check                      ✓ release hygiene ok
+pnpm notices:check                       ✓
+pnpm typecheck                           ✓
+pnpm test                                ✓ 248 个测试文件 / 1500 个测试
+pnpm pwa:build                           ✓
+git diff --check                         ✓
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.61-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.64-dev.1
+runtime image manifest                   ✓ 9/10 present (qoder missing in local Docker)
+release hygiene (tracked + generated)    ✓ 1557 files scanned
+```
 
 ## 产物校验值
 
-待构建后写入。
+```text
+sha256 core:      d00680fe3e5cdf10f7b05a2d3c2d8527a68029c6c1138499efdba9127412c87d
+bytes core:       535357
+
+sha256 companion: e8418d7e40346f0b68245f8a52af67c342c89416c3ee9efc6460e0577b8b2126
+bytes companion:  2756235
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 65bc5b354d2debab59e4f5cc1d6c86cc70b51c015b42c68beedb66fbe3dbc3fe
+bytes companion manifest:  1201
+
+sha256 core manifest:      23c7fb7f45aff333019712ad0362d1fff355dbc598e160dec72d91adf8505cf4
+bytes core manifest:       773
+
+sha256 runtime images:     39b1f51f767a061a7d4cc68ba65e6afe1cdaa6a59b7d800f0ce0e52019052dda
+bytes runtime images:      8585
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261225092727
+source commit:     1a5c94142ced8af255f0cfbc5aa6f78168134569
+```
 
 ## 安装与更新
 
