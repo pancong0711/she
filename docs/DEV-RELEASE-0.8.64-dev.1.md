@@ -4,7 +4,7 @@
 > Companion: `0.8.64-dev.1`
 > Core: `0.4.61-dev.1`
 > 主题：Task Origin、取消与运行态恢复、Sandbox 事务与共享拓扑
-> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -118,7 +118,14 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 准备发布。
+- 本地构建与校验完成：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（248 files / 1500 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify 与 release hygiene（1557 files，含生成产物）均通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.64-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.64-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.61-dev.1` / `0.8.64-dev.1`（buildId `20261225092727`，source commit `1a5c941`），在线 core/companion bundle、launcher 与其 SHA-256/bytes 均与下方校验值一致；
+- 同批 public packages `v0.1.6-packages.1` 已发布并在线复核 `she-protocol-0.1.4.tgz` / `she-client-0.1.6.tgz` / `she-gateway-sdk-0.1.4.tgz` 与 `SHA256SUMS` digest 一致；
+- Pages `/connectors/0.30.0/feishu4dsh-0.30.0.tgz` 在线镜像 SHA-256 与 companion allowlist pin 一致（`dadc4c51…`）；
+- GitHub Release fallback URL 已复核 core/companion manifest、bundle 与 launcher，与 Pages 产物逐字节一致；
+- GitHub Actions：发布提交 `2147f32` 的 CI run `51701969765`、Pages run `51701969663` 与 Platform Smoke run `51701969661`（`windows-latest` + `macos-latest`）均 success；
+- 发布前去敏检查通过：tracked + generated release hygiene（1557 files）通过，发布说明与解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
