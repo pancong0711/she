@@ -4,7 +4,7 @@
 > Companion: `0.8.66-dev.1`
 > Core: `0.4.63-dev.1`
 > 主题：共享工作区策略解除调用绑定修复
-> 状态：准备发布。
+> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -22,11 +22,48 @@
 
 ## 验证
 
-待构建与校验后写入。
+```text
+pnpm release:check-versions              ✓ companion=0.8.66-dev.1 core=0.4.63-dev.1
+pnpm security:check                      ✓ release hygiene ok
+pnpm notices:check                       ✓
+pnpm typecheck                           ✓
+pnpm test                                ✓ 248 个测试文件 / 1503 个测试
+pnpm pwa:build                           ✓
+git diff --check                         ✓
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.63-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.66-dev.1
+runtime image manifest                   ✓ 9/10 present (qoder missing in local Docker)
+release hygiene (tracked + generated)    ✓ 1563 files scanned
+```
 
 ## 产物校验值
 
-待构建后写入。
+```text
+sha256 core:      7db727885385b4f106947ae26dcdbffd534ab6247e6c44c0f5fd032f87780258
+bytes core:       535361
+
+sha256 companion: b2f2c6423a005dff5997ff82f40f4439638a15a2413fde0287aff79d173b8602
+bytes companion:  3628946
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 2bc974b23374853939ecc4f11afb2fc4461b5b56d5c5cd4280ccafc2ec0e6964
+bytes companion manifest:  1201
+
+sha256 core manifest:      0732a88091d89248ced9428e20394390c4e006d003500730ebdebf1f309edc03
+bytes core manifest:       773
+
+sha256 runtime images:     8b991298cc960c5ee059f577c800fbd9db8fbb5575a7a7d258244d4ad8dbe9f2
+bytes runtime images:      8585
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261225120458
+source commit:     5a4f15e46ce6b8c691567e00d0ad0d39ddf1526c
+```
 
 ## 安装与更新
 
