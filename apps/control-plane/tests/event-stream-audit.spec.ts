@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryEventStore } from '@she/control'
 import { SheClient } from '@she/client'
+import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { ControlPlaneServer } from '@she/control-plane'
 import type { SheDomainEvent } from '@she/core'
 import { ApprovalError } from '@she/approval'
@@ -192,6 +193,55 @@ describe('event stream audit fixes', () => {
         conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
       },
     })
+    await iterator.return?.()
+  })
+
+
+  it('stamps Task Origin metadata onto approval events for shared-topic routing', async () => {
+    const store = new InMemoryEventStore()
+    const approvalId = PERMISSION_APPROVAL_FIXTURE.request.approvalId
+    await store.append([{
+      eventId: 'evt-approval-scope',
+      aggregateType: 'approval',
+      aggregateId: approvalId,
+      type: 'approval.requested',
+      occurredAt: 1_700_000_000_000,
+      payload: {
+        approvalId,
+        kind: 'permission',
+        taskId: 'task-child-approval',
+        topicId: 'topic-shared',
+        approval: PERMISSION_APPROVAL_FIXTURE,
+      },
+    }])
+    const scopeInputs: Array<{ readonly taskId?: string; readonly topicId?: string }> = []
+    const { socketPath } = await server(store, {
+      eventScopeMetadata: (_auth, input) => {
+        scopeInputs.push(input)
+        return input.taskId === 'task-child-approval'
+          ? {
+              connectorId: 'feishu-1',
+              principalId: 'alice',
+              conversationKey: 'connector:feishu-1:user:alice:conversation:chat-origin',
+            }
+          : undefined
+      },
+    })
+    const client = new SheClient({ socketPath, timeoutMs: 1_000 })
+    const iterator = client.events({ tail: 'earliest' })[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    expect(first.value).toMatchObject({
+      type: 'approval',
+      event: {
+        type: 'approval.requested',
+        cursor: 'evt:1',
+        taskId: 'task-child-approval',
+        connectorId: 'feishu-1',
+        principalId: 'alice',
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-origin',
+      },
+    })
+    expect(scopeInputs[0]).toMatchObject({ taskId: 'task-child-approval', topicId: 'topic-shared' })
     await iterator.return?.()
   })
 

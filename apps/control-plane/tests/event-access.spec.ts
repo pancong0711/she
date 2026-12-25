@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { createEventStreamAccess, type EventAccessDeps } from '../src/event-access.js'
+import { createEventStreamAccess, type EventAccessDeps, type EventAccessRoute, type EventAccessTask } from '../src/event-access.js'
 import type { ControlPlaneAuthContext } from '../src/server.js'
 
 const alice: ControlPlaneAuthContext = { kind: 'connector', connectorId: 'feishu-1', principalId: 'alice' }
 const owner: ControlPlaneAuthContext = { kind: 'owner' }
 
-function deps(): EventAccessDeps {
-  const tasks = new Map<string, NonNullable<EventAccessDeps['tasks']> extends { get(id: string): Promise<infer T> } ? NonNullable<T> : never>()
+function deps(options: {
+  readonly extraRoutes?: readonly EventAccessRoute[]
+  readonly extraTasks?: readonly EventAccessTask[]
+} = {}): EventAccessDeps {
+  const tasks = new Map<string, EventAccessTask>()
   tasks.set('task-root', {
     id: 'task-root', topicId: 'topic-a', workspaceId: 'ws-a', teamGroupId: 'team-a',
     agentId: 'agent-root', agentSessionId: 'session-root',
@@ -28,14 +31,15 @@ function deps(): EventAccessDeps {
     id: 'task-legacy-topic', topicId: 'topic-a',
     agentId: 'agent-root', agentSessionId: null,
   })
-  const routes = [{
+  for (const task of options.extraTasks ?? []) tasks.set(task.id, task)
+  const routes: EventAccessRoute[] = [{
     connectorId: 'feishu-1',
     conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
     topicId: 'topic-a',
     workspaceId: 'ws-a',
     activeAgentId: 'agent-root',
     activeAgentSessionId: 'session-root',
-  }]
+  }, ...(options.extraRoutes ?? [])]
   return {
     entryRoutes: {
       listByConnector: async connectorId => connectorId === 'feishu-1'
@@ -43,10 +47,8 @@ function deps(): EventAccessDeps {
         : [],
     },
     routes: {
-      get: async (connectorId, conversationKey) => connectorId === 'feishu-1'
-        && conversationKey === routes[0]!.conversationKey
-        ? routes[0]
-        : undefined,
+      get: async (connectorId, conversationKey) =>
+        routes.find(route => route.connectorId === connectorId && route.conversationKey === conversationKey),
       listAll: async () => routes,
     },
     tasks: { get: async id => tasks.get(id) },
@@ -108,5 +110,48 @@ describe('event access hard-scope authorization', () => {
       principalId: 'alice',
       conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
     })
+  })
+
+  it('prefers persisted task origin and fails closed when shared routes are ambiguous', async () => {
+    const access = createEventStreamAccess(deps({
+      extraRoutes: [{
+        connectorId: 'feishu-1',
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+        topicId: 'topic-a',
+        workspaceId: 'ws-a',
+        activeAgentId: 'agent-root',
+        activeAgentSessionId: 'session-root',
+      }],
+      extraTasks: [{
+        id: 'task-child-origin',
+        topicId: 'topic-a',
+        workspaceId: 'ws-a',
+        teamGroupId: 'team-a',
+        agentId: 'agent-worker',
+        agentSessionId: 'session-worker',
+        parentTaskId: 'task-root',
+        rootTaskId: 'task-root',
+        originConnectorId: 'feishu-1',
+        originPrincipalId: 'alice',
+        originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+      }],
+    }))
+
+    // Approval/legacy event metadata for a Task always comes from the task's
+    // immutable origin, even though both Feishu windows share the same Team,
+    // Topic and AgentSession.
+    await expect(access.eventScopeMetadata(alice, {
+      taskId: 'task-child-origin', topicId: 'topic-a', teamGroupId: 'team-a',
+    })).resolves.toEqual({
+      connectorId: 'feishu-1',
+      principalId: 'alice',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+    })
+
+    // A legacy task without origin must not get a guessed conversation key
+    // when the session/workspace/topic route candidates are ambiguous.
+    await expect(access.eventScopeMetadata(alice, {
+      taskId: 'task-root', topicId: 'topic-a',
+    })).resolves.toEqual({ connectorId: 'feishu-1', principalId: 'alice' })
   })
 })

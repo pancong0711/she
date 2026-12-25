@@ -33,6 +33,10 @@ export interface EventAccessTask {
   readonly agentSessionId: string | null
   readonly parentTaskId?: string
   readonly rootTaskId?: string
+  /** Immutable ingress origin persisted when the task was created. */
+  readonly originConnectorId?: string
+  readonly originPrincipalId?: string
+  readonly originConversationKey?: string
 }
 
 export interface EventAccessSession {
@@ -205,6 +209,25 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
     return false
   }
 
+  /**
+   * Resolve a route only when the current key selects exactly one candidate.
+   * Two Feishu windows may deliberately share a Team, Topic and AgentSession;
+   * picking the first route in that case would stamp the wrong conversationKey
+   * onto task/approval events and route them into the wrong window. Callers
+   * should fall through to a more specific key or fail closed.
+   */
+  const uniqueRoute = (
+    candidates: readonly EventAccessRoute[],
+    predicate: (route: EventAccessRoute) => boolean,
+  ): EventAccessRoute | undefined => {
+    const matches = new Map<string, EventAccessRoute>()
+    for (const route of candidates) {
+      if (!predicate(route)) continue
+      matches.set(`${route.connectorId ?? ''}\u0000${route.conversationKey}`, route)
+    }
+    return matches.size === 1 ? matches.values().next().value : undefined
+  }
+
   const resolveRoute = async (
     auth: ControlPlaneAuthContext,
     input: EventAuthorizationInput,
@@ -221,19 +244,19 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
       ?? task?.agentSessionId
       ?? undefined
     if (sessionId !== undefined) {
-      const bySession = candidates.find(route => route.activeAgentSessionId === sessionId)
+      const bySession = uniqueRoute(candidates, route => route.activeAgentSessionId === sessionId)
       if (bySession !== undefined) return bySession
     }
     const workspaceId = input.workspaceId ?? task?.workspaceId ?? session?.workspaceId
     const agentId = task?.agentId
     if (workspaceId !== undefined && agentId !== undefined) {
-      const byWorkspaceAgent = candidates.find(route =>
+      const byWorkspaceAgent = uniqueRoute(candidates, route =>
         route.workspaceId === workspaceId && route.activeAgentId === agentId)
       if (byWorkspaceAgent !== undefined) return byWorkspaceAgent
     }
     const topicId = input.topicId ?? task?.topicId
     if (topicId !== undefined) {
-      const byTopic = candidates.find(route => route.topicId === topicId)
+      const byTopic = uniqueRoute(candidates, route => route.topicId === topicId)
       if (byTopic !== undefined) return byTopic
     }
     return undefined
@@ -273,6 +296,28 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
   return {
     eventScopeMetadata: async (auth, input) => {
       const task = input.taskId === undefined ? undefined : await deps.tasks?.get(input.taskId)
+      // The Task Origin is immutable and more authoritative than any current
+      // route lookup. This is essential for approval events (which do not
+      // persist origin fields themselves) and for two Feishu windows sharing
+      // one Topic/AgentSession: the task still belongs to the window that
+      // created it, and child-task approvals must inherit that same key.
+      const originConversationKey = task?.originConversationKey?.trim()
+      if (originConversationKey !== undefined && originConversationKey !== '') {
+        const parsed = parsePrincipalConversationKey(originConversationKey)
+        const connectorId = task?.originConnectorId?.trim()
+          || parsed?.connectorId
+          || auth.connectorId
+          || undefined
+        const principalId = task?.originPrincipalId?.trim()
+          || parsed?.principalId
+          || auth.principalId
+          || undefined
+        return {
+          ...(connectorId === undefined || connectorId === '' ? {} : { connectorId }),
+          ...(principalId === undefined || principalId === '' ? {} : { principalId }),
+          conversationKey: originConversationKey,
+        }
+      }
       const sessionId = input.agentSessionId ?? task?.agentSessionId ?? undefined
       const session = sessionId === undefined ? undefined : await deps.sessions?.get(sessionId)
       const route = await resolveRoute(auth, input, task, session)
