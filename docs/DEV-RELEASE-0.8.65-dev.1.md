@@ -4,7 +4,7 @@
 > Companion: `0.8.65-dev.1`
 > Core: `0.4.62-dev.1`
 > 主题：feishu4dsh connector 0.30.1 与按 release 的 SHE package 校验
-> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、connector 0.30.1 镜像、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -106,7 +106,13 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 准备发布。
+- 本地构建与校验完成：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（248 files / 1502 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify、connector asset staging 与 release hygiene（1562 files，含生成产物）均通过；companion bundle 已内嵌 connector `0.30.1` 及其 `@she/client 0.1.6` / `@she/protocol 0.1.4` 资产；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.65-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.65-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.62-dev.1` / `0.8.65-dev.1`（buildId `20261225103823`，source commit `454e4e1`），在线 core/companion bundle、launcher 与其 SHA-256/bytes 均与下方校验值一致；
+- Pages `/connectors/0.30.1/` 镜像在线复核通过：`feishu4dsh-0.30.1.tgz`、`she-client-0.1.6.tgz`、`she-protocol-0.1.4.tgz` 的 SHA-256 与 companion allowlist pin 逐一一致；
+- GitHub Release fallback URL 已复核 core/companion manifest、bundle 与 launcher，与 Pages 产物逐字节一致；
+- GitHub Actions：发布提交 `8828b054099c3a6ca991fa3ec8efcde6f2f8f435` 的 CI run `51711005428`、Pages run `51711005412` 与 Platform Smoke run `51711005450`（`windows-latest` + `macos-latest`）均 success；
+- 发布前去敏检查通过：tracked + generated release hygiene（1562 files）通过，发布说明与解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
