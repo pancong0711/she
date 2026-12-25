@@ -53,36 +53,36 @@ git diff --check                         ✓
 bash scripts/build-dev-release.sh artifacts/dev  ✓
 core bundle smoke                        ✓ 0.4.66-dev.1 (control=ok, broker=ok)
 verify-companion-bundle                  ✓ 0.8.69-dev.1
-runtime image manifest                   ✓ __RUNTIME_SUMMARY__
-release hygiene (tracked + generated)    ✓ __HYGIENE_SUMMARY__
+runtime image manifest                   ✓ 9/10 present (qoder missing in local Docker)
+release hygiene (tracked + generated)    ✓ 1574 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-sha256 core:      __CORE_SHA__
-bytes core:       __CORE_BYTES__
+sha256 core:      f799bbc7f0bdc8b97e416a928c92741db1a6ff08c97577bf1c3cf9a8bd191cce
+bytes core:       541862
 
-sha256 companion: __COMPANION_SHA__
-bytes companion:  __COMPANION_BYTES__
+sha256 companion: 318ee9cb650012b1022237b14e4e4945de794b4ceeade4ce34833c36f3f20cec
+bytes companion:  3632300
 
-sha256 launcher:  __LAUNCHER_SHA__
-bytes launcher:   __LAUNCHER_BYTES__
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
 
-sha256 companion manifest: __COMPANION_MANIFEST_SHA__
-bytes companion manifest:  __COMPANION_MANIFEST_BYTES__
+sha256 companion manifest: 19178c13866f2c6046088759b22278e12b94396c9f9871e5d24ee07e95147e08
+bytes companion manifest:  1201
 
-sha256 core manifest:      __CORE_MANIFEST_SHA__
-bytes core manifest:       __CORE_MANIFEST_BYTES__
+sha256 core manifest:      40f1f7d5c94afa2eff61b58b6353ef47702bc7c6ddef85f4ccd4061a7a778093
+bytes core manifest:       773
 
-sha256 runtime images:     __RUNTIME_MANIFEST_SHA__
-bytes runtime images:      __RUNTIME_MANIFEST_BYTES__
+sha256 runtime images:     b17096f7a08f0ce83fea3d06a2f5a10c90a237a177cb22e13988e859144624da
+bytes runtime images:      8585
 
-sha256 install-companion.sh:   __INSTALL_SH_SHA__
-sha256 install-companion.ps1:  __INSTALL_PS1_SHA__
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
 
-buildId:           __BUILD_ID__
-source commit:     __SOURCE_COMMIT__
+buildId:           20261225190444
+source commit:     be1cadaa3a0a8f16166b6c5b20e9c09f12b791e5
 ```
 
 ## 安装与更新
