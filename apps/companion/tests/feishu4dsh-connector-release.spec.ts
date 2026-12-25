@@ -18,8 +18,8 @@ describe('feishu4dsh standalone connector releases', () => {
   it('pins the connector and its SHE client packages to immutable release assets', () => {
     const release = resolveFeishu4dshConnectorRelease(DEFAULT_FEISHU4DSH_CONNECTOR_VERSION)
     expect(release).toMatchObject({
-      version: '0.29.0',
-      tag: 'connector-v0.29.0',
+      version: '0.30.0',
+      tag: 'connector-v0.30.0',
       npmDependencies: [{ name: 'dingtalk-stream', version: '2.1.6-beta.1' }],
     })
     expect(release.assets.map(asset => asset.packageName)).toEqual([
@@ -28,13 +28,15 @@ describe('feishu4dsh standalone connector releases', () => {
       '@she/protocol',
     ])
     for (const asset of release.assets) {
-      expect(asset.url).toMatch(/^https:\/\/pancong0711\.github\.io\/she\/connectors\/0\.29\.0\//)
+      expect(asset.url).toMatch(/^https:\/\/pancong0711\.github\.io\/she\/connectors\/0\.30\.0\//)
       expect(asset.fallbackUrl).toMatch(/^https:\/\/github\.com\/pancong0711\/(?:feishu4dsh|she)\/releases\/download\//)
       expect(asset.fileName).toMatch(/^[A-Za-z0-9@._-]+\.tgz$/)
       expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/)
     }
-    expect(FEISHU4DSH_CONNECTOR_RELEASES['0.29.0']).toBe(release)
-    expect(release.assets.find(asset => asset.id === 'connector')?.sha256).toBe('de307c4a3589b9fdd7182faf202ff04ae294a980a6300cc8aeb42d014974d607')
+    expect(FEISHU4DSH_CONNECTOR_RELEASES['0.30.0']).toBe(release)
+    expect(release.assets.find(asset => asset.id === 'connector')?.sha256).toBe('dadc4c5168a6894bcd4e961315ae33023e0c0f3651778020b4340a883573b832')
+    expect(release.assets.find(asset => asset.id === 'she-client')?.sha256).toBe('97cb01b2d0b1311f7d585b0ab60296ebca65978b020f747b0397af2f3e94298b')
+    expect(release.assets.find(asset => asset.id === 'she-protocol')?.sha256).toBe('34a4130c71b01708085907a53db5e548c2305933310aaf27c28723b1ea57418e')
   })
 
   it('rejects unknown or unsafe versions instead of turning them into npm specs', () => {
@@ -74,7 +76,7 @@ describe('feishu4dsh standalone connector releases', () => {
   })
 
   it('treats latest as the latest SHE-verified connector release', () => {
-    expect(LATEST_FEISHU4DSH_CONNECTOR_VERSION).toBe('0.29.0')
+    expect(LATEST_FEISHU4DSH_CONNECTOR_VERSION).toBe('0.30.0')
     expect(resolveFeishu4dshConnectorRelease('latest')).toBe(FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION])
   })
 
@@ -86,31 +88,31 @@ describe('feishu4dsh standalone connector releases', () => {
 
   it('reports upstream latest and only marks pinned versions as installable', () => {
     const latest = evaluateFeishu4dshLatestRelease({
-      tag_name: 'connector-v0.29.0',
-      html_url: 'https://github.com/pancong0711/feishu4dsh/releases/tag/connector-v0.29.0',
-      published_at: '2026-12-21T02:20:00Z',
+      tag_name: 'connector-v0.30.0',
+      html_url: 'https://github.com/pancong0711/feishu4dsh/releases/tag/connector-v0.30.0',
+      published_at: '2026-12-24T14:52:50Z',
       assets: [
-        { name: 'feishu4dsh-0.29.0.tgz', size: 1135364 },
-        { name: 'SHA256SUMS-feishu4dsh-0.29.0.txt', size: 88 },
+        { name: 'feishu4dsh-0.30.0.tgz', size: 734680 },
+        { name: 'SHA256SUMS-feishu4dsh-0.30.0.txt', size: 88 },
       ],
     })
     expect(latest).toMatchObject({
       status: 'up_to_date',
-      upstreamVersion: '0.29.0',
-      verifiedVersion: '0.29.0',
+      upstreamVersion: '0.30.0',
+      verifiedVersion: '0.30.0',
       installable: true,
       updateAvailable: false,
       checksumAvailable: true,
     })
     const unverified = evaluateFeishu4dshLatestRelease({
-      tag_name: 'connector-v0.30.0',
+      tag_name: 'connector-v0.30.1',
       html_url: 'https://example.invalid/release',
-      assets: [{ name: 'feishu4dsh-0.30.0.tgz', size: 1 }],
+      assets: [{ name: 'feishu4dsh-0.30.1.tgz', size: 1 }],
     })
     expect(unverified).toMatchObject({
       status: 'newer_unverified',
-      upstreamVersion: '0.30.0',
-      verifiedVersion: '0.29.0',
+      upstreamVersion: '0.30.1',
+      verifiedVersion: '0.30.0',
       installable: false,
       updateAvailable: true,
       checksumAvailable: false,

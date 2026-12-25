@@ -1,3 +1,31 @@
+## 0.8.64-dev.1 (2026-12-25)
+
+**Task Origin、取消与运行态恢复、Sandbox 事务与共享拓扑**
+
+### Added
+
+- Core `Task` 持久化不可变 Task Origin（`origin_connector_id` / `origin_principal_id` / `origin_conversation_key` / `origin_workspace_id` / `origin_agent_session_id`），SQLite schema 升至 **v41**；任务创建、子任务继承与连接器作用域判权统一以 Origin 为准。
+- 宿主统一 Task 身份与终态信封：`title` / `seq` / `parentTaskId` / `rootTaskId` / `sourceAgentId` / `sourceAgentRole` / `resultPath` 贯穿任务事件、Gateway 与 PWA，`TaskTerminalEnvelope` 统一终态首行与 Worker 展示口径。
+- Task 取消与运行态恢复：可中断卡死 turn、turn watchdog、sidecar generation fencing、`task.cancel` 与宿主运行态指标；新增 `team_wait_for_task` 复用 DurableWait 的阻塞等待。
+- 宿主工具调用遥测：按 `toolCallId` 聚合并暴露运行态活动；任务详情可查看活跃 turn、等待/取消入口。
+- 共享工作区与拓扑：Agent 个人共享目录、Team 星型共享空间（`ensureTeamSharedSpace`）、跨 Team Coordinator 只读共享、SharedTopology 只读投影、草稿 Save & Apply 引擎、协作强度布局图谱画布与成员聚合端点。
+- Sandbox 事务能力：单条与批量 `apply-settings`、同网络模式族事务迁移与回滚、policy-only shared mount detach / `pendingRecreate`、shared resource CRUD 与 outbox 文件 transfer/export；DSH required writable overlay、批量停止与 worker image asset revision。
+- Model Proxy：默认无限配额、0/null 配额规范化与旧 cap 修复、本地/上游 429 区分、同网络模式族 Route 编辑与迁移。
+- Gateway 与 PWA F2：`GatewayMessageResult.conversationKey`；审批与任务事件按 Task Origin 路由，唯一匹配否则 fail-closed；Origin-less 任务不再合成窗口键；artifact 事件补全任务身份、硬范围与 Origin；ETag/If-None-Match 304；Events 虚拟滚动与完整分页；Teams/审计/Task 分页竞态修复；Dashboard 统一 operational-health 轮询。
+
+### Changed
+
+- Gateway artifact / task / approval 事件携带完整身份与 Task Origin 元数据；`task.terminalEnvelope` 为 additive optional 字段，不改变 gateway.v1 既有必填项。
+- feishu4dsh connector allowlist 新增并默认固定已审核的 **0.30.0**（含 A2/E1/E2 目标路由与终态信封），旧 pinned 版本仍可安装；connector 0.30.0 自身仍 pin `@she/client 0.1.5` / `@she/protocol 0.1.3`。
+- 同批发布 SHE public packages `v0.1.6-packages.1`：`@she/protocol 0.1.4`、`@she/client 0.1.6`、`@she/gateway-sdk 0.1.4`，供后续 connector 版本升级 pin。
+
+### Compatibility
+
+- SQLite v41 为纯加列迁移，已有任务行 `origin_*` 为 `NULL` 时按 Origin-less 兼容路径处理，不破坏旧数据。
+- 新 Gateway / protocol 字段均为 additive optional；旧 connector 可继续使用旧 packages 与结构兼容层。
+- 无 Origin 的 PWA/后台/历史任务不再被注入猜测的 Feishu 窗口 `conversationKey`，由 connector 缓冲并输出诊断。
+- 本版同时更新 companion `0.8.64-dev.1` 与 core `0.4.61-dev.1`。
+
 ## 0.8.63-dev.1 (2026-12-24)
 
 **A2A 消息指针化、Task 报告前缀与 Team 星型共享空间**
