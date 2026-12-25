@@ -906,6 +906,7 @@ export class TaskRunner {
             ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
             ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+            ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
             kind: artifact.kind,
             fileName: artifact.fileName,
             bytes: artifact.bytes,

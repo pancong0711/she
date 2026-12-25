@@ -104,6 +104,8 @@ const teamTasksNextOffset = ref<number | null>(null)
 const teamTasksLoadingMore = ref(false)
 let teamSelectionVersion = 0
 let teamDataGeneration = 0
+/** Team whose rows are currently rendered; used to avoid leaking old rows across selections. */
+let loadedTeamId = ''
 let messagesLoadMoreVersion = 0
 let auditLoadMoreVersion = 0
 let teamTasksLoadMoreVersion = 0
@@ -285,6 +287,44 @@ async function selectTeam(teamId: string): Promise<void> {
   await refreshSelected()
 }
 
+interface TeamPaginationSnapshot {
+  readonly messagesHasMore: boolean
+  readonly messagesNextOffset: number | null
+  readonly auditHasMore: boolean
+  readonly auditNextCursor: string | null
+  readonly teamTasksHasMore: boolean
+  readonly teamTasksNextOffset: number | null
+}
+
+function captureTeamPagination(): TeamPaginationSnapshot {
+  return {
+    messagesHasMore: messagesHasMore.value,
+    messagesNextOffset: messagesNextOffset.value,
+    auditHasMore: auditHasMore.value,
+    auditNextCursor: auditNextCursor.value,
+    teamTasksHasMore: teamTasksHasMore.value,
+    teamTasksNextOffset: teamTasksNextOffset.value,
+  }
+}
+
+function restoreTeamPagination(snapshot: TeamPaginationSnapshot): void {
+  messagesHasMore.value = snapshot.messagesHasMore
+  messagesNextOffset.value = snapshot.messagesNextOffset
+  auditHasMore.value = snapshot.auditHasMore
+  auditNextCursor.value = snapshot.auditNextCursor
+  teamTasksHasMore.value = snapshot.teamTasksHasMore
+  teamTasksNextOffset.value = snapshot.teamTasksNextOffset
+}
+
+function clearSelectedTeamData(): void {
+  members.value = []
+  messages.value = []
+  audit.value = []
+  teamTasks.value = []
+  groupModelCatalogs.value = []
+  groupModelSelection.value = ''
+}
+
 function resetTeamPagination(): void {
   // Invalidate any in-flight load-more request from the previous Team or
   // filter so it cannot mutate the new list or clear the new request's busy
@@ -315,18 +355,19 @@ function messageQuery(offset: number) {
 async function refreshSelected(): Promise<void> {
   const requestVersion = ++teamSelectionVersion
   const generation = ++teamDataGeneration
+  const teamId = selectedId.value
+  const teamChanged = teamId !== loadedTeamId
+  const previousPagination = captureTeamPagination()
   resetTeamPagination()
-  if (selectedId.value === '') {
-    members.value = []
-    messages.value = []
-    audit.value = []
-    teamTasks.value = []
-    groupModelCatalogs.value = []
+  error.value = ''
+  if (teamId === '') {
+    loadedTeamId = ''
+    clearSelectedTeamData()
+    loading.value = false
     return
   }
-  const teamId = selectedId.value
+  if (teamChanged) clearSelectedTeamData()
   loading.value = true
-  error.value = ''
   try {
     const [memberRows, messagePage, auditPage, taskRows, modelRows] = await Promise.all([
       loadAgentGroupMembers(teamId),
@@ -338,10 +379,11 @@ async function refreshSelected(): Promise<void> {
       loadGroupAgentModels(teamId),
     ])
     if (requestVersion !== teamSelectionVersion || generation !== teamDataGeneration || selectedId.value !== teamId) return
+    loadedTeamId = teamId
     members.value = memberRows
     groupModelCatalogs.value = modelRows
-    if (groupModelSelection.value === '' && groupModelOptions.value.length > 0) {
-      groupModelSelection.value = groupModelOptions.value[0]!.key
+    if (!groupModelOptions.value.some(option => option.key === groupModelSelection.value)) {
+      groupModelSelection.value = groupModelOptions.value[0]?.key ?? ''
     }
     messages.value = messagePage.messages
     messagesHasMore.value = messagePage.hasMore
@@ -355,6 +397,10 @@ async function refreshSelected(): Promise<void> {
     teamTasksNextOffset.value = teamTasksHasMore.value ? TEAM_TASKS_PAGE_SIZE : null
   } catch (cause) {
     if (requestVersion !== teamSelectionVersion || selectedId.value !== teamId) return
+    // On a failed refresh of the same Team keep the previous rows and their
+    // pagination bounds usable; on a Team switch stale rows were already
+    // cleared so a failed load cannot masquerade as the new Team's data.
+    if (!teamChanged) restoreTeamPagination(previousPagination)
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     if (requestVersion === teamSelectionVersion) loading.value = false

@@ -228,6 +228,34 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
     return matches.size === 1 ? matches.values().next().value : undefined
   }
 
+  /**
+   * Walk a task tree to find the closest persisted immutable Origin. Team
+   * children copy Origin at creation time, but historical or partially
+   * backfilled rows may only carry it on an ancestor. This walk never invents
+   * an Origin from the current route.
+   */
+  const findTaskOrigin = async (
+    task: EventAccessTask,
+  ): Promise<{ readonly task: EventAccessTask; readonly conversationKey: string } | undefined> => {
+    const queue: EventAccessTask[] = [task]
+    const visited = new Set<string>()
+    while (queue.length > 0 && visited.size < 16) {
+      const current = queue.shift()
+      if (current === undefined || visited.has(current.id)) continue
+      visited.add(current.id)
+      const conversationKey = current.originConversationKey?.trim()
+      if (conversationKey !== undefined && conversationKey !== '') {
+        return { task: current, conversationKey }
+      }
+      for (const ancestorId of [current.parentTaskId, current.rootTaskId]) {
+        if (ancestorId === undefined || ancestorId === '' || visited.has(ancestorId)) continue
+        const ancestor = await deps.tasks?.get(ancestorId)
+        if (ancestor !== undefined) queue.push(ancestor)
+      }
+    }
+    return undefined
+  }
+
   const resolveRoute = async (
     auth: ControlPlaneAuthContext,
     input: EventAuthorizationInput,
@@ -296,31 +324,41 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
   return {
     eventScopeMetadata: async (auth, input) => {
       const task = input.taskId === undefined ? undefined : await deps.tasks?.get(input.taskId)
-      // The Task Origin is immutable and more authoritative than any current
-      // route lookup. This is essential for approval events (which do not
-      // persist origin fields themselves) and for two Feishu windows sharing
-      // one Topic/AgentSession: the task still belongs to the window that
-      // created it, and child-task approvals must inherit that same key.
-      const originConversationKey = task?.originConversationKey?.trim()
-      if (originConversationKey !== undefined && originConversationKey !== '') {
-        const parsed = parsePrincipalConversationKey(originConversationKey)
-        const connectorId = task?.originConnectorId?.trim()
+      const origin = task === undefined ? undefined : await findTaskOrigin(task)
+      // The Task Origin (direct or inherited from the task tree) is immutable
+      // and more authoritative than any current route lookup. This is essential
+      // for approval events (which do not persist origin fields themselves) and
+      // for two Feishu windows sharing one Topic/AgentSession.
+      if (origin !== undefined) {
+        const parsed = parsePrincipalConversationKey(origin.conversationKey)
+        // Origin metadata must come from the persisted task/key itself. Do not
+        // backfill from the stream's auth context: a connector token receiving
+        // a task created by another connector must not relabel that task as its
+        // own window.
+        const connectorId = origin.task.originConnectorId?.trim()
+          || task?.originConnectorId?.trim()
           || parsed?.connectorId
-          || auth.connectorId
           || undefined
-        const principalId = task?.originPrincipalId?.trim()
+        const principalId = origin.task.originPrincipalId?.trim()
+          || task?.originPrincipalId?.trim()
           || parsed?.principalId
-          || auth.principalId
           || undefined
         return {
           ...(connectorId === undefined || connectorId === '' ? {} : { connectorId }),
           ...(principalId === undefined || principalId === '' ? {} : { principalId }),
-          conversationKey: originConversationKey,
+          conversationKey: origin.conversationKey,
         }
       }
-      const sessionId = input.agentSessionId ?? task?.agentSessionId ?? undefined
+      // A persisted task with no Origin (for example a PWA/background task) has
+      // no channel window to return to. Falling back to the current route here
+      // would let a connector scoped token inherit a Feishu conversationKey and
+      // render the PWA task into a Feishu chat. Fail closed; only events without
+      // a task row (for example standalone approvals) keep the legacy route
+      // resolver below.
+      if (task !== undefined) return undefined
+      const sessionId = input.agentSessionId
       const session = sessionId === undefined ? undefined : await deps.sessions?.get(sessionId)
-      const route = await resolveRoute(auth, input, task, session)
+      const route = await resolveRoute(auth, input, undefined, session)
       if (route !== undefined) {
         const parsed = parsePrincipalConversationKey(route.conversationKey)
         const connectorId = route.connectorId ?? auth.connectorId ?? parsed?.connectorId

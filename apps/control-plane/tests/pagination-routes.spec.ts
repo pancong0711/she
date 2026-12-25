@@ -101,7 +101,9 @@ describe('pagination routes', () => {
     })
     expect((await jsonRequest(socketPath, 'POST', '/v1/communications/page')).status).toBe(405)
     expect((await jsonRequest(socketPath, 'GET', '/v1/communications/comm-1?offset=-1')).status).toBe(404)
+    expect((await jsonRequest(socketPath, 'GET', '/v1/communications/claim')).status).toBe(405)
     expect((await jsonRequest(socketPath, 'GET', '/v1/communications/page?offset=-1')).status).toBe(400)
+    expect((await jsonRequest(socketPath, 'GET', '/v1/communications/page?offset=')).status).toBe(400)
     expect((await jsonRequest(socketPath, 'GET', '/v1/communications/page?limit=501')).status).toBe(400)
   })
 

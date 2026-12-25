@@ -73,7 +73,9 @@ export async function handleCommunicationRoutes(
   const listOffset = (): number | undefined => {
     const raw = url.searchParams.get('offset')
     if (raw === null) return 0
-    const parsed = Number(raw)
+    const trimmed = raw.trim()
+    if (trimmed === '') return undefined
+    const parsed = Number(trimmed)
     return Number.isInteger(parsed) && parsed >= 0 && parsed <= 100_000 ? parsed : undefined
   }
 
@@ -161,6 +163,27 @@ export async function handleCommunicationRoutes(
     return true
   }
 
+  // Reserve `/claim` before the generic `/:id` detail route so GET cannot be
+  // interpreted as a communication id and non-POST methods get an explicit 405.
+  if (url.pathname === '/v1/communications/claim') {
+    if (request.method !== 'POST') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    const body = await readJson() as unknown
+    if (typeof body !== 'object' || body === null || Array.isArray(body)
+      || typeof (body as { recipientAgentId?: unknown }).recipientAgentId !== 'string'
+      || ((body as { recipientAgentId: string }).recipientAgentId.trim() === '')) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'recipientAgentId is required')))
+      return true
+    }
+    const rawLimit = (body as { limit?: unknown }).limit
+    const limit = typeof rawLimit === 'number' && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? rawLimit : 20
+    const claimed = await handlers.claim({ recipientAgentId: (body as { recipientAgentId: string }).recipientAgentId.trim(), limit })
+    jsonWrite(response, 200, resultOk(claimed.map(communicationView)))
+    return true
+  }
+
   const detailMatch = /^\/v1\/communications\/([^/]+)$/.exec(url.pathname)
   if (detailMatch !== null && request.method === 'GET') {
     const id = decodeURIComponent(detailMatch[1] ?? '')
@@ -174,21 +197,6 @@ export async function handleCommunicationRoutes(
     } catch (error) {
       jsonWrite(response, 409, resultErr(sheError('conflict', error instanceof Error ? error.message : String(error))))
     }
-    return true
-  }
-
-  if (url.pathname === '/v1/communications/claim' && request.method === 'POST') {
-    const body = await readJson() as unknown
-    if (typeof body !== 'object' || body === null || Array.isArray(body)
-      || typeof (body as { recipientAgentId?: unknown }).recipientAgentId !== 'string'
-      || ((body as { recipientAgentId: string }).recipientAgentId.trim() === '')) {
-      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'recipientAgentId is required')))
-      return true
-    }
-    const rawLimit = (body as { limit?: unknown }).limit
-    const limit = typeof rawLimit === 'number' && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? rawLimit : 20
-    const claimed = await handlers.claim({ recipientAgentId: (body as { recipientAgentId: string }).recipientAgentId.trim(), limit })
-    jsonWrite(response, 200, resultOk(claimed.map(communicationView)))
     return true
   }
 

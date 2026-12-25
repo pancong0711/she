@@ -103,9 +103,11 @@ describe('event access hard-scope authorization', () => {
     expect(scope.redactUserMessageText).toBe(true)
   })
 
-  it('stamps connector/principal/conversation metadata from the authoritative route', async () => {
+  it('stamps connector/principal/conversation metadata from the authoritative route for task-less events', async () => {
     const access = createEventStreamAccess(deps())
-    await expect(access.eventScopeMetadata(alice, { taskId: 'task-root', topicId: 'topic-a' })).resolves.toMatchObject({
+    // Standalone approvals have no task row, so the unique route remains the
+    // only available compatibility correlation.
+    await expect(access.eventScopeMetadata(alice, { agentSessionId: 'session-root' })).resolves.toMatchObject({
       connectorId: 'feishu-1',
       principalId: 'alice',
       conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
@@ -134,6 +136,15 @@ describe('event access hard-scope authorization', () => {
         originConnectorId: 'feishu-1',
         originPrincipalId: 'alice',
         originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+      }, {
+        id: 'task-child-inherited',
+        topicId: 'topic-a',
+        workspaceId: 'ws-a',
+        teamGroupId: 'team-a',
+        agentId: 'agent-worker',
+        agentSessionId: 'session-worker',
+        parentTaskId: 'task-child-origin',
+        rootTaskId: 'task-root',
       }],
     }))
 
@@ -148,10 +159,33 @@ describe('event access hard-scope authorization', () => {
       conversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
     })
 
-    // A legacy task without origin must not get a guessed conversation key
-    // when the session/workspace/topic route candidates are ambiguous.
+    // Origin fields are never relabelled from the receiving connector's auth
+    // context; another connector observing a shared task still sees the true
+    // creating connector/principal.
+    await expect(access.eventScopeMetadata(
+      { kind: 'connector', connectorId: 'feishu-2', principalId: 'bob' },
+      { taskId: 'task-child-origin', topicId: 'topic-a' },
+    )).resolves.toEqual({
+      connectorId: 'feishu-1',
+      principalId: 'alice',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+    })
+
+    // A child row without its own origin inherits the immutable ancestor
+    // origin instead of falling back to the route table.
     await expect(access.eventScopeMetadata(alice, {
-      taskId: 'task-root', topicId: 'topic-a',
-    })).resolves.toEqual({ connectorId: 'feishu-1', principalId: 'alice' })
+      taskId: 'task-child-inherited', topicId: 'topic-a',
+    })).resolves.toEqual({
+      connectorId: 'feishu-1',
+      principalId: 'alice',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-2',
+    })
+
+    // An origin-less persisted task must fail closed even when the route is
+    // unique: PWA/background tasks share Workspace/Agent/Session with connector
+    // routes and must not inherit a Feishu conversationKey.
+    await expect(access.eventScopeMetadata(alice, {
+      taskId: 'task-root', topicId: 'topic-a', workspaceId: 'ws-a', agentSessionId: 'session-root',
+    })).resolves.toBeUndefined()
   })
 })

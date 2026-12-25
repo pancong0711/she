@@ -804,6 +804,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       topicId?: string
       workspaceId?: string
       teamGroupId?: string
+      agentSessionId?: string
       kind: 'report' | 'output' | 'diff'
       fileName: string
       bytes: number
@@ -823,6 +824,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         ...(payload.topicId === undefined ? {} : { topicId: payload.topicId }),
         ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
         ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
+        ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
         artifact: {
           id: payload.artifactId,
           fileName: payload.fileName,

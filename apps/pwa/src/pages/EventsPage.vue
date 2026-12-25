@@ -14,6 +14,8 @@ const cursorInput = ref('')
 const appliedCursor = ref('')
 const cursorHistory = ref<string[]>([])
 const limit = ref(100)
+/** Limit used by the currently displayed page. */
+const appliedLimit = ref(100)
 const loading = ref(false)
 const error = ref('')
 const selectedEvent = ref<EventInspectorItemView | null>(null)
@@ -27,7 +29,16 @@ const pageNumber = computed(() => cursorHistory.value.length + 1)
 const canPrevious = computed(() => cursorHistory.value.length > 0)
 const canNext = computed(() => page.value?.hasMore === true && page.value.nextCursor !== null)
 const eventJson = computed(() => selectedEvent.value === null ? '' : JSON.stringify(selectedEvent.value.payload, null, 2))
-const pageResetKey = computed(() => `${String(listRevision.value)}:${appliedCursor.value}:${String(limit.value)}`)
+const pageResetKey = computed(() => `${String(listRevision.value)}:${appliedCursor.value}:${String(appliedLimit.value)}`)
+
+function normalizeLimit(value: unknown): number {
+  // Clearing a numeric input produces '' (or null in some browsers); keep the
+  // default instead of coercing it to 0 and silently clamping to one row.
+  if (value === '' || value === null || value === undefined) return 100
+  const raw = Number(value)
+  if (!Number.isFinite(raw)) return 100
+  return Math.min(500, Math.max(1, Math.trunc(raw)))
+}
 
 async function fetchPage(targetCursor: string): Promise<FetchPageResult> {
   const normalizedCursor = targetCursor.trim()
@@ -35,8 +46,7 @@ async function fetchPage(targetCursor: string): Promise<FetchPageResult> {
   loading.value = true
   error.value = ''
   try {
-    const rawLimit = Number(limit.value)
-    const safeLimit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100
+    const safeLimit = normalizeLimit(limit.value)
     limit.value = safeLimit
     const result = await loadEventInspector({
       ...(aggregateType.value.trim() === '' ? {} : { aggregateType: aggregateType.value.trim() }),
@@ -47,6 +57,7 @@ async function fetchPage(targetCursor: string): Promise<FetchPageResult> {
     if (version !== requestVersion) return 'superseded'
     page.value = result
     appliedCursor.value = normalizedCursor
+    appliedLimit.value = safeLimit
     cursorInput.value = normalizedCursor
     selectedEvent.value = null
     listRevision.value += 1
@@ -132,7 +143,7 @@ onMounted(() => { void fetchPage('') })
       <button class="secondary" :disabled="loading" @click="resetFilters">清空筛选</button>
       <button class="secondary" :disabled="loading || !canPrevious" @click="previousPage">上一页</button>
       <button class="secondary" :disabled="loading || !canNext" @click="nextPage">下一页</button>
-      <span class="muted small-note">第 {{ pageNumber }} 页 · 每页最多 {{ limit }} 条</span>
+      <span class="muted small-note">第 {{ pageNumber }} 页 · 每页最多 {{ appliedLimit }} 条</span>
     </div>
     <p v-if="error" class="error-text">{{ error }}</p>
     <p v-if="events.length === 0 && !loading" class="muted">没有匹配事件。</p>

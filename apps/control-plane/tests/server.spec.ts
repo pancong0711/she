@@ -609,6 +609,36 @@ describe('control-plane gateway event mapping', () => {
     })
   })
 
+  it('propagates task identity and hard scope onto artifact events', () => {
+    const artifact = mapDomainEventToGateway({
+      cursor: 'evt:34', sequence: 34,
+      event: {
+        eventId: 'event-artifact-identity', aggregateType: 'artifact', aggregateId: 'artifact-3', type: 'artifact.created', occurredAt: 34,
+        payload: {
+          artifactId: 'artifact-3', taskId: 'task-child', topicId: 'topic-1',
+          title: '生成报告', seq: 7, parentTaskId: 'task-root', rootTaskId: 'task-root',
+          sourceAgentId: 'worker-1', sourceAgentRole: 'worker', resultPath: '/shared/worker/result.md',
+          workspaceId: 'ws-1', teamGroupId: 'team-1', agentSessionId: 'session-1',
+          originConnectorId: 'feishu-1', originPrincipalId: 'alice',
+          originConversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+          kind: 'output', fileName: 'report.md', bytes: 12, final: true, delivery: 'auto',
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(artifact).toMatchObject({
+      type: 'task',
+      event: {
+        type: 'artifact.created', taskId: 'task-child', title: '生成报告', seq: 7,
+        parentTaskId: 'task-root', rootTaskId: 'task-root',
+        sourceAgentId: 'worker-1', sourceAgentRole: 'worker',
+        resultPath: '/shared/worker/result.md',
+        workspaceId: 'ws-1', teamGroupId: 'team-1', agentSessionId: 'session-1',
+        connectorId: 'feishu-1', principalId: 'alice',
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      },
+    })
+  })
+
   it('omits empty topicId on artifacts instead of writing an empty string', () => {
     const artifact = mapDomainEventToGateway({
       cursor: 'evt:33', sequence: 33,

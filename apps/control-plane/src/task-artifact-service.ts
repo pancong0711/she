@@ -12,7 +12,7 @@ import type {
   TaskRepository,
   UnitOfWork,
 } from '@she/core'
-import { TopicManagementError } from '@she/control'
+import { taskEventIdentity, TopicManagementError } from '@she/control'
 import type {
   AgentInstanceView,
   SandboxOutboxFileExportReceipt,
@@ -190,9 +190,13 @@ export class TaskArtifactService {
           type: 'artifact.created',
           occurredAt: item.artifact.createdAt,
           payload: {
+            ...taskEventIdentity(task),
             artifactId: item.artifact.id,
             taskId: task.id,
             ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+            ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+            ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+            ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
             kind: item.artifact.kind,
             fileName: item.artifact.fileName,
             bytes: item.artifact.bytes,
