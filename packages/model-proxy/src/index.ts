@@ -2,11 +2,12 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import { isIP, type LookupFunction } from 'node:net'
 import { dirname } from 'node:path'
-import { Readable, Transform } from 'node:stream'
+import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { FileCredentialStore } from '@she/credential-store'
 
@@ -436,6 +437,22 @@ function hasUnsafePathEncoding(value: string): boolean {
  * The synchronous manager cannot resolve hostnames safely; admin entry points
  * await this helper before issuing or rebinding a capability.
  */
+export interface ResolvedModelProxyAddress {
+  readonly address: string
+  readonly family: number
+}
+
+function assertResolvedAddressesAllowed(
+  hostname: string,
+  addresses: readonly ResolvedModelProxyAddress[],
+  policy: ModelProxyUpstreamPolicy | undefined,
+): void {
+  if (addresses.length === 0) throw new Error(`upstream host resolved to no addresses: ${hostname}`)
+  if (policy?.allowPrivateHosts === false && addresses.some(item => isPrivateUpstreamHost(item.address))) {
+    throw new Error(`upstreamBaseUrl resolved to a private or loopback address: ${hostname}`)
+  }
+}
+
 export async function assertModelProxyUpstreamResolvable(
   upstreamBaseUrl: string,
   policy: ModelProxyUpstreamPolicy | undefined,
@@ -454,9 +471,7 @@ export async function assertModelProxyUpstreamResolvable(
   const host = upstream.hostname.toLowerCase().replace(/^\[|\]$/g, '')
   if (isIP(host) !== 0) return
   const addresses = await lookup(host, { all: true, verbatim: true })
-  if (addresses.some(item => isPrivateUpstreamHost(item.address))) {
-    throw new Error(`upstreamBaseUrl resolved to a private or loopback address: ${upstream.hostname}`)
-  }
+  assertResolvedAddressesAllowed(host, addresses, policy)
 }
 
 function defaultPathPrefixForUpstream(upstream: URL): string {
@@ -1360,6 +1375,10 @@ export interface HostModelProxyOptions {
   /** Unix domain socket mode. When set, host/port are ignored. */
   readonly socketPath?: string
   readonly maxBodyBytes?: number
+  /** Re-validated at connection time so DNS rebinding cannot bypass issue-time checks. */
+  readonly upstreamPolicy?: ModelProxyUpstreamPolicy
+  /** Optional resolver override used by tests; production uses dns.lookup. */
+  readonly resolveHost?: (hostname: string) => Promise<readonly ResolvedModelProxyAddress[]>
   readonly onAudit?: (event: ModelProxyAuditEvent) => void | Promise<void>
   readonly onAuditError?: (error: unknown) => void
 }
@@ -1386,6 +1405,9 @@ export class HostModelProxy {
   private readonly port: number
   private readonly socketPath: string | undefined
   private readonly maxBodyBytes: number
+  private readonly upstreamPolicy: ModelProxyUpstreamPolicy | undefined
+  private readonly resolveHost: (hostname: string) => Promise<readonly ResolvedModelProxyAddress[]>
+  private readonly upstreamLookup: LookupFunction
   private readonly onAudit: ((event: ModelProxyAuditEvent) => void | Promise<void>) | undefined
   private readonly onAuditError: ((error: unknown) => void) | undefined
   private started: ProxyEndpoint | undefined
@@ -1397,6 +1419,28 @@ export class HostModelProxy {
     this.port = options.port ?? 0
     this.socketPath = options.socketPath
     this.maxBodyBytes = options.maxBodyBytes ?? 8 * 1024 * 1024
+    this.upstreamPolicy = options.upstreamPolicy
+    this.resolveHost = options.resolveHost ?? (async hostname => await lookup(hostname, { all: true, verbatim: true }))
+    this.upstreamLookup = (hostname, lookupOptions, callback) => {
+      void this.resolveUpstreamAddresses(hostname).then(addresses => {
+        const family = lookupOptions.family
+        const eligible = family === 4 || family === 6
+          ? addresses.filter(item => item.family === family)
+          : addresses
+        if (eligible.length === 0) {
+          const error = new Error(`upstream host has no address for requested family: ${hostname}`) as NodeJS.ErrnoException
+          error.code = 'ENOTFOUND'
+          callback(error, [])
+          return
+        }
+        if (lookupOptions.all === true) {
+          callback(null, eligible.map(item => ({ address: item.address, family: item.family })))
+          return
+        }
+        const first = eligible[0]!
+        callback(null, first.address, first.family)
+      }).catch(error => callback(error as NodeJS.ErrnoException, []))
+    }
     this.onAudit = options.onAudit
     this.onAuditError = options.onAuditError
     this.server = createServer((request, response) => {
@@ -1466,6 +1510,66 @@ export class HostModelProxy {
     return this.started?.host === undefined || this.started.port === undefined
       ? undefined
       : `http://${this.started.host}:${String(this.started.port)}`
+  }
+
+  private async resolveUpstreamAddresses(hostname: string): Promise<readonly ResolvedModelProxyAddress[]> {
+    const host = stripIpv6Brackets(hostname)
+    const family = isIP(host)
+    if (family !== 0) {
+      const addresses: readonly ResolvedModelProxyAddress[] = [{ address: host, family }]
+      assertResolvedAddressesAllowed(host, addresses, this.upstreamPolicy)
+      return addresses
+    }
+    let addresses: readonly ResolvedModelProxyAddress[]
+    try {
+      addresses = await this.resolveHost(host)
+    } catch {
+      throw new Error(`upstream host resolution failed: ${host}`)
+    }
+    assertResolvedAddressesAllowed(host, addresses, this.upstreamPolicy)
+    return addresses
+  }
+
+  /**
+   * Connect through Node's http(s) client with a per-connection validated
+   * lookup. The socket therefore connects to the exact address checked against
+   * the SSRF policy while TLS SNI / certificate verification and Host stay
+   * bound to the original upstream hostname. Redirects are never followed.
+   */
+  private async requestUpstream(
+    upstreamUrl: URL,
+    method: string,
+    headers: Record<string, string>,
+    body: Buffer | undefined,
+  ): Promise<{ readonly statusCode: number; readonly headers: IncomingHttpHeaders; readonly body: IncomingMessage }> {
+    validateUpstreamPolicy(upstreamUrl, this.upstreamPolicy)
+    const transport = upstreamUrl.protocol === 'https:' ? httpsRequest : httpRequest
+    return await new Promise((resolve, reject) => {
+      const request = transport(upstreamUrl, {
+        method,
+        headers: {
+          ...headers,
+          ...(body === undefined ? {} : { 'content-length': String(body.byteLength) }),
+        },
+        lookup: this.upstreamLookup,
+      }, response => {
+        const statusCode = response.statusCode ?? 502
+        if (statusCode >= 300 && statusCode < 400) {
+          response.resume()
+          reject(new Error('upstream redirects are not allowed'))
+          return
+        }
+        resolve({ statusCode, headers: response.headers, body: response })
+      })
+      const timer = setTimeout(() => {
+        request.destroy(new Error('upstream model provider timed out'))
+      }, 120_000)
+      timer.unref()
+      request.once('close', () => clearTimeout(timer))
+      request.once('error', reject)
+      if (body === undefined) request.end()
+      else request.end(body)
+    })
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -1587,29 +1691,34 @@ export class HostModelProxy {
           requestPath: safePath.pathname,
           provider: capability.provider,
         })
-    let upstream: Response
+    let upstream: Awaited<ReturnType<HostModelProxy['requestUpstream']>>
     try {
-      upstream = await fetch(upstreamUrl, {
-        method: request.method ?? 'GET',
-        headers: forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability), capability.authMode ?? 'bearer'),
-        ...(upstreamBody === undefined ? {} : { body: upstreamBody }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(120_000),
-      })
+      upstream = await this.requestUpstream(
+        upstreamUrl,
+        request.method ?? 'GET',
+        forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability), capability.authMode ?? 'bearer'),
+        upstreamBody,
+      )
     } catch {
       await this.audit(request, reserved, path, 502, model, body.byteLength, startedAt)
       response.writeHead(502, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { type: 'api_error', message: 'upstream model provider is unavailable' } }))
       return
     }
-    await this.audit(request, reserved, path, upstream.status, model, body.byteLength, startedAt)
-    const headers = new Headers(upstream.headers)
-    for (const name of [
-      'set-cookie', 'content-encoding', 'content-length', 'connection', 'keep-alive',
-      'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
-    ]) headers.delete(name)
-    response.writeHead(upstream.status, Object.fromEntries(headers.entries()))
-    if (upstream.body === null) {
+    await this.audit(request, reserved, path, upstream.statusCode, model, body.byteLength, startedAt)
+    const headers = new Headers()
+    for (const [name, value] of Object.entries(upstream.headers)) {
+      const lower = name.toLowerCase()
+      if ([
+        'set-cookie', 'content-length', 'connection', 'keep-alive',
+        'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+      ].includes(lower)) continue
+      if (Array.isArray(value)) for (const item of value) headers.append(name, item)
+      else if (value !== undefined) headers.set(name, value)
+    }
+    response.writeHead(upstream.statusCode, Object.fromEntries(headers.entries()))
+    if (request.method === 'HEAD' || upstream.statusCode === 204 || upstream.statusCode === 304) {
+      upstream.body.resume()
       response.end()
       return
     }
@@ -1621,7 +1730,7 @@ export class HostModelProxy {
       }
     })
     try {
-      await pipeline(Readable.fromWeb(upstream.body as never), collector, response)
+      await pipeline(upstream.body, collector, response)
     } catch {
       response.destroy()
     }

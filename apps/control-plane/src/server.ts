@@ -224,6 +224,95 @@ interface EventStreamSubscriber {
   deliver(item: StoredEvent<SheDomainEvent>): Promise<void> | void
 }
 
+export interface EventStreamConnectionMetrics {
+  readonly connectionId: number
+  readonly startedAt: number
+  readonly queueEvents: number
+  readonly queueBytes: number
+  readonly pendingEvents: number
+  readonly pendingBytes: number
+  readonly dedupEntries: number
+  readonly dedupWindow: number
+  readonly sentEvents: number
+}
+
+export interface EventStreamMetricsView {
+  readonly activeConnections: number
+  readonly totalConnections: number
+  readonly slowConsumerDisconnects: number
+  readonly writeTimeouts: number
+  readonly maxObservedQueueEvents: number
+  readonly maxObservedQueueBytes: number
+  readonly maxQueueEvents: number
+  readonly maxQueueBytes: number
+  readonly dedupWindow: number
+  readonly connections: readonly EventStreamConnectionMetrics[]
+}
+
+interface EventStreamConnectionState {
+  readonly id: number
+  readonly startedAt: number
+  queueEvents: number
+  queueBytes: number
+  pendingEvents: number
+  pendingBytes: number
+  dedupEntries: number
+  dedupWindow: number
+  sentEvents: number
+}
+
+type EventStreamCloseReason = 'client_closed' | 'slow_consumer' | 'write_timeout' | 'error' | 'server_closed'
+
+/**
+ * Per-connection bounded event dedup. The monotonic high-water mark rejects
+ * stale replay/live overlap, while a bounded insertion-ordered window still
+ * accepts nearby out-of-order sequences without ever growing without bound.
+ */
+export class BoundedEventDedup {
+  private highWater = 0
+  private readonly window = new Set<number>()
+
+  constructor(private readonly maxEntries: number) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+      throw new Error('event dedup window must be a positive integer')
+    }
+  }
+
+  accept(sequence: number): boolean {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) return false
+    if (this.window.has(sequence)) return false
+    if (sequence <= this.highWater && this.highWater - sequence >= this.maxEntries) return false
+    if (sequence > this.highWater) this.highWater = sequence
+    this.window.add(sequence)
+    while (this.window.size > this.maxEntries) {
+      const oldest = this.window.values().next().value
+      if (oldest === undefined) break
+      this.window.delete(oldest)
+    }
+    return true
+  }
+
+  get size(): number {
+    return this.window.size
+  }
+
+  get windowLimit(): number {
+    return this.maxEntries
+  }
+
+  get highWaterMark(): number {
+    return this.highWater
+  }
+}
+
+function estimateStoredEventBytes(item: StoredEvent<SheDomainEvent>): number {
+  try {
+    return Math.max(1, Buffer.byteLength(JSON.stringify(item), 'utf8'))
+  } catch {
+    return Number.MAX_SAFE_INTEGER
+  }
+}
+
 export interface ControlPlaneServerOptions {
   readonly socketPath: string
   readonly token?: string
@@ -294,6 +383,14 @@ export interface ControlPlaneServerOptions {
   readonly eventPollIntervalMs?: number
   readonly heartbeatIntervalMs?: number
   readonly eventBatchSize?: number
+  /** Per-connection live delivery queue cap before the stream is closed as slow. */
+  readonly eventStreamMaxQueueEvents?: number
+  /** Per-connection approximate queue byte cap before the stream is closed as slow. */
+  readonly eventStreamMaxQueueBytes?: number
+  /** Bounded out-of-order/replay dedup window per stream connection. */
+  readonly eventStreamDedupWindow?: number
+  /** Maximum wait for a slow socket drain before closing the stream. */
+  readonly eventStreamWriteTimeoutMs?: number
   readonly clock?: Clock
   readonly maxBodyBytes?: number
   readonly workerStatus?: () => Promise<GatewayWorkerHealth> | GatewayWorkerHealth
@@ -312,6 +409,8 @@ export interface ControlPlaneServerOptions {
   ) => Promise<boolean> | boolean
   readonly attachments?: AttachmentRouteHandlers
   readonly attachmentMaxBytes?: number
+  /** Owner-only attachment quota/lifecycle status for admin diagnostics. */
+  readonly attachmentStatus?: () => unknown | Promise<unknown>
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
@@ -891,10 +990,15 @@ export class ControlPlaneServer {
   private readonly eventPollIntervalMs: number
   private readonly heartbeatIntervalMs: number
   private readonly eventBatchSize: number
+  private readonly eventStreamMaxQueueEvents: number
+  private readonly eventStreamMaxQueueBytes: number
+  private readonly eventStreamDedupWindow: number
+  private readonly eventStreamWriteTimeoutMs: number
   private readonly clock: Clock
   private readonly maxBodyBytes: number
   private readonly attachments: AttachmentRouteHandlers | undefined
   private readonly attachmentMaxBytes: number
+  private readonly attachmentStatus: (() => unknown | Promise<unknown>) | undefined
   private readonly workerStatus: (() => Promise<GatewayWorkerHealth> | GatewayWorkerHealth) | undefined
   private readonly schedulerStatus: (() => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth) | undefined
   private readonly agentStatus: (() => Promise<AgentRuntimeStatus> | AgentRuntimeStatus) | undefined
@@ -921,6 +1025,13 @@ export class ControlPlaneServer {
   private eventPollTimer: NodeJS.Timeout | undefined
   private eventBroadcastCursor: string | null = null
   private eventBroadcastPolling = false
+  private eventStreamConnectionSequence = 0
+  private eventStreamTotalConnections = 0
+  private eventStreamSlowConsumerDisconnects = 0
+  private eventStreamWriteTimeouts = 0
+  private eventStreamMaxObservedQueueEvents = 0
+  private eventStreamMaxObservedQueueBytes = 0
+  private readonly eventStreamConnectionStates = new Map<number, EventStreamConnectionState>()
 
   constructor(options: ControlPlaneServerOptions) {
     if (options.socketPath.trim() === '') throw new Error('socketPath must not be empty')
@@ -964,10 +1075,15 @@ export class ControlPlaneServer {
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
     this.eventBatchSize = options.eventBatchSize ?? 100
+    this.eventStreamMaxQueueEvents = options.eventStreamMaxQueueEvents ?? 1_024
+    this.eventStreamMaxQueueBytes = options.eventStreamMaxQueueBytes ?? 4 * 1024 * 1024
+    this.eventStreamDedupWindow = options.eventStreamDedupWindow ?? 4_096
+    this.eventStreamWriteTimeoutMs = options.eventStreamWriteTimeoutMs ?? 15_000
     this.clock = options.clock ?? SYSTEM_CLOCK
     this.maxBodyBytes = options.maxBodyBytes ?? 1_048_576
     this.attachments = options.attachments
     this.attachmentMaxBytes = options.attachmentMaxBytes ?? 10 * 1024 * 1024
+    this.attachmentStatus = options.attachmentStatus
     this.workerStatus = options.workerStatus
     this.schedulerStatus = options.schedulerStatus
     this.agentStatus = options.agentStatus
@@ -990,6 +1106,14 @@ export class ControlPlaneServer {
     this.rebindModelProxyCapability = options.rebindModelProxyCapability
     if (this.eventPollIntervalMs < 1) throw new Error('eventPollIntervalMs must be positive')
     if (this.eventBatchSize < 1) throw new Error('eventBatchSize must be positive')
+    for (const [label, value] of [
+      ['eventStreamMaxQueueEvents', this.eventStreamMaxQueueEvents],
+      ['eventStreamMaxQueueBytes', this.eventStreamMaxQueueBytes],
+      ['eventStreamDedupWindow', this.eventStreamDedupWindow],
+      ['eventStreamWriteTimeoutMs', this.eventStreamWriteTimeoutMs],
+    ] as const) {
+      if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${label} must be a positive integer`)
+    }
   }
 
   async start(): Promise<void> {
@@ -1125,6 +1249,8 @@ export class ControlPlaneServer {
       })) return
       if (await handleEventInspectorRoutes(routeContext, this.eventStore)) return
       if (await handleAdminRoutes(routeContext, {
+        eventStreamMetrics: () => this.eventStreamMetrics(),
+        ...(this.attachmentStatus === undefined ? {} : { attachmentStatus: this.attachmentStatus }),
         ...(this.requestShutdown === undefined ? {} : { requestShutdown: this.requestShutdown }),
         ...(this.storeIntegrity === undefined ? {} : { storeIntegrity: this.storeIntegrity }),
         ...(this.storeStats === undefined ? {} : { storeStats: this.storeStats }),
@@ -1176,6 +1302,34 @@ export class ControlPlaneServer {
       } else {
         response.destroy()
       }
+    }
+  }
+
+  /** Snapshot of bounded event-stream resource and slow-consumer metrics. */
+  eventStreamMetrics(): EventStreamMetricsView {
+    return {
+      activeConnections: this.streams.size,
+      totalConnections: this.eventStreamTotalConnections,
+      slowConsumerDisconnects: this.eventStreamSlowConsumerDisconnects,
+      writeTimeouts: this.eventStreamWriteTimeouts,
+      maxObservedQueueEvents: this.eventStreamMaxObservedQueueEvents,
+      maxObservedQueueBytes: this.eventStreamMaxObservedQueueBytes,
+      maxQueueEvents: this.eventStreamMaxQueueEvents,
+      maxQueueBytes: this.eventStreamMaxQueueBytes,
+      dedupWindow: this.eventStreamDedupWindow,
+      connections: [...this.eventStreamConnectionStates.values()]
+        .sort((left, right) => left.id - right.id)
+        .map(state => ({
+          connectionId: state.id,
+          startedAt: state.startedAt,
+          queueEvents: state.queueEvents,
+          queueBytes: state.queueBytes,
+          pendingEvents: state.pendingEvents,
+          pendingBytes: state.pendingBytes,
+          dedupEntries: state.dedupEntries,
+          dedupWindow: state.dedupWindow,
+          sentEvents: state.sentEvents,
+        })),
     }
   }
 
@@ -1251,19 +1405,99 @@ export class ControlPlaneServer {
       'cache-control': 'no-store',
       connection: 'keep-alive',
     })
+    // Long-lived streams must expose response headers before the first event;
+    // otherwise clients cannot distinguish an established idle stream from a
+    // connection that is still pending.
+    response.flushHeaders()
+
+    const connectionId = ++this.eventStreamConnectionSequence
+    this.eventStreamTotalConnections += 1
+    const connectionState: EventStreamConnectionState = {
+      id: connectionId,
+      startedAt: this.clock.now(),
+      queueEvents: 0,
+      queueBytes: 0,
+      pendingEvents: 0,
+      pendingBytes: 0,
+      dedupEntries: 0,
+      dedupWindow: this.eventStreamDedupWindow,
+      sentEvents: 0,
+    }
+    this.eventStreamConnectionStates.set(connectionId, connectionState)
     this.streams.add(response)
+
+    interface QueuedEvent {
+      readonly item: StoredEvent<SheDomainEvent>
+      readonly bytes: number
+    }
     let closed = false
     let resolveClosed!: () => void
     const closedPromise = new Promise<void>(resolve => { resolveClosed = resolve })
-    const sentSequences = new Set<number>()
-    let lastSentSequence = cursorSequence(currentCursor) ?? 0
+    const dedup = new BoundedEventDedup(this.eventStreamDedupWindow)
     let replaying = true
-    const pending = new Map<number, StoredEvent<SheDomainEvent>>()
-    let deliveryTail: Promise<void> = Promise.resolve()
+    const queue: QueuedEvent[] = []
+    let queueBytes = 0
+    const pending = new Map<number, QueuedEvent>()
+    let pendingBytes = 0
+    let processing = false
+    let heartbeat: NodeJS.Timeout | undefined
+    let subscriber: EventStreamSubscriber | undefined
+    let onResponseError: (() => void) | undefined
+
+    const syncConnectionMetrics = (): void => {
+      connectionState.queueEvents = queue.length
+      connectionState.queueBytes = queueBytes
+      connectionState.pendingEvents = pending.size
+      connectionState.pendingBytes = pendingBytes
+      connectionState.dedupEntries = dedup.size
+      connectionState.dedupWindow = dedup.windowLimit
+      this.eventStreamMaxObservedQueueEvents = Math.max(this.eventStreamMaxObservedQueueEvents, queue.length)
+      this.eventStreamMaxObservedQueueBytes = Math.max(this.eventStreamMaxObservedQueueBytes, queueBytes)
+    }
+
+    const cleanup = (reason: EventStreamCloseReason, destroy: boolean): void => {
+      if (closed) return
+      closed = true
+      if (heartbeat !== undefined) clearInterval(heartbeat)
+      if (subscriber !== undefined) this.eventSubscribers.delete(subscriber)
+      if (onResponseError !== undefined) response.off('error', onResponseError)
+      this.streams.delete(response)
+      this.eventStreamConnectionStates.delete(connectionId)
+      if (reason === 'slow_consumer') this.eventStreamSlowConsumerDisconnects += 1
+      if (reason === 'write_timeout') this.eventStreamWriteTimeouts += 1
+      if (this.eventSubscribers.size === 0) this.stopEventPoller()
+      if (destroy && !response.destroyed) response.destroy()
+      resolveClosed()
+    }
+
+    const waitForDrain = async (): Promise<void> => {
+      if (closed || response.destroyed || response.writableEnded) return
+      await new Promise<void>(resolve => {
+        let settled = false
+        let timer: NodeJS.Timeout | undefined
+        const finish = (timeout: boolean): void => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          response.off('drain', onDrain)
+          response.off('close', onClose)
+          response.off('error', onWaitError)
+          if (timeout) cleanup('write_timeout', true)
+          resolve()
+        }
+        const onDrain = (): void => finish(false)
+        const onClose = (): void => finish(false)
+        const onWaitError = (): void => finish(false)
+        timer = setTimeout(() => finish(true), this.eventStreamWriteTimeoutMs)
+        timer.unref()
+        response.once('drain', onDrain)
+        response.once('close', onClose)
+        response.once('error', onWaitError)
+      })
+    }
+
     const writeItem = async (item: StoredEvent<SheDomainEvent>): Promise<void> => {
-      if (closed || sentSequences.has(item.sequence)) return
-      sentSequences.add(item.sequence)
-      lastSentSequence = Math.max(lastSentSequence, item.sequence)
+      if (closed) return
       const mapped = this.eventMapper(item)
       if (mapped === undefined || !eventMatchesScope(mapped, scope)) return
       const authorizationInput = eventAuthorizationInput(mapped)
@@ -1274,61 +1508,128 @@ export class ControlPlaneServer {
         const allowed = await this.eventTopicAuthorization(auth, eventTopicId(mapped), eventTaskId(mapped))
         if (!allowed || closed) return
       }
+      // Only authorized, deliverable events consume the bounded dedup window.
+      if (!dedup.accept(item.sequence)) {
+        syncConnectionMetrics()
+        return
+      }
       let scoped = eventForScope(mapped, scope)
       if (this.eventScopeMetadata !== undefined && (scoped.type === 'task' || scoped.type === 'approval')) {
         const metadata = await this.eventScopeMetadata(auth, authorizationInput)
         if (metadata !== undefined) scoped = applyEventScopeMetadata(scoped, metadata)
       }
-      response.write(`${JSON.stringify(scoped)}\n`)
+      if (closed) return
+      const frame = `${JSON.stringify(scoped)}\n`
+      try {
+        const ok = response.write(frame)
+        connectionState.sentEvents += 1
+        syncConnectionMetrics()
+        if (!ok) await waitForDrain()
+      } catch {
+        cleanup('error', true)
+      }
     }
-    const subscriber: EventStreamSubscriber = {
+
+    const pushQueue = (entry: QueuedEvent): boolean => {
+      if (closed) return false
+      if (
+        queue.length + 1 > this.eventStreamMaxQueueEvents
+        || queueBytes + entry.bytes > this.eventStreamMaxQueueBytes
+      ) {
+        cleanup('slow_consumer', true)
+        return false
+      }
+      queue.push(entry)
+      queueBytes += entry.bytes
+      syncConnectionMetrics()
+      return true
+    }
+
+    const drainQueue = async (): Promise<void> => {
+      if (processing || closed) return
+      processing = true
+      try {
+        while (!closed && queue.length > 0) {
+          const entry = queue.shift()
+          if (entry === undefined) break
+          queueBytes -= entry.bytes
+          syncConnectionMetrics()
+          await writeItem(entry.item)
+        }
+      } finally {
+        processing = false
+        syncConnectionMetrics()
+        if (!closed && queue.length > 0) void drainQueue()
+      }
+    }
+
+    subscriber = {
       deliver: item => {
+        if (closed) return
+        const entry: QueuedEvent = { item, bytes: estimateStoredEventBytes(item) }
         if (replaying) {
-          pending.set(item.sequence, item)
+          if (pending.has(item.sequence)) return
+          if (
+            pending.size + 1 > this.eventStreamMaxQueueEvents
+            || pendingBytes + entry.bytes > this.eventStreamMaxQueueBytes
+          ) {
+            cleanup('slow_consumer', true)
+            return
+          }
+          pending.set(item.sequence, entry)
+          pendingBytes += entry.bytes
+          syncConnectionMetrics()
           return
         }
-        deliveryTail = deliveryTail.then(() => writeItem(item)).catch(() => undefined)
-        return deliveryTail
+        if (pushQueue(entry)) void drainQueue()
       },
     }
     this.eventSubscribers.add(subscriber)
-    const heartbeat = setInterval(() => {
+
+    heartbeat = setInterval(() => {
       if (closed) return
-      const event: GatewayServerEvent = { type: 'heartbeat', at: this.clock.now() }
-      response.write(`${JSON.stringify(event)}\n`)
+      if (queue.length > 0 || response.writableNeedDrain) return
+      try {
+        const event: GatewayServerEvent = { type: 'heartbeat', at: this.clock.now() }
+        const ok = response.write(`${JSON.stringify(event)}\n`)
+        if (!ok) cleanup('slow_consumer', true)
+      } catch {
+        cleanup('error', true)
+      }
     }, this.heartbeatIntervalMs)
     heartbeat.unref()
-    const cleanup = (): void => {
-      if (closed) return
-      closed = true
-      clearInterval(heartbeat)
-      this.eventSubscribers.delete(subscriber)
-      this.streams.delete(response)
-      if (this.eventSubscribers.size === 0) this.stopEventPoller()
-      resolveClosed()
-    }
-    request.on('close', cleanup)
+
+    onResponseError = () => cleanup('error', true)
+    response.on('error', onResponseError)
+    request.once('close', () => cleanup('client_closed', false))
+    response.once('close', () => cleanup('client_closed', false))
+
     try {
       if (this.eventSubscribers.size === 1) await this.startEventPoller()
       while (!closed) {
         const page = await this.eventStore.readAfter(currentCursor, this.eventBatchSize)
         for (const item of page.events) {
+          if (closed) break
           currentCursor = item.cursor
           await writeItem(item)
         }
         if (!page.hasMore) break
       }
-      replaying = false
-      for (const sequence of [...pending.keys()].sort((left, right) => left - right)) {
-        if (sequence <= lastSentSequence) continue
-        const item = pending.get(sequence)
-        if (item !== undefined) await writeItem(item)
+      if (!closed) {
+        const buffered = [...pending.values()].sort((left, right) => left.item.sequence - right.item.sequence)
+        pending.clear()
+        pendingBytes = 0
+        replaying = false
+        syncConnectionMetrics()
+        for (const entry of buffered) {
+          if (!pushQueue(entry)) break
+        }
+        if (!closed) void drainQueue()
       }
-      pending.clear()
       await closedPromise
     } finally {
-      cleanup()
-      if (!response.writableEnded) response.end()
+      cleanup('client_closed', false)
+      if (!response.writableEnded && !response.destroyed) response.end()
     }
   }
 

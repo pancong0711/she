@@ -2,11 +2,11 @@
 
 > 日期：2026-11-27
 > 状态：已采纳
-> 关联：ADR-0001、ADR-0003
+> 关联：ADR-0001、ADR-0009（原 ADR-0003）
 
 ## 背景
 
-ADR-0003 的 supervisor 已支持页面请求重启和 Linux/macOS 页面更新，但外部
+ADR-0009（原 ADR-0003）的 supervisor 已支持页面请求重启和 Linux/macOS 页面更新，但外部
 `start.sh` / `start.ps1` 仍同时承担下载、校验、安装、检测旧进程和启动。结果是：
 
 - 每次修复 launcher/update 细节，都要求用户重新下载启动脚本；

@@ -19,6 +19,10 @@ import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
 export interface AdminRouteHandlers {
+  /** Bounded event-stream queue/dedup/slow-consumer metrics. */
+  readonly eventStreamMetrics?: () => unknown | Promise<unknown>
+  /** Attachment quota, TTL, usage and last cleanup result. */
+  readonly attachmentStatus?: () => unknown | Promise<unknown>
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
@@ -43,6 +47,24 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     }
     jsonWrite(response, 200, resultOk({ shuttingDown: true }))
     handlers.requestShutdown()
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/event-streams') {
+    if (handlers.eventStreamMetrics === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'event stream diagnostics are not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.eventStreamMetrics()))
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/attachments') {
+    if (handlers.attachmentStatus === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'attachment diagnostics are not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.attachmentStatus()))
     return true
   }
 

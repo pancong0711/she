@@ -335,6 +335,7 @@ onMounted(async () => {
             </label>
             <div v-if="credentialSuggestions(service).length > 0" class="credential-list">
               <p class="muted small-note">凭据目录（只读挂载，不读取内容）</p>
+              <p class="warn-text small-note">只读挂载会暴露所选目录内全部内容；请选择具体的应用配置叶子目录，不要选择 ~/.config、~/.local、~/.ssh 或主目录等父目录。</p>
               <label v-for="suggestion in credentialSuggestions(service)" :key="suggestion.path" class="check-row">
                 <input
                   type="checkbox"
@@ -392,7 +393,7 @@ onMounted(async () => {
         <p><b>网络 egress</b>：Docker bridge 仅提供出站访问，不发布入站端口；<code>none</code> 完全离线。角色/Agent ID 当前只是标签，不会自动建立 worker 路由。</p>
       </div>
       <p class="muted small-note">
-        根目录、用户主目录本身、受保护系统目录不能作为工作空间或旧目录挂载。Alpine 默认没有 bash，Node agent 优先选择 Node full 或 Ubuntu 预构建镜像。
+        根目录、用户主目录本身、受保护系统目录及其祖先，以及凭据/配置目录本身或其祖先（例如 ~/.config、~/.local）不能作为工作空间、旧目录或凭据挂载来源。Alpine 默认没有 bash，Node agent 优先选择 Node full 或 Ubuntu 预构建镜像。
       </p>
       <div class="job-actions">
         <button class="secondary" :disabled="planning || selectedServices.length === 0" @click="previewPlan">

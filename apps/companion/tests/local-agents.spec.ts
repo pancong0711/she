@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -24,7 +24,7 @@ async function fixture() {
   cleanup.push(async () => rm(root, { recursive: true, force: true }))
   const home = join(root, 'home')
   const project = join(root, 'project')
-  const credentials = join(home, '.config', 'opencode')
+  const credentials = join(home, '.config', 'opencode-custom')
   const workspaces = join(home, '.local', 'share', 'she', 'workspaces')
   await Promise.all([
     mkdir(home, { recursive: true }),
@@ -116,7 +116,7 @@ describe('agent migration planning', () => {
     expect(plan.agents[0].newWorkspacePath.startsWith(await realpath(workspaces))).toBe(true)
     expect(plan.agents[0].mounts).toEqual(expect.arrayContaining([
       { source: realProject, target: { kind: 'legacy' }, readOnly: true },
-      { source: realCredentials, target: { kind: 'home', path: '.config/opencode' }, readOnly: true },
+      { source: realCredentials, target: { kind: 'home', path: '.config/opencode-custom' }, readOnly: true },
     ]))
     expect(JSON.stringify(plan)).not.toContain('secret')
   })
@@ -206,6 +206,96 @@ describe('agent migration planning', () => {
     })
     expect(plan.blocked).toBe(true)
     expect(plan.errors.some(error => /read-write workspace 授权/.test(error.message))).toBe(true)
+  })
+
+  it('rejects protected credential ancestors, protected paths and symlink aliases', async () => {
+    const { home, project, workspaces } = await fixture()
+    const realHome = await realpath(home)
+    const realProject = await realpath(project)
+    const realWorkspaces = await realpath(workspaces)
+    const config = join(realHome, '.config')
+    const ssh = join(realHome, '.ssh')
+    const symlinkToConfig = join(realHome, 'credential-alias')
+    await Promise.all([mkdir(config, { recursive: true }), mkdir(ssh, { recursive: true })])
+    await symlink(config, symlinkToConfig)
+    const discovery = {
+      home: realHome,
+      services: [{
+        id: 'running:opencode:123',
+        kind: 'opencode',
+        name: 'OpenCode',
+        running: true,
+        pid: 123,
+        cwd: realProject,
+        ports: [],
+        warnings: [],
+        containerizable: true,
+      }],
+    }
+    for (const credentialPath of [config, ssh, symlinkToConfig]) {
+      const plan = await buildMigrationPlan({
+        discovery,
+        managedWorkspaceRoot: realWorkspaces,
+        request: {
+          agents: [{
+            id: 'running:opencode:123',
+            sourceWorkspacePath: realProject,
+            workspaceMode: 'new',
+            legacyReadOnly: false,
+            credentialPaths: [credentialPath],
+          }],
+        },
+      })
+      expect(plan.blocked).toBe(true)
+      expect(plan.errors.some(error => /受保护的凭据\/配置路径|父目录/.test(error.message))).toBe(true)
+    }
+  })
+
+  it('rejects a protected workspace ancestor before asking the broker', async () => {
+    const { home, project, workspaces } = await fixture()
+    const realHome = await realpath(home)
+    const realProject = await realpath(project)
+    const config = join(realHome, '.config')
+    await mkdir(config, { recursive: true })
+    const plan = await buildMigrationPlan({
+      discovery: {
+        home: realHome,
+        services: [{
+          id: 'running:opencode:123',
+          kind: 'opencode',
+          name: 'OpenCode',
+          running: true,
+          pid: 123,
+          cwd: realProject,
+          ports: [],
+          warnings: [],
+          containerizable: true,
+        }],
+      },
+      managedWorkspaceRoot: workspaces,
+      workspaceAuthorizations: [{
+        id: 'ws-config',
+        label: 'config',
+        path: config,
+        realPath: config,
+        mode: 'read-write',
+        exists: true,
+        isDirectory: true,
+        readable: true,
+        writable: true,
+        leafAuthorized: true,
+        warnings: [],
+      }],
+      request: {
+        agents: [{
+          id: 'running:opencode:123',
+          sourceWorkspaceAuthorizationId: 'ws-config',
+          workspaceMode: 'reuse',
+        }],
+      },
+    })
+    expect(plan.blocked).toBe(true)
+    expect(plan.errors.some(error => /受保护|挂载/.test(error.message))).toBe(true)
   })
 
   it('rejects credential directories outside the user home', async () => {

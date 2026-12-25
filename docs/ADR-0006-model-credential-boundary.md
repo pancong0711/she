@@ -1,6 +1,6 @@
 # ADR-0006: Model Credential Boundary and Sandbox Key Isolation
 
-> 状态：Accepted for implementation planning
+> 状态：Accepted；Phase 0–2 已实现（文件凭据后端 + HostModelProxy/sidecar），Phase 3 与真机验收待完成
 > 日期：2026-11-30
 > 关联：`SECURITY.md`、`docs/SANDBOX-AGENT-CONFIG.md`、`docs/ARCHITECTURE.md`
 
@@ -108,7 +108,7 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 - 诊断/日志/prompt/artifact 不包含 secret；
 - PWA 只展示 provider/model/variant/effort 等非 secret 选择。
 
-### Phase 1：Host credential store（文件后端已实现）
+### Phase 1：Host credential store（文件后端与管理 API 已实现）
 
 - `she credential set <id> --provider <provider>`（TTY/stdin，不进入 argv）；
 - `she credential list` 只显示 id/provider/backend/available；
@@ -116,17 +116,18 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 - `credentialRef` 仅保存引用，不保存值；
 - `@she/credential-store` 文件后端已实现（0700 dir / 0600 atomic file / list 不含 secret）；
 - `she credential set/list/remove` 已实现；
-- 待实现：`GET /v1/admin/model-credentials` 只读诊断 API、审计事件、OS keychain backend。
+- `GET /v1/admin/model-credentials` 只读诊断 API 与 PWA 宿主凭据管理入口已实现（只返回 metadata，不回显 secret）；
+- 待实现：OS keychain backend、独立凭据操作审计事件与真机验收。
 
-### Phase 2：Model proxy MVP（HostModelProxy 已实现，sandbox 网络接入待完成）
+### Phase 2：Model proxy + sidecar（已实现）
 
-- `@she/model-proxy` 已实现 host-side proxy、opaque capability、path/model allowlist、credential 注入和审计 metadata；
-- broker/control-plane 尚未把 proxy 接入 sandbox 内部网络；
-- sandbox 获得短期 opaque capability；
-- OpenCode 使用 proxy base URL；
-- 将 sandbox 的 `auth.json` 从推荐流程中移除；
-- 增加注入测试：`env`、`/proc/self/environ`、`cat` 配置、tool output 均不能出现 provider key；
-- 验证 proxy down 时任务失败而不是直连。
+- `@she/model-proxy` 已实现 host-side proxy、opaque capability、path/model allowlist、request/byte/token/cost 预算、credential 注入、metadata-only audit 与连接级 DNS/SSRF 校验；
+- broker/control-plane 已把 proxy 接入每 sandbox 独立的 internal Docker network，并通过只读挂载的 UDS + sidecar 注入 Authorization；
+- capability token 只存在于 sidecar 目录（0600），sandbox 本身不持有；destroy 时自动 revoke，轮换无需重启 sidecar；
+- OpenCode/Qwen/dsh/Kimi/MCode/Claude Code/Codex 已具备受管 model-proxy 配置写入，保留用户其他 provider 配置；
+- proxy/sidecar 不可用或内部网络断开时 fail closed，不回退公网直连；
+- real-Docker E2E 已覆盖 internal network DNS、UDS、rotation、health、usage 与 transform；
+- 当前仍以文件凭据后端为主；OS keychain 与 Windows/macOS Docker Desktop 真机验收待完成。
 
 ### Phase 3：通用化
 
@@ -145,12 +146,9 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 - 不把“prompt 里告诉模型不要泄露”当作安全控制；
 - 不因为 proxy MVP 未完成就删除当前文档中的风险提示。
 
-## 6. 当前过渡状态
+## 6. 当前状态与过渡兼容
 
-在 Phase 2 完成前，sandbox 内 OpenCode auth 仍是现有可用方式，但必须继续标注为**过渡方案**：
-
-- 一个 sandbox 一个 agent；
-- 仅授予必要的 workspace 和 egress；
-- 不把高权限长期 key 放进会运行不可信代码的 sandbox；
-- 优先使用短期、低权限、可撤销的 provider token；
-- 诊断只返回 credential 可读性和模型列表，不返回值。
+- 推荐路径：model-proxy sandbox 使用 internal-only network + sidecar + host credential store；sandbox 只持有 sidecar 管理的 opaque capability，不持有 provider key；
+- 过渡兼容：仍允许不含 model-proxy 的旧式 sandbox 配置，但其明文凭据风险不变，必须按最低权限/短期凭据/隔离 workspace 使用；
+- 诊断与 PWA 只返回 credential metadata、模型列表和可用性，不返回值；
+- 不允许因为兼容旧配置而放宽 path/model allowlist、私有地址策略或 fail-closed 行为。

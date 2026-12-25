@@ -168,14 +168,20 @@ pnpm e2e:model-proxy
 - destroy 时自动 revoke；
 - 将 opaque token 只挂载进 sidecar，由 sidecar 注入 Authorization。
 
+已补齐（2026-12-01 之后实现，2026-12-25 复核）：
+
+- OpenCode/Qwen/dsh/Kimi/MCode/Claude Code/Codex 的受管 provider 配置写入 sidecar endpoint（保留用户其他 provider 配置）；
+- 上游 host allowlist 与私有/loopback/metadata 地址策略在签发/重绑和每次连接时双重校验；
+- 连接级 DNS 解析结果校验与地址 pinning（保留 TLS SNI/Host），拒绝重定向，关闭 DNS rebinding TOCTOU；
+- token usage 与估算费用预算、请求数/请求体额度及 sidecar view/health/rotate/audit；
+- 非 secret upstream headers 注入与危险 header 过滤；
+- real-Docker E2E 覆盖 internal network、sidecar UDS、Agent config、health、rotate 与 usage/cost。
+
 仍未完成：
 
-- OpenCode/Qwen provider 配置自动写入 sidecar endpoint；
-- dsh 的 headless profile 由 broker 安全合并 managed `she-proxy` provider，保留用户其他 provider；主容器 `/tmp` 需 `exec` 以支持 dsh native-addon loader，sidecar `/tmp` 仍 `noexec`；
-- proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
-- Windows Docker Desktop Unix socket bind mount 真机验收；
-- mac/Linux rootless Docker 真机验收；
-- token 级费用/token usage 预算（当前只有请求数和请求体大小额度）。
+- Windows Docker Desktop Unix socket bind mount 与 mac/Linux rootless Docker 真机验收；
+- OS keychain backend 与凭据操作独立审计；
+- 多 provider OAuth 刷新/短期凭据轮换的自动化生命周期。
 
 ## 7. 拒绝的方案
 

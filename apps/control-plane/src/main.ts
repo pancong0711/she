@@ -579,6 +579,12 @@ async function main(): Promise<void> {
   const attachmentStore = new AttachmentStore({
     root: config.attachmentsRoot,
     maxBytes: config.attachmentMaxBytes,
+    maxTotalBytes: config.attachmentMaxTotalBytes,
+    maxFiles: config.attachmentMaxFiles,
+    maxConnectorBytes: config.attachmentMaxConnectorBytes,
+    maxConnectorFiles: config.attachmentMaxConnectorFiles,
+    ttlMs: config.attachmentTtlMs,
+    now: () => clock.now(),
   })
   const taskAttachmentMaterializer = createTaskAttachmentMaterializer({
     attachments: attachmentStore,
@@ -601,7 +607,9 @@ async function main(): Promise<void> {
     } catch (error) {
       if (error instanceof AttachmentStoreError) {
         throw new TopicManagementError(
-          error.code === 'conflict' ? 'conflict' : error.code,
+          error.code === 'quota_exceeded'
+            ? 'invalid_request'
+            : error.code === 'conflict' ? 'conflict' : error.code,
           error.message,
         )
       }
@@ -644,6 +652,7 @@ async function main(): Promise<void> {
         manager: modelProxyCapabilities,
         credentials: credentialStore,
         socketPath: config.modelProxySocketPath,
+        upstreamPolicy: modelProxyUpstreamPolicy,
         onAudit: event => modelProxyAudit.append(event),
         onAuditError: error => {
           process.stderr.write(`she-control-plane model proxy audit error: ${error instanceof Error ? error.message : String(error)}\n`)
@@ -3503,6 +3512,7 @@ async function main(): Promise<void> {
       upload: async input => (await attachmentStore.put(input)).ref,
     },
     attachmentMaxBytes: config.attachmentMaxBytes,
+    attachmentStatus: () => attachmentStore.status(),
     requestShutdown: () => {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 250).unref()
     },
@@ -3551,6 +3561,27 @@ async function main(): Promise<void> {
   await sweepEventRetention()
   const eventRetentionTimer = setInterval(() => { void sweepEventRetention() }, config.eventRetentionSweepMs)
   eventRetentionTimer.unref()
+  const sweepAttachments = async (): Promise<void> => {
+    try {
+      // Attachment refs live on durable tasks; communication attachment refs
+      // are derived from task submissions and therefore covered by this set.
+      const referencedIds = new Set<string>()
+      for (const task of await store.tasks.listAll()) {
+        for (const attachment of task.attachments) referencedIds.add(attachment.id)
+      }
+      const result = await attachmentStore.sweep({ referencedIds })
+      if (result.removedExpired > 0 || result.removedOrphans > 0 || result.failed > 0) {
+        process.stdout.write(
+          `she-control-plane attachment cleanup: expired=${String(result.removedExpired)} orphans=${String(result.removedOrphans)} bytes=${String(result.removedBytes)} failed=${String(result.failed)} files=${String(result.usage.files)} bytesUsed=${String(result.usage.bytes)}\n`,
+        )
+      }
+    } catch (error) {
+      process.stderr.write(`she-control-plane attachment cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
+  }
+  await sweepAttachments()
+  const attachmentCleanupTimer = setInterval(() => { void sweepAttachments() }, config.attachmentCleanupIntervalMs)
+  attachmentCleanupTimer.unref()
   const taskWaitExpiryTimer = setInterval(() => {
     void taskWaitService.expireDue().catch(error => {
       process.stderr.write(`she-control-plane task wait expiry failed: ${error instanceof Error ? error.message : String(error)}\n`)
@@ -3603,6 +3634,7 @@ async function main(): Promise<void> {
       for (const timer of forceReleaseTimers.values()) clearTimeout(timer)
       forceReleaseTimers.clear()
       clearInterval(eventRetentionTimer)
+      clearInterval(attachmentCleanupTimer)
       clearInterval(taskWaitExpiryTimer)
       if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
       if (workerRecoveryTimer !== undefined) clearInterval(workerRecoveryTimer)

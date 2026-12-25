@@ -132,12 +132,15 @@ apps/control-plane/src/routes/
   gateway.ts
 ```
 
-`server.ts` 降至约 553 行，只保留：
+`server.ts` 不再以易失真的精确行数作为契约，只承担：
 
-- lifecycle / auth；
-- health；
-- event stream；
+- lifecycle / auth / health；
+- 有界事件流与投递背压；
+- admin/route wiring；
 - 少量 session/list 兼容接口。
+
+路由模块拆分以职责和架构边界测试为准；事件流资源上限、附件生命周期与安全加固见
+`docs/CODE-AUDIT-2026-12-25.md` 与 `SECURITY.md`。
 
 Gateway command/message/interaction/hello/snapshot、artifact、admin 和 schedule/task/topic/
 agent 管理路由均已模块化。

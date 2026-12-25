@@ -1609,6 +1609,12 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.approvalDatabasePath).toBe('/srv/she/state/approvals.db')
     expect(defaults.attachmentsRoot).toBe('/srv/she/state/attachments')
     expect(defaults.attachmentMaxBytes).toBe(10 * 1024 * 1024)
+    expect(defaults.attachmentMaxTotalBytes).toBe(1024 * 1024 * 1024)
+    expect(defaults.attachmentMaxFiles).toBe(10_000)
+    expect(defaults.attachmentMaxConnectorBytes).toBe(512 * 1024 * 1024)
+    expect(defaults.attachmentMaxConnectorFiles).toBe(5_000)
+    expect(defaults.attachmentTtlMs).toBe(7 * 24 * 60 * 60_000)
+    expect(defaults.attachmentCleanupIntervalMs).toBe(60 * 60_000)
     expect(defaults.proposalStorePath).toBe('/srv/she/state/proposals.json')
     expect(defaults.workTaskStorePath).toBe('/srv/she/state/work-tasks.json')
     expect(defaults.materializationReconcileMs).toBe(30_000)
@@ -1641,6 +1647,12 @@ describe('resolveControlPlaneConfig', () => {
       SHE_DB_PATH: '/tmp/custom.db',
       SHE_ATTACHMENTS_ROOT: '/tmp/attachments',
       SHE_ATTACHMENT_MAX_BYTES: '12345',
+      SHE_ATTACHMENT_MAX_TOTAL_BYTES: '2000000',
+      SHE_ATTACHMENT_MAX_FILES: '25',
+      SHE_ATTACHMENT_MAX_CONNECTOR_BYTES: '1000000',
+      SHE_ATTACHMENT_MAX_CONNECTOR_FILES: '10',
+      SHE_ATTACHMENT_TTL_MS: '3600000',
+      SHE_ATTACHMENT_CLEANUP_INTERVAL_MS: '60000',
       SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
@@ -1661,6 +1673,12 @@ describe('resolveControlPlaneConfig', () => {
       databasePath: '/tmp/custom.db',
       attachmentsRoot: '/tmp/attachments',
       attachmentMaxBytes: 12345,
+      attachmentMaxTotalBytes: 2_000_000,
+      attachmentMaxFiles: 25,
+      attachmentMaxConnectorBytes: 1_000_000,
+      attachmentMaxConnectorFiles: 10,
+      attachmentTtlMs: 3_600_000,
+      attachmentCleanupIntervalMs: 60_000,
       approvalDatabasePath: '/tmp/approvals.db',
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',

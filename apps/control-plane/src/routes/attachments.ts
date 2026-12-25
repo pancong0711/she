@@ -43,6 +43,7 @@ function errorStatus(error: unknown): number {
   if (error.code === 'not_found') return 404
   if (error.code === 'forbidden') return 403
   if (error.code === 'conflict') return 409
+  if (error.code === 'quota_exceeded') return 413
   if (error.message.includes('exceeds maximum size')) return 413
   return 400
 }
@@ -84,7 +85,7 @@ export async function handleAttachmentRoutes(
     jsonWrite(response, 200, resultOk(result))
   } catch (error) {
     if (error instanceof AttachmentStoreError) {
-      const code = error.code === 'invalid_request' && error.message.includes('exceeds maximum size')
+      const code = error.code === 'quota_exceeded'
         ? 'invalid_request'
         : error.code
       jsonWrite(response, errorStatus(error), resultErr(sheError(code, error.message)))

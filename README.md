@@ -628,7 +628,7 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 - [对比：assignment-assistant launcher/engine 与 SHE companion](docs/20261127-对比-assignment-assistant-launcher-engine与SHE-companion.md)
 - [SHE companion 0.2.0 发布说明](docs/RELEASE-0.2.0-COMPANION.md)
 - [SHE companion 0.2.1 发布说明](docs/RELEASE-0.2.1-COMPANION.md)
-- [ADR-0003：页面请求、supervisor 执行的 companion 更新](docs/ADR-0003-supervised-companion-update.md)
+- [ADR-0009：页面请求、supervisor 执行的 companion 更新](docs/ADR-0009-supervised-companion-update.md)（原 ADR-0003 重编）
 - [ADR-0004：稳定 Companion Launcher](docs/ADR-0004-stable-companion-launcher.md)
 - [ADR-0005：App Shell、Launcher 与 Core 三层发布模型](docs/ADR-0005-app-shell-release-model.md)
 - [Companion 登录自启动](docs/AUTOSTART.md)

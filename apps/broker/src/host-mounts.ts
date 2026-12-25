@@ -112,6 +112,19 @@ function isWithin(parent: string, child: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+/**
+ * A protected path is unsafe in both directions: the source may not be the
+ * protected path itself, a descendant of it, or an ancestor containing it.
+ * Ancestor sources would otherwise expose protected credential/config
+ * children to the sandbox (for example mounting `~/.config` exposes
+ * `~/.config/she`, `~/.config/gcloud`, and `~/.config/gh`).
+ */
+function conflictsWithProtectedPath(realSource: string, forbidden: string): boolean {
+  return samePath(realSource, forbidden)
+    || isWithin(forbidden, realSource)
+    || isWithin(realSource, forbidden)
+}
+
 export function assertUsableHostSource(realSource: string, home: string): void {
   if (samePath(realSource, parse(realSource).root)) {
     throw new BrokerError('forbidden', 'host mount source must not be a filesystem root')
@@ -121,14 +134,14 @@ export function assertUsableHostSource(realSource: string, home: string): void {
   }
   if (process.platform !== 'win32') {
     for (const forbidden of FORBIDDEN_SYSTEM_PATHS) {
-      if (samePath(realSource, forbidden) || isWithin(forbidden, realSource)) {
+      if (conflictsWithProtectedPath(realSource, forbidden)) {
         throw new BrokerError('forbidden', `host mount source is a protected system path: ${forbidden}`)
       }
     }
   }
   for (const relativePath of FORBIDDEN_HOME_RELATIVE_PATHS) {
     const forbidden = resolve(home, relativePath)
-    if (samePath(realSource, forbidden) || isWithin(forbidden, realSource)) {
+    if (conflictsWithProtectedPath(realSource, forbidden)) {
       throw new BrokerError('forbidden', `host mount source is a protected credential/config path: ~/${relativePath}`)
     }
   }

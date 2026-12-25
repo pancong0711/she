@@ -2196,6 +2196,43 @@ describe('sandbox broker service', () => {
     }))).rejects.toMatchObject({ code: 'forbidden' })
   })
 
+  it('rejects protected host-mount ancestors, descendants and symlink aliases', async () => {
+    const { dir, service, homeDir } = await harness()
+    const config = join(homeDir, '.config')
+    const configShe = join(config, 'she')
+    const local = join(homeDir, '.local')
+    const ssh = join(homeDir, '.ssh')
+    const sshChild = join(ssh, 'nested')
+    const configAlias = join(dir, 'config-alias')
+    const allowedLeaf = join(homeDir, '.config2')
+    await Promise.all([
+      mkdir(configShe, { recursive: true }),
+      mkdir(local, { recursive: true }),
+      mkdir(sshChild, { recursive: true }),
+      mkdir(allowedLeaf, { recursive: true }),
+    ])
+    await symlink(config, configAlias)
+
+    const attempts: Array<{ name: string; source: string; target: SandboxSpec['hostMounts'] extends readonly (infer T)[] | undefined ? T extends { target: infer U } ? U : never : never }> = [
+      { name: 'sbx-config-workspace', source: config, target: { kind: 'workspace' } },
+      { name: 'sbx-local-legacy', source: local, target: { kind: 'legacy' } },
+      { name: 'sbx-config-home', source: config, target: { kind: 'home', path: '.config' } },
+      { name: 'sbx-ssh-descendant', source: sshChild, target: { kind: 'home', path: '.ssh-nested' } },
+      { name: 'sbx-config-alias', source: configAlias, target: { kind: 'workspace' } },
+      { name: 'sbx-var-ancestor', source: '/var', target: { kind: 'workspace' } },
+    ]
+    for (const attempt of attempts) {
+      await expect(service.create(sandboxSpec(attempt.name, {
+        hostMounts: [{ source: attempt.source, target: attempt.target, readOnly: true }],
+      }))).rejects.toMatchObject({ code: 'forbidden' })
+    }
+
+    const created = await service.create(sandboxSpec('sbx-config2-allowed', {
+      hostMounts: [{ source: allowedLeaf, target: { kind: 'home', path: '.config2' } }],
+    }))
+    expect(created.name).toBe('sbx-config2-allowed')
+  })
+
   it('serves the broker over a Unix socket via SandboxBrokerClient', async () => {
     const { dir, service, docker } = await harness()
     const socketPath = join(dir, 'broker.sock')

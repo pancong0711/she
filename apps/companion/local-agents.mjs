@@ -185,6 +185,25 @@ const FORBIDDEN_SYSTEM_PATHS = [
   '/proc', '/sys', '/run', '/var/run', '/var/lib/docker',
 ]
 
+/** Mirrors apps/broker/src/host-mounts.ts; keep both lists aligned. */
+const FORBIDDEN_HOME_RELATIVE_PATHS = [
+  '.ssh',
+  '.aws',
+  '.azure',
+  '.gnupg',
+  '.kube',
+  '.docker',
+  '.config/gcloud',
+  '.config/gh',
+  '.config/she',
+  '.config/opencode',
+  '.local/share/she',
+  '.local/state/she',
+  '.netrc',
+  '.npmrc',
+  '.git-credentials',
+]
+
 const SECRET_ARG_PATTERNS = [
   /((?:--?|\b)[\w.-]*(?:token|secret|password|passwd|credential|api[-_]?key|access[-_]?key|private[-_]?key)[\w.-]*(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi,
   /(\bBearer\s+)[^\s]+/gi,
@@ -264,14 +283,37 @@ function isWithin(parent, child) {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+function conflictsWithProtectedPath(realPath, forbidden) {
+  return samePath(realPath, forbidden)
+    || isWithin(forbidden, realPath)
+    || isWithin(realPath, forbidden)
+}
+
 function isForbiddenWorkspacePath(realPath, home) {
   if (samePath(realPath, parse(realPath).root)) return '文件系统根目录不能作为工作空间'
   if (samePath(realPath, home)) return '用户主目录本身不能作为工作空间'
   if (process.platform !== 'win32') {
     for (const forbidden of FORBIDDEN_SYSTEM_PATHS) {
-      if (samePath(realPath, forbidden) || isWithin(forbidden, realPath)) {
+      if (conflictsWithProtectedPath(realPath, forbidden)) {
         return `受保护的系统路径不能作为工作空间：${forbidden}`
       }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Broker host mounts reject both descendants and ancestors of protected
+ * credential/config paths. Apply the same fail-closed preflight here so the
+ * migration UI never produces a plan that the broker will later reject.
+ */
+function isForbiddenHostMountSource(realPath, home) {
+  const workspaceReason = isForbiddenWorkspacePath(realPath, home)
+  if (workspaceReason !== undefined) return workspaceReason
+  for (const relativePath of FORBIDDEN_HOME_RELATIVE_PATHS) {
+    const forbidden = resolve(home, relativePath)
+    if (conflictsWithProtectedPath(realPath, forbidden)) {
+      return `受保护的凭据/配置路径或其父目录不能作为挂载来源：~/${relativePath}`
     }
   }
   return undefined
@@ -379,8 +421,8 @@ export async function scanLocalAgents() {
     const cwd = cwdByPid.get(processInfo.pid)
     const warnings = []
     if (cwd === undefined) warnings.push('无法读取进程工作目录，请在迁移配置中手动填写来源路径。')
-    else if (isForbiddenWorkspacePath(cwd, home) !== undefined) {
-      warnings.push(`${isForbiddenWorkspacePath(cwd, home)}；不能直接复用为容器工作空间。`)
+    else if (isForbiddenHostMountSource(cwd, home) !== undefined) {
+      warnings.push(`${isForbiddenHostMountSource(cwd, home)}；不能直接复用为容器工作空间。`)
     }
     services.push({
       id: `running:${definition.kind}:${String(processInfo.pid)}`,
@@ -393,7 +435,7 @@ export async function scanLocalAgents() {
       ...(cwd === undefined ? {} : { cwd }),
       ports: [...(portsByPid.get(processInfo.pid) ?? [])].sort((a, b) => a - b),
       warnings,
-      containerizable: cwd !== undefined && isForbiddenWorkspacePath(cwd, home) === undefined,
+      containerizable: cwd !== undefined && isForbiddenHostMountSource(cwd, home) === undefined,
     })
   }
 
@@ -550,7 +592,7 @@ export async function buildMigrationPlan({ request, discovery, managedWorkspaceR
         else {
           const sourceInfo = await stat(sourceReal).catch(() => undefined)
           if (sourceInfo === undefined || !sourceInfo.isDirectory()) agentErrors.push('所选 workspace 授权必须是目录。')
-          const forbidden = isForbiddenWorkspacePath(sourceReal, home)
+          const forbidden = isForbiddenHostMountSource(sourceReal, home)
           if (forbidden !== undefined) agentErrors.push(`${forbidden}；禁止作为工作空间或只读旧目录挂载。`)
         }
       }
@@ -600,6 +642,11 @@ export async function buildMigrationPlan({ request, discovery, managedWorkspaceR
       }
       if (!isWithin(home, realCredential)) {
         agentErrors.push('凭据目录必须位于用户主目录内，且不能是主目录本身。')
+        continue
+      }
+      const forbiddenCredential = isForbiddenHostMountSource(realCredential, home)
+      if (forbiddenCredential !== undefined) {
+        agentErrors.push(`${forbiddenCredential}；请选择具体的应用配置叶子目录。`)
         continue
       }
       const relativeTarget = relative(home, realCredential).split(sep).join('/')
@@ -665,6 +712,13 @@ export async function buildMigrationPlan({ request, discovery, managedWorkspaceR
         code: 'new-workspace-empty',
         severity: 'info',
         message: '“新建工作空间”会创建空目录；原目录仅在勾选时以只读方式挂载到 /legacy。',
+      })
+    }
+    if (plannedAgents.some(agent => agent.credentialMounts.length > 0)) {
+      warnings.push({
+        code: 'credential-mount-parent-boundary',
+        severity: 'warning',
+        message: '凭据目录会只读暴露所选目录内的全部内容；请只选择具体应用配置子目录，不要选择 ~/.config、~/.local 或主目录等父目录。',
       })
     }
     warnings.push({

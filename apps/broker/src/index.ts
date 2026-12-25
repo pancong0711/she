@@ -1,5 +1,6 @@
 export * from './errors.js'
 export * from './paths.js'
+export * from './host-mounts.js'
 export * from './registry.js'
 export * from './docker-runtime.js'
 export * from './model-proxy-provisioner.js'

@@ -804,4 +804,74 @@ describe('HostModelProxy', () => {
       .resolves.toBeUndefined()
   })
 
+  it('re-validates resolved upstream addresses at connection time, closing DNS-rebinding TOCTOU', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-dns-policy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({
+      manager,
+      credentials,
+      host: '127.0.0.1',
+      upstreamPolicy: { allowPrivateHosts: false },
+      resolveHost: async hostname => hostname === 'rebind.test'
+        ? [{ address: '127.0.0.1', family: 4 }]
+        : [],
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const upstreamUrl = new URL(upstream.url)
+    const capability = manager.issue({
+      sandboxName: 'sbx-dns-rebind',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: `http://rebind.test:${upstreamUrl.port}`,
+    })
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    expect(response.status).toBe(502)
+    expect(upstream.seenAuth).toEqual([])
+  })
+
+  it('connects to the validated resolved IP while preserving the upstream Host header', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-dns-pin-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({
+      manager,
+      credentials,
+      host: '127.0.0.1',
+      upstreamPolicy: { allowPrivateHosts: true },
+      resolveHost: async hostname => hostname === 'upstream.test'
+        ? [{ address: '127.0.0.1', family: 4 }]
+        : [],
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const upstreamUrl = new URL(upstream.url)
+    const capability = manager.issue({
+      sandboxName: 'sbx-dns-pin',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: `http://upstream.test:${upstreamUrl.port}`,
+    })
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenHeaders[0]?.host).toBe(`upstream.test:${upstreamUrl.port}`)
+  })
+
 })

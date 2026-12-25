@@ -21,6 +21,18 @@ export interface ControlPlaneConfig {
   /** Host-side store for inbound connector attachments before sandbox staging. */
   readonly attachmentsRoot: string
   readonly attachmentMaxBytes: number
+  /** Cumulative byte quota across all attachments in the upload store. */
+  readonly attachmentMaxTotalBytes: number
+  /** Cumulative file quota across all attachments in the upload store. */
+  readonly attachmentMaxFiles: number
+  /** Per-connector cumulative byte quota. Owner uploads count only globally. */
+  readonly attachmentMaxConnectorBytes: number
+  /** Per-connector cumulative file quota. */
+  readonly attachmentMaxConnectorFiles: number
+  /** TTL for unreferenced uploads; referenced attachments are retained and refreshed. */
+  readonly attachmentTtlMs: number
+  /** Periodic sweep interval for expired/unreferenced attachments and crash orphans. */
+  readonly attachmentCleanupIntervalMs: number
   /** Durable host store for sandbox-published outbox artifacts. */
   readonly artifactFilesRoot: string
   readonly groupBackupDatabasePath: string
@@ -160,6 +172,12 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
   const backupRetention = Number(env.SHE_BACKUP_RETENTION ?? 10)
   const attachmentMaxBytes = Number(env.SHE_ATTACHMENT_MAX_BYTES ?? 10 * 1024 * 1024)
+  const attachmentMaxTotalBytes = Number(env.SHE_ATTACHMENT_MAX_TOTAL_BYTES ?? 1024 * 1024 * 1024)
+  const attachmentMaxFiles = Number(env.SHE_ATTACHMENT_MAX_FILES ?? 10_000)
+  const attachmentMaxConnectorBytes = Number(env.SHE_ATTACHMENT_MAX_CONNECTOR_BYTES ?? 512 * 1024 * 1024)
+  const attachmentMaxConnectorFiles = Number(env.SHE_ATTACHMENT_MAX_CONNECTOR_FILES ?? 5_000)
+  const attachmentTtlMs = Number(env.SHE_ATTACHMENT_TTL_MS ?? 7 * 24 * 60 * 60_000)
+  const attachmentCleanupIntervalMs = Number(env.SHE_ATTACHMENT_CLEANUP_INTERVAL_MS ?? 60 * 60_000)
   const shutdownTimeoutMs = Number(env.SHE_SHUTDOWN_TIMEOUT_MS ?? 30_000)
   const eventRetentionMs = Number(env.SHE_EVENT_RETENTION_MS ?? 7 * 24 * 60 * 60_000)
   const eventRetentionSweepMs = Number(env.SHE_EVENT_RETENTION_SWEEP_MS ?? 60 * 60_000)
@@ -168,6 +186,34 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
   const effort = env.SHE_AGENT_MODEL_EFFORT?.trim()
+  const safeAttachmentMaxTotalBytes = Number.isInteger(attachmentMaxTotalBytes)
+    && attachmentMaxTotalBytes > 0
+    && attachmentMaxTotalBytes <= 1024 * 1024 * 1024 * 1024
+    ? attachmentMaxTotalBytes
+    : 1024 * 1024 * 1024
+  const safeAttachmentMaxFiles = Number.isInteger(attachmentMaxFiles)
+    && attachmentMaxFiles > 0
+    && attachmentMaxFiles <= 1_000_000
+    ? attachmentMaxFiles
+    : 10_000
+  const safeAttachmentMaxConnectorBytes = Number.isInteger(attachmentMaxConnectorBytes)
+    && attachmentMaxConnectorBytes > 0
+    ? Math.min(attachmentMaxConnectorBytes, safeAttachmentMaxTotalBytes)
+    : Math.min(512 * 1024 * 1024, safeAttachmentMaxTotalBytes)
+  const safeAttachmentMaxConnectorFiles = Number.isInteger(attachmentMaxConnectorFiles)
+    && attachmentMaxConnectorFiles > 0
+    ? Math.min(attachmentMaxConnectorFiles, safeAttachmentMaxFiles)
+    : Math.min(5_000, safeAttachmentMaxFiles)
+  const safeAttachmentTtlMs = Number.isInteger(attachmentTtlMs)
+    && attachmentTtlMs > 0
+    && attachmentTtlMs <= 365 * 24 * 60 * 60_000
+    ? attachmentTtlMs
+    : 7 * 24 * 60 * 60_000
+  const safeAttachmentCleanupIntervalMs = Number.isInteger(attachmentCleanupIntervalMs)
+    && attachmentCleanupIntervalMs >= 1_000
+    && attachmentCleanupIntervalMs <= 24 * 60 * 60_000
+    ? attachmentCleanupIntervalMs
+    : 60 * 60_000
   return {
     socketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
     databasePath: env.SHE_DB_PATH?.trim() || join(stateHome, 'she.db'),
@@ -187,6 +233,12 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     attachmentMaxBytes: Number.isInteger(attachmentMaxBytes) && attachmentMaxBytes > 0 && attachmentMaxBytes <= 64 * 1024 * 1024
       ? attachmentMaxBytes
       : 10 * 1024 * 1024,
+    attachmentMaxTotalBytes: safeAttachmentMaxTotalBytes,
+    attachmentMaxFiles: safeAttachmentMaxFiles,
+    attachmentMaxConnectorBytes: safeAttachmentMaxConnectorBytes,
+    attachmentMaxConnectorFiles: safeAttachmentMaxConnectorFiles,
+    attachmentTtlMs: safeAttachmentTtlMs,
+    attachmentCleanupIntervalMs: safeAttachmentCleanupIntervalMs,
     groupBackupDatabasePath: env.SHE_GROUP_BACKUP_DB_PATH?.trim() || join(stateHome, 'group-backups.db'),
     groupBackupWorkRoot: env.SHE_GROUP_BACKUP_WORK_ROOT?.trim() || join(stateHome, 'group-backup-staging'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),

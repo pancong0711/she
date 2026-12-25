@@ -313,7 +313,7 @@ scripts/release-manifest.mjs
 
 - 不让 SHE 直接复用 assignment-assistant 的 engine CLI/协议；
 - 不把 assignment-assistant 的代码变成 SHE 依赖；
-- 不让 PWA 直接改 companion 文件或杀死 companion 进程；允许其请求 supervisor 管理的安全重启/更新（ADR-0003）；
+- 不让 PWA 直接改 companion 文件或杀死 companion 进程；允许其请求 supervisor 管理的安全重启/更新（ADR-0009，原 ADR-0003）；
 - 不让 companion import core 业务模块；
 - 不在 core 运行时覆盖 core 文件；
 - 不把系统级安装做成无确认静默执行。
