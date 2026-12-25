@@ -258,7 +258,7 @@ export class SharedWorkspaceService {
     if (input.force !== undefined && typeof input.force !== 'boolean') {
       throw new TopicManagementError('invalid_request', 'force must be a boolean')
     }
-    const detach = this.deps.broker.detachSharedMountsPolicyOnly
+    const detach = this.deps.broker.detachSharedMountsPolicyOnly?.bind(this.deps.broker)
     if (detach === undefined) {
       throw new TopicManagementError('unavailable', 'broker does not support policy-only shared-mount detach')
     }

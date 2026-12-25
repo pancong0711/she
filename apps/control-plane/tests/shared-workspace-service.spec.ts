@@ -445,4 +445,56 @@ describe('SharedWorkspaceService', () => {
     await ctx.service.delete('release-me', { purge: false })
     expect(ctx.calls.at(-1)).toBe('resource-delete:release-me:false')
   })
+
+  it('preserves the broker method receiver during policy-only detach', async () => {
+    const agent = agentView('agent-a', 'sbx-a')
+    let mounts: readonly SandboxSharedMount[] = [{ resourceId: 'receiver-shared', readOnly: true }]
+    let sandbox = withMounts(sandboxView('sbx-a', 'agent-a', { status: 'stopped' }), mounts)
+    const requestCalls: string[] = []
+    const broker = {
+      requestJson(name: string): void {
+        requestCalls.push(name)
+      },
+      async inspectSharedResource() {
+        return {
+          id: 'receiver-shared',
+          name: 'receiver-shared',
+          mountPath: '/shared/receiver-shared',
+          createdAt: 1,
+          updatedAt: 1,
+          mounts: sandbox.sharedMounts?.map(mount => ({
+            sandboxName: sandbox.name,
+            agentId: agent.id,
+            readOnly: mount.readOnly !== false,
+          })) ?? [],
+        }
+      },
+      async list() {
+        return [sandbox]
+      },
+      async inspect() {
+        return sandbox
+      },
+      async detachSharedMountsPolicyOnly(
+        name: string,
+        input: { readonly resourceIds?: readonly string[] },
+      ) {
+        // Mirror SandboxBrokerClient, which invokes this.requestJson().
+        this.requestJson(name)
+        const removed = new Set(input.resourceIds ?? [])
+        mounts = mounts.filter(mount => !removed.has(mount.resourceId))
+        sandbox = withMounts(sandbox, mounts)
+        return sandbox
+      },
+    } as unknown as SharedWorkspaceBroker
+    const service = new SharedWorkspaceService({
+      broker,
+      getAgent: agentId => agentId === agent.id ? agent : undefined,
+      hasActiveAgentWork: async () => ({ active: false }),
+    })
+
+    await expect(service.detachPolicy('receiver-shared', { agentId: 'agent-a' }))
+      .resolves.toMatchObject({ id: 'receiver-shared', bindings: [] })
+    expect(requestCalls).toEqual(['sbx-a'])
+  })
 })
