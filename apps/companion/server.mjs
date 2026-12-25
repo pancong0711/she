@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, SHE_CONNECTOR_PROTOCOL_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, SHE_CONNECTOR_PROTOCOL_VERSION, connectorInstallMatchesRelease, connectorPackageMismatch, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { assertManagedConnectorEnvPath, defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, parseConnectorEnvText, readManagedConnectorEnv, serializeConnectorEnv, upsertConnectorEnvValue, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -1060,12 +1060,7 @@ async function executeFeishu4dshConnectorInstall(job) {
   const prefix = feishu4dshConnectorPrefix(release.version)
   const registry = process.env.SHE_NPM_REGISTRY?.trim() || 'https://registry.npmmirror.com/'
   const before = await feishu4dshConnectorStatus(job)
-  if (job.input?.force !== true
-    && before.version === release.version
-    && before.dingtalkVersion === release.version
-    && before.sheClientVersion === SHE_CONNECTOR_CLIENT_VERSION
-    && before.sheProtocolVersion === SHE_CONNECTOR_PROTOCOL_VERSION
-    && before.installed) {
+  if (job.input?.force !== true && connectorInstallMatchesRelease(release, before)) {
     appendJobEvent(job, {
       type: 'system',
       text: `feishu4dsh connector ${release.version} is already installed and runnable; skipping download and npm install.`,
@@ -1081,7 +1076,7 @@ async function executeFeishu4dshConnectorInstall(job) {
     // A previous npm layout may have kept an old connector-local @she/client
     // even after the hoisted copy was upgraded. Node resolves the nested copy
     // first, preserving the 30-second event-stream timeout. Remove only that
-    // stale nested copy so the explicitly pinned 0.1.3 tarball is used.
+    // stale nested copy so the explicitly pinned release tarballs are used.
     await Promise.all([
       rm(join(prefix, 'lib', 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'client'), { recursive: true, force: true }),
       rm(join(prefix, 'lib', 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'protocol'), { recursive: true, force: true }),
@@ -1131,12 +1126,8 @@ async function executeFeishu4dshConnectorInstall(job) {
     if (status.version !== release.version || status.dingtalkVersion !== release.version) {
       throw new Error(`installed feishu4dsh connector reported versions feishu=${String(status.version)}, dingtalk=${String(status.dingtalkVersion)}, expected ${release.version}`)
     }
-    if (status.sheClientVersion !== SHE_CONNECTOR_CLIENT_VERSION) {
-      throw new Error(`installed feishu4dsh connector uses @she/client ${String(status.sheClientVersion)}, expected ${SHE_CONNECTOR_CLIENT_VERSION}; reinstall the connector to update its event-stream client`)
-    }
-    if (status.sheProtocolVersion !== SHE_CONNECTOR_PROTOCOL_VERSION) {
-      throw new Error(`installed feishu4dsh connector uses @she/protocol ${String(status.sheProtocolVersion)}, expected ${SHE_CONNECTOR_PROTOCOL_VERSION}; reinstall the connector to update its approval/gateway contracts`)
-    }
+    const packageMismatch = connectorPackageMismatch(release, status)
+    if (packageMismatch !== undefined) throw new Error(packageMismatch)
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
     await restartRunningConnectors(job, 'feishu4dsh connector update')
     job.exitCode = 0

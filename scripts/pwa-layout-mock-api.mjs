@@ -384,10 +384,12 @@ export function mockPwaApiResponse(pathname) {
   else if (pathname === '/api/preflight') body = wrapped({ at: NOW, ok: true, checks: [{ type: 'check', status: 'warn', label: LONG, detail: LONG, requirement: 'recommended', remediation: LONG }], warnings: [], summary: { requiredReady: true, sandboxReady: true, warnings: 1, failures: 0 } })
   else if (pathname === '/api/autostart') body = wrapped({ enabled: false, mode: 'disabled', path: null, note: LONG })
   else if (pathname === '/api/feishu4dsh/connector') body = wrapped({
-    schema: 1, installed: true, binary: 'feishu4dsh-gateway', version: '0.29.0', targetVersion: '0.29.0',
+    schema: 1, installed: true, binary: 'feishu4dsh-gateway', version: '0.30.1', targetVersion: '0.30.1',
+    sheClientVersion: '0.1.6', sheClientTargetVersion: '0.1.6',
+    sheProtocolVersion: '0.1.4', sheProtocolTargetVersion: '0.1.4',
     installRoot: `/tmp/${LONG_ID}`, packageName: 'feishu4dsh', detail: LONG,
   })
-  else if (pathname === '/api/feishu4dsh/connector/latest') body = wrapped({ status: 'current', upstreamVersion: '0.29.0', verifiedVersion: '0.29.0' })
+  else if (pathname === '/api/feishu4dsh/connector/latest') body = wrapped({ status: 'current', upstreamVersion: '0.30.1', verifiedVersion: '0.30.1' })
   else if (pathname.startsWith('/api/connectors/defaults')) body = wrapped({
     channel: 'feishu', connectorId: `connector-${LONG_ID}`, label: LONG, statusEndpoint: `http://127.0.0.1/${LONG_ID}`,
     processMode: 'external', envFile: `/tmp/${LONG_ID}.env`, restartPolicy: 'never', restartDelayMs: 2000,

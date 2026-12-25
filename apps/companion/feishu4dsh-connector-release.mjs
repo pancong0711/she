@@ -35,7 +35,7 @@ export function npmGlobalPackageJsonCandidates(prefix, packageName) {
  * dependency from the connector package: nested `<connector>/node_modules`
  * first, then the hoisted npm prefix. A stale nested @she/client must be
  * visible to the installer fast-path check, otherwise the connector can keep
- * timing out its event stream even though the top-level copy is 0.1.3.
+ * timing out its event stream even though the hoisted copy was upgraded.
  */
 export function npmResolvedPackageJsonCandidates(prefix, requesterName, packageName) {
   const prefixText = String(prefix ?? '').trim()
@@ -69,11 +69,52 @@ function pinnedAsset(input) {
  *
  * `url` is the preferred Pages mirror; `fallbackUrl` is the immutable source
  * release asset. Both are verified against the same SHA-256 before use.
+ *
+ * Every pin also records the exact `@she/client` / `@she/protocol` versions
+ * that release installs, so explicit installs of older allowlisted versions
+ * validate against their own immutable package set instead of the latest pin.
  */
 export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
+  '0.30.1': Object.freeze({
+    version: '0.30.1',
+    tag: 'connector-v0.30.1',
+    sheClientVersion: '0.1.6',
+    sheProtocolVersion: '0.1.4',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.30.1',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.30.1.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.30.1/feishu4dsh-0.30.1.tgz`,
+        sha256: '846033a74ecf8a20193d98ea4775b2c396941ea394e690b15667900afee264b5',
+      }),
+      pinnedAsset({
+        version: '0.30.1',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.6.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.6-packages.1/she-client-0.1.6.tgz`,
+        sha256: 'ece643b6367fb1ed06f02cc218854ff1ef4e5b54eedd5a6aaeb56c4720e51cec',
+      }),
+      pinnedAsset({
+        version: '0.30.1',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.4.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.6-packages.1/she-protocol-0.1.4.tgz`,
+        sha256: '6456df3b787dca58f83e7aaec8d03913ea7944615cfcee4dcde72fe87bcd6f40',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
   '0.30.0': Object.freeze({
     version: '0.30.0',
     tag: 'connector-v0.30.0',
+    sheClientVersion: '0.1.5',
+    sheProtocolVersion: '0.1.3',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.30.0',
@@ -107,6 +148,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.29.0': Object.freeze({
     version: '0.29.0',
     tag: 'connector-v0.29.0',
+    sheClientVersion: '0.1.5',
+    sheProtocolVersion: '0.1.3',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.29.0',
@@ -140,6 +183,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.27.3': Object.freeze({
     version: '0.27.3',
     tag: 'connector-v0.27.3',
+    sheClientVersion: '0.1.4',
+    sheProtocolVersion: '0.1.3',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.27.3',
@@ -173,6 +218,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.26.3': Object.freeze({
     version: '0.26.3',
     tag: 'connector-v0.26.3',
+    sheClientVersion: '0.1.3',
+    sheProtocolVersion: '0.1.2',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.26.3',
@@ -206,6 +253,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.26.2': Object.freeze({
     version: '0.26.2',
     tag: 'connector-v0.26.2',
+    sheClientVersion: '0.1.3',
+    sheProtocolVersion: '0.1.2',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.26.2',
@@ -239,6 +288,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.26.0': Object.freeze({
     version: '0.26.0',
     tag: 'connector-v0.26.0',
+    sheClientVersion: '0.1.3',
+    sheProtocolVersion: '0.1.2',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.26.0',
@@ -272,6 +323,8 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   '0.24.2': Object.freeze({
     version: '0.24.2',
     tag: 'connector-v0.24.2',
+    sheClientVersion: '0.1.2',
+    sheProtocolVersion: '0.1.1',
     assets: Object.freeze([
       pinnedAsset({
         version: '0.24.2',
@@ -304,10 +357,10 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
-export const SHE_CONNECTOR_CLIENT_VERSION = '0.1.5'
-export const SHE_CONNECTOR_PROTOCOL_VERSION = '0.1.3'
-export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.30.0'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.30.1'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
+export const SHE_CONNECTOR_CLIENT_VERSION = FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION].sheClientVersion
+export const SHE_CONNECTOR_PROTOCOL_VERSION = FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION].sheProtocolVersion
 
 function compareConnectorVersions(left, right) {
   const parse = value => {
@@ -389,4 +442,29 @@ export function verifyFeishu4dshConnectorAsset(bytes, asset) {
     throw new Error(`${asset.packageName} archive SHA-256 mismatch: expected ${asset.sha256} got ${actual}`)
   }
   return actual
+}
+
+/**
+ * True only when the installed connector binaries and BOTH resolved SHE
+ * packages match the exact pinned release being installed. Explicit installs
+ * of older allowlisted releases must validate against their own package set,
+ * never against the latest release's versions.
+ */
+export function connectorInstallMatchesRelease(release, status) {
+  return status?.installed === true
+    && status.version === release.version
+    && status.dingtalkVersion === release.version
+    && status.sheClientVersion === release.sheClientVersion
+    && status.sheProtocolVersion === release.sheProtocolVersion
+}
+
+/** First SHE package mismatch for a connector release, or undefined when valid. */
+export function connectorPackageMismatch(release, status) {
+  if (status?.sheClientVersion !== release.sheClientVersion) {
+    return `installed feishu4dsh connector uses @she/client ${String(status?.sheClientVersion)}, expected ${release.sheClientVersion}; reinstall the connector to update its event-stream client`
+  }
+  if (status?.sheProtocolVersion !== release.sheProtocolVersion) {
+    return `installed feishu4dsh connector uses @she/protocol ${String(status?.sheProtocolVersion)}, expected ${release.sheProtocolVersion}; reinstall the connector to update its approval/gateway contracts`
+  }
+  return undefined
 }
