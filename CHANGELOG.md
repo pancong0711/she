@@ -1,3 +1,22 @@
+## 0.8.67-dev.1 (2026-12-25)
+
+**安全审核整改：挂载边界、附件配额、事件流背压与 model-proxy DNS pinning**
+
+### Security
+
+- 宿主机挂载保护补齐祖先目录双向检查：`~/.config`、`~/.local` 等包含受保护子目录的父目录在 `workspace` / `legacy` / `home` 三类挂载中一律 fail closed；Companion 迁移计划使用一致的 `realpath` 预检并提示只读挂载会暴露所选目录全部内容。
+- 附件存储增加全局与 per-connector 累计字节/文件配额、并发串行预留、未引用 TTL、引用保留/刷新、崩溃孤儿与损坏 metadata 清理；新增 owner 诊断 `GET /v1/admin/attachments`。新增配置：`SHE_ATTACHMENT_MAX_TOTAL_BYTES`、`SHE_ATTACHMENT_MAX_FILES`、`SHE_ATTACHMENT_MAX_CONNECTOR_BYTES`、`SHE_ATTACHMENT_MAX_CONNECTOR_FILES`、`SHE_ATTACHMENT_TTL_MS`、`SHE_ATTACHMENT_CLEANUP_INTERVAL_MS`。
+- `/v1/events` 改为有界去重窗口 + 有界 replay pending/投递队列 + `response.write()` 背压与写超时；慢消费者会被主动断开而不阻塞共享 poller 或健康流；新增 owner 诊断 `GET /v1/admin/event-streams`。
+- model-proxy 在每次上游连接时重新校验 host 策略并以受校验的 DNS 解析结果 pin 连接地址（保留 Host/SNI），拒绝重定向，关闭签发时校验与请求时解析之间的 DNS 重绑定/TOCTOU 面。
+- 安全文档与 ADR 对齐当前实现；原重号的 supervisor ADR 重编为 ADR-0009 并保留旧路径兼容重定向，新增 ADR 索引与 2026-12-25 审核整改记录。
+
+### Compatibility
+
+- 不修改 gateway/companion/broker wire 契约、SQLite schema 或既有身份/权限语义。
+- 附件配额默认值提供硬上限，TTL 清理只删除未被 durable task 引用的过期文件；仍被引用附件保留并刷新过期时间。全量状态备份当前不包含附件 blob，需要单独备份 `SHE_ATTACHMENTS_ROOT`。
+- 事件流队列/去重/超时上限可配置；慢消费者收到断连而非无界缓冲，重连应使用 cursor 或 tail。
+- core `0.4.64-dev.1` 随 dev 通道统一版本号并包含本次 control-plane/broker 与依赖修复。
+
 ## 0.8.66-dev.1 (2026-12-25)
 
 **共享工作区策略解除调用绑定修复**
