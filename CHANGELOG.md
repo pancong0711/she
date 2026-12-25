@@ -1,3 +1,28 @@
+## 0.8.65-dev.1 (2026-12-25)
+
+**feishu4dsh connector 0.30.1 与按 release 的 SHE package 校验**
+
+### Added
+
+- feishu4dsh connector allowlist 新增并默认固定已审核的 **0.30.1**：
+  - `feishu4dsh-0.30.1.tgz` SHA-256 `846033a74ecf8a20193d98ea4775b2c396941ea394e690b15667900afee264b5`；
+  - 随 release 固定 `@she/client 0.1.6`（SHA-256 `ece643b6367fb1ed06f02cc218854ff1ef4e5b54eedd5a6aaeb56c4720e51cec`）与 `@she/protocol 0.1.4`（SHA-256 `6456df3b787dca58f83e7aaec8d03913ea7944615cfcee4dcde72fe87bcd6f40`），对应已发布 `v0.1.6-packages.1`。
+- 每个 pinned connector release 新增 `sheClientVersion` / `sheProtocolVersion` 声明，完整覆盖 `0.30.1` 至 `0.24.2` 的 allowlist 版本。
+- 新增 `connectorInstallMatchesRelease()` 与 `connectorPackageMismatch()`，统一安装快路径与安装后校验口径。
+
+### Changed
+
+- `LATEST_FEISHU4DSH_CONNECTOR_VERSION` / `DEFAULT_FEISHU4DSH_CONNECTOR_VERSION` 推进到 `0.30.1`；`SHE_CONNECTOR_CLIENT_VERSION` / `SHE_CONNECTOR_PROTOCOL_VERSION` 改为从最新 pin 派生。
+- companion 显式安装旧 pinned connector 版本（例如 `0.30.0`）时，安装快路径与安装后 package 校验按**本次请求安装的 release** 期望版本执行，不再误用最新 `0.1.6/0.1.4`；旧版本仍可正确安装，状态接口继续以最新版本作为升级目标。
+- PWA 布局 mock 的 connector 版本同步到 `0.30.1` / `@she/client 0.1.6` / `@she/protocol 0.1.4`；connector release 测试扩充到 10 条，遍历全部 pinned release 校验资产与号版本一致性。
+
+### Compatibility
+
+- 本次不修改 gateway.v1 必填字段或 wire 契约；connector 0.30.1 的 R86 Origin 冲突 fail-closed、R87 artifact 身份/Origin 与 canonical 终态信封均与此前已发布协议 additive optional 字段兼容。
+- connector 0.30.1 依赖的 `@she/protocol 0.1.4` / `@she/client 0.1.6` 已在 `v0.1.6-packages.1` 发布；旧 pinned connector 仍按其自身 package 版本校验。
+- 真实租户跨窗口联合验证（双飞书话题共享 Team/Topic、PWA+飞书同 Agent、重连 replay、Feishu+DingTalk 共享 task-fold）仍待真机执行。
+- 本版同时更新 companion `0.8.65-dev.1` 与 core `0.4.62-dev.1`（core 无额外 schema 变更）。
+
 ## 0.8.64-dev.1 (2026-12-25)
 
 **Task Origin、取消与运行态恢复、Sandbox 事务与共享拓扑**
