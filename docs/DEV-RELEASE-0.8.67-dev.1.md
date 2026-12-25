@@ -4,7 +4,7 @@
 > Companion: `0.8.67-dev.1`
 > Core: `0.4.64-dev.1`
 > 主题：安全审核整改——宿主机挂载边界、附件配额/TTL、事件流背压与 model-proxy DNS pinning
-> 状态：本地构建与校验通过；GitHub Release `dev`、Pages dev 通道与 GitHub Actions 状态待发布后复核。
+> 状态：已发布并完成线上复核；GitHub Release `dev` 资产 digest、Pages dev 通道、Release fallback URL 与产物 SHA-256/bytes 一致，发布提交 CI / Pages / Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -107,6 +107,15 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+## 发布状态
+
+- 本地构建与校验完成：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（248 files / 1518 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify、runtime image manifest 与 release hygiene（1568 files，含生成产物与发布说明）均通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.67-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.67-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.64-dev.1` / `0.8.67-dev.1`（buildId `20261225125734`，source commit `830285d5`），在线 core/companion bundle、launcher 与其 SHA-256/bytes 均与下方校验值一致；
+- GitHub Release fallback URL 已复核 core/companion manifest、bundle 与 launcher 的 SHA-256/bytes，与 Pages 产物一致；
+- GitHub Actions：发布提交 `2b466a16` 的 CI run `51728457116`、Pages run `51728457112` 与 Platform Smoke run `51728457306`（`windows-latest` + `macos-latest`）均 success；
+- 发布前去敏检查通过：tracked + generated release hygiene（1568 files）通过，发布说明与解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
