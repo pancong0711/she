@@ -39,6 +39,8 @@ import type {
   SandboxRepairResultView,
   SandboxRecreateRequest,
   SandboxResources,
+  SandboxImageInspectRequest,
+  SandboxImageInspectResult,
   SandboxImagePullEvent,
   SandboxInboxFileReceipt,
   SandboxInboxFileRequest,
@@ -685,6 +687,34 @@ export class SandboxBrokerService implements SandboxProvider {
     if (text === '') throw new BrokerError('invalid_request', 'image must not be empty')
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(text)) throw new BrokerError('invalid_request', 'image name is invalid')
     return await this.options.docker.pull(text, onEvent)
+  }
+
+  /**
+   * Read-only image identity inspection for the PWA recreate/upgrade wizard.
+   * Returns the immutable local image ID, repository digest and non-secret
+   * SHE Agent labels without starting a probe container or mutating anything.
+   */
+  async inspectImage(input: SandboxImageInspectRequest): Promise<SandboxImageInspectResult> {
+    const image = String(input?.image ?? '').trim()
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(image)) {
+      throw new BrokerError('invalid_request', 'image name is invalid')
+    }
+    const checkedAt = this.now()
+    const inspected = await this.options.docker.inspectImage(image)
+    if (inspected === undefined) {
+      return {
+        image,
+        available: false,
+        detail: 'image is not available locally; pull or build it before inspecting its identity',
+        checkedAt,
+      }
+    }
+    const metadata = agentImageMetadataOf({
+      imageId: inspected.imageId,
+      ...(inspected.repoDigests.length === 0 ? {} : { imageDigest: inspected.repoDigests[0] }),
+      labels: inspected.labels,
+    })
+    return { image, available: true, metadata, checkedAt }
   }
 
   /** Validates that a local image contains the expected agent binary without starting the agent network. */
@@ -2560,10 +2590,22 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       await this.options.docker.stop(temporaryName)
       const previous = await this.options.docker.inspect(record.containerName)
-      if (previous.state !== 'missing') {
+      if (previous.state === 'unknown') {
+        throw new BrokerError(
+          'unavailable',
+          `cannot inspect sandbox container before recreate swap: ${name}${previous.detail === undefined ? '' : `: ${previous.detail}`}`,
+        )
+      }
+      if (previous.state === 'running') {
+        throw new BrokerError('conflict', `sandbox container became running before recreate swap: ${name}`)
+      }
+      if (previous.state === 'stopped') {
         await this.options.docker.renameContainer(record.containerName, backupName)
         oldRenamed = true
       }
+      // previous.state === 'missing': the old container is already gone
+      // (for example after a policy-only detach); rename the replacement
+      // directly into the stable name without trying to back up nothing.
       await this.options.docker.renameContainer(temporaryName, record.containerName)
       newRenamed = true
       temporaryCreated = false
@@ -3489,6 +3531,10 @@ export class SandboxBrokerService implements SandboxProvider {
     if (input.startAfterApply !== undefined && typeof input.startAfterApply !== 'boolean') {
       throw new BrokerError('invalid_request', 'startAfterApply must be a boolean')
     }
+    if (input.forceRecreate !== undefined && typeof input.forceRecreate !== 'boolean') {
+      throw new BrokerError('invalid_request', 'forceRecreate must be a boolean')
+    }
+    const forceRecreate = input.forceRecreate === true
     const image = settings.image === undefined ? undefined : String(settings.image).trim()
     if (image !== undefined && image === '') throw new BrokerError('invalid_request', 'settings.image must not be empty')
     const expectedBinary = settings.expectedBinary === undefined ? undefined : String(settings.expectedBinary).trim()
@@ -3558,6 +3604,17 @@ export class SandboxBrokerService implements SandboxProvider {
     if (sidecarImageDrift) appliedChanges.push('modelProxySidecarImage')
     if (record.pendingRecreate === true) appliedChanges.push('pendingRecreate')
 
+    // Inspect before deciding whether this is a no-op. An explicitly missing
+    // container (or an explicit forceRecreate request from the rebuild wizard)
+    // must still be recreated even when no spec field changed; otherwise the
+    // UI's “应用设置并重建” action silently does nothing.
+    const state = await this.options.docker.inspect(record.containerName)
+    if (state.state === 'unknown') {
+      throw new BrokerError('unavailable', `cannot inspect sandbox before apply-settings: ${name}`)
+    }
+    if (forceRecreate) appliedChanges.push('forceRecreate')
+    else if (state.state === 'missing' && appliedChanges.length === 0) appliedChanges.push('missingContainer')
+
     const preservedData = [
       '/home/agent',
       '/cache',
@@ -3602,10 +3659,6 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
 
-    const state = await this.options.docker.inspect(record.containerName)
-    if (state.state === 'unknown') {
-      throw new BrokerError('unavailable', `cannot inspect sandbox before apply-settings: ${name}`)
-    }
     const wasRunning = state.state === 'running'
     const invalidatesSessions = appliedChanges.some(change =>
       change === 'image' || change === 'agentImage' || change === 'expectedBinary' || change === 'agentRuntime.teamToolsPolicy')

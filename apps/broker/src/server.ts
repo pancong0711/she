@@ -8,6 +8,7 @@ import type {
   CapabilitySet,
   SandboxBrokerHealth,
   SandboxAgentImageCheckRequest,
+  SandboxImageInspectRequest,
   SandboxInboxFileRequest,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
@@ -168,7 +169,7 @@ export class BrokerServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
       'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message', 'sandbox.inbox_file',
-      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.shared-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'sandbox.apply-settings', 'sandbox.network-migrate', 'image.pull',
+      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.shared-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'sandbox.apply-settings', 'sandbox.network-migrate', 'image.pull', 'image.inspect',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
     this.maxInboxBodyBytes = options.maxInboxBodyBytes ?? this.maxBodyBytes
@@ -253,6 +254,11 @@ export class BrokerServer {
       if (request.method === 'POST' && url.pathname === '/v1/images/agent-check') {
         const body = await readJson(request, this.maxBodyBytes)
         jsonWrite(response, 200, resultOk(await this.service.checkAgentImage(body as unknown as SandboxAgentImageCheckRequest)))
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/images/inspect') {
+        const body = await readJson(request, this.maxBodyBytes)
+        jsonWrite(response, 200, resultOk(await this.service.inspectImage(body as unknown as SandboxImageInspectRequest)))
         return
       }
       if (request.method === 'POST' && url.pathname === '/v1/images/pull') {

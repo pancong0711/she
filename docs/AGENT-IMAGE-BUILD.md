@@ -286,12 +286,13 @@ even after `she-agent-opencode:<version>` is rebuilt.
 Recovery steps:
 
 1. update Companion/Core to the release containing this fix;
-2. rebuild the Agent image;
-3. use **诊断 / 修复** to confirm `agent-check` now passes;
-4. delete the stopped sandbox **with “保留数据/Save data”**;
-5. create a new sandbox with the same name and image tag so it reuses the
-   existing `home/cache/workspace`;
-6. a new model-proxy capability is issued and the sidecar token is recreated.
+2. open the sandbox's **应用设置 / 重建** panel;
+3. use **构建新镜像并选用** (or rebuild the image externally, then select it
+   from **从本地镜像选择**);
+4. confirm the auto-discovered image ID and `she.agent.asset-revision`;
+5. click **应用设置并重建** — persistent `home/cache/workspace`, capability and
+   credential assignment are preserved, and the container is recreated with
+   the new image.
 
 Do not delete the persistent data directory unless you intentionally want to
 discard the Agent configuration and sessions.

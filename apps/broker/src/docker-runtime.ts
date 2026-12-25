@@ -584,12 +584,21 @@ export class DockerCliRuntime implements DockerRuntime {
   async inspect(containerName: string): Promise<DockerInspectResult> {
     try {
       const raw = (await this.run(['inspect', '--format', '{{json .}}', containerName])).trim()
-      const detail = JSON.parse(raw) as {
+      const parsed = JSON.parse(raw) as unknown
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return { state: 'unknown', detail: 'docker inspect returned an unexpected JSON value' }
+      }
+      const detail = parsed as {
+        Id?: unknown
         Config?: { Image?: unknown; Labels?: unknown }
         State?: DockerState
         NetworkSettings?: { Ports?: Record<string, readonly { HostPort?: string }[] | null> }
       }
-      const state = detail.State ?? {}
+      if (typeof detail.State !== 'object' || detail.State === null
+        || (typeof detail.State.Running !== 'boolean' && typeof detail.State.Status !== 'string')) {
+        return { state: 'unknown', detail: 'docker inspect response did not include container state' }
+      }
+      const state = detail.State
       const image = typeof detail.Config?.Image === 'string' && detail.Config.Image.trim() !== ''
         ? detail.Config.Image.trim()
         : undefined
@@ -626,7 +635,7 @@ export class DockerCliRuntime implements DockerRuntime {
         ...portInfo,
       }
     } catch (error) {
-      if (error instanceof BrokerError && /No such object|No such container/i.test(error.message)) {
+      if (/No such object|No such container/i.test(error instanceof Error ? error.message : String(error))) {
         return { state: 'missing' }
       }
       return { state: 'unknown', detail: error instanceof Error ? error.message : String(error) }

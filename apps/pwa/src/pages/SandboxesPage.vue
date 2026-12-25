@@ -6,6 +6,7 @@ import type {
   SandboxBatchLifecycleResult,
   SandboxBrokerHealth,
   SandboxDiagnosticsView,
+  SandboxImageInspectResult,
   SandboxImageSource,
   SandboxPreferences,
   SandboxPreferencesResponse,
@@ -40,6 +41,7 @@ import {
   migrateSandboxNetwork,
   loadWorkspaces,
   invalidateQueries,
+  inspectSandboxImage,
   pullSandboxImage,
   recordSandboxAgentInstall,
   applySandboxSettings,
@@ -64,6 +66,12 @@ import {
   sandboxCommandForCreate,
 } from '../sandbox'
 import { formatBytes, relativeTime } from '../format'
+import {
+  sandboxRecreateBuildBaseImage,
+  sandboxRecreateImageCandidates,
+  sandboxRecreateImageTag,
+  sandboxRecipeForRecreate,
+} from '../sandbox-recreate'
 import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, isOpenCodeGoBaseUrl, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
 import { modelProxyProtocolLabel, type ModelProxyRecipeConstraint } from '../model-proxy-protocols'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
@@ -113,6 +121,22 @@ const sandboxConvertError = ref('')
 const sandboxRecreateTarget = ref('')
 const sandboxRecreating = ref(false)
 const sandboxRecreateError = ref('')
+const sandboxRecreateImageInspect = ref<SandboxImageInspectResult | undefined>(undefined)
+const sandboxRecreateImageDiscovering = ref(false)
+const sandboxRecreateImageDiscoverMessage = ref('')
+const sandboxRecreateExpectedImageAuto = ref(false)
+const sandboxRecreateBuiltImages = ref<readonly string[]>([])
+const sandboxRecreateImageBuilding = ref(false)
+const sandboxRecreateImageBuildMessage = ref('')
+const sandboxRecreateImageBuildLines = ref<readonly string[]>([])
+const sandboxRecreateImageBuild = ref({
+  version: '',
+  tag: '',
+  baseImage: '',
+  noCache: false,
+})
+const sandboxRecreateBuildTagManual = ref(false)
+let sandboxRecreateImageDiscoverSeq = 0
 const sandboxRecreateDraft = ref({
   image: '',
   networkMode: 'egress' as SandboxNetworkMode,
@@ -402,17 +426,52 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
     sandboxLifecycleBusy.value = ''
   }
 }
+function sandboxRecreateImageSource(): SandboxImageSource | undefined {
+  const sourceId = sandboxPreferences.value?.config.imageSource ?? 'official'
+  return sandboxImageSources.value.find(source => source.id === sourceId)
+}
+
+async function refreshSandboxRecreateImageOptions(): Promise<void> {
+  try {
+    sandboxPreferences.value = await loadSandboxPreferences()
+  } catch {
+    // Keep the last known image list; selecting or inspecting an image still
+    // validates it against the broker's Docker daemon.
+  }
+}
+
 function openSandboxRecreate(sandbox: SandboxView): void {
   if (sandboxBatchRunning.value) return
-  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  const recipe = sandboxRecipeForRecreate(sandboxAgentRecipes.value, sandbox)
   const currentProxyCredentialIds = sandbox.modelProxy?.routes?.map(route => route.credentialId)
     ?? (sandbox.modelProxy?.credentialId === undefined ? [] : [sandbox.modelProxy.credentialId])
+  const buildVersion = sandbox.agentImage?.agentVersion ?? recipe?.version ?? ''
+  const source = sandboxRecreateImageSource()
+  const buildBaseImage = recipe === undefined
+    ? ''
+    : resolveSandboxImage(sandboxRecreateBuildBaseImage(recipe), source, false)
+  sandboxRecreateImageDiscoverSeq += 1
+  sandboxRecreateImageInspect.value = undefined
+  sandboxRecreateImageDiscovering.value = false
+  sandboxRecreateImageDiscoverMessage.value = ''
+  sandboxRecreateExpectedImageAuto.value = false
+  sandboxRecreateBuiltImages.value = []
+  sandboxRecreateImageBuilding.value = false
+  sandboxRecreateImageBuildMessage.value = ''
+  sandboxRecreateImageBuildLines.value = []
+  sandboxRecreateBuildTagManual.value = false
+  sandboxRecreateImageBuild.value = {
+    version: buildVersion,
+    tag: recipe === undefined ? '' : sandboxRecreateImageTag(recipe, buildVersion),
+    baseImage: buildBaseImage,
+    noCache: false,
+  }
   sandboxRecreateTarget.value = sandbox.name
   sandboxRecreateError.value = ''
   sandboxRecreateDraft.value = {
     image: sandbox.image ?? '',
     networkMode: sandbox.networkMode,
-    expectedBinary: recipe?.binary ?? '',
+    expectedBinary: recipe?.binary ?? sandbox.agentImage?.binary ?? '',
     expectedImageId: '',
     cpus: '',
     memoryMb: '',
@@ -429,6 +488,226 @@ function openSandboxRecreate(sandbox: SandboxView): void {
     startAfterApply: true,
     busyPolicy: 'skip',
     confirmForce: false,
+  }
+  void refreshSandboxRecreateImageOptions()
+  void discoverSandboxRecreateImage(sandbox)
+}
+
+function chooseSandboxRecreateImage(sandbox: SandboxView, image: string): void {
+  const text = image.trim()
+  sandboxRecreateDraft.value = {
+    ...sandboxRecreateDraft.value,
+    image: text,
+    expectedImageId: '',
+  }
+  sandboxRecreateExpectedImageAuto.value = false
+  sandboxRecreateImageInspect.value = undefined
+  sandboxRecreateImageDiscoverSeq += 1
+  sandboxRecreateImageDiscovering.value = false
+  sandboxRecreateImageDiscoverMessage.value = ''
+  if (text === '') return
+  void discoverSandboxRecreateImage(sandbox)
+}
+
+/** A manual image edit invalidates any auto-discovered pin for the old image. */
+function markSandboxRecreateImageChanged(sandbox: SandboxView): void {
+  sandboxRecreateDraft.value = {
+    ...sandboxRecreateDraft.value,
+    expectedImageId: '',
+  }
+  sandboxRecreateExpectedImageAuto.value = false
+  void discoverSandboxRecreateImage(sandbox)
+}
+
+function markSandboxRecreateExpectedImageManual(): void {
+  sandboxRecreateExpectedImageAuto.value = false
+}
+
+function updateSandboxRecreateBuildVersion(version: string): void {
+  const recipe = sandboxRecreateRecipe.value
+  sandboxRecreateImageBuild.value = {
+    ...sandboxRecreateImageBuild.value,
+    version,
+    ...(recipe !== undefined && !sandboxRecreateBuildTagManual.value
+      ? { tag: sandboxRecreateImageTag(recipe, version) }
+      : {}),
+  }
+}
+
+/**
+ * Discover the current local image SHA/labels for the recreate wizard.
+ * When the image tag now points at a different image ID than the sandbox pin,
+ * the new ID is filled explicitly so the user can confirm the pin update.
+ */
+async function discoverSandboxRecreateImage(sandbox: SandboxView): Promise<void> {
+  const image = sandboxRecreateDraft.value.image.trim()
+  const seq = ++sandboxRecreateImageDiscoverSeq
+  sandboxRecreateImageInspect.value = undefined
+  sandboxRecreateImageDiscoverMessage.value = ''
+  if (image === '') {
+    if (sandboxRecreateExpectedImageAuto.value) {
+      sandboxRecreateDraft.value = { ...sandboxRecreateDraft.value, expectedImageId: '' }
+      sandboxRecreateExpectedImageAuto.value = false
+    }
+    sandboxRecreateImageDiscovering.value = false
+    return
+  }
+  sandboxRecreateImageDiscovering.value = true
+  try {
+    const result = await inspectSandboxImage({ image })
+    if (seq !== sandboxRecreateImageDiscoverSeq) return
+    sandboxRecreateImageInspect.value = result
+    const metadata = result.metadata
+    const localId = metadata?.imageId
+    if (!result.available || localId === undefined) {
+      if (sandboxRecreateExpectedImageAuto.value) {
+        sandboxRecreateDraft.value = { ...sandboxRecreateDraft.value, expectedImageId: '' }
+        sandboxRecreateExpectedImageAuto.value = false
+      }
+      sandboxRecreateImageDiscoverMessage.value = result.detail
+        ?? `本地镜像 ${image} 未返回 image ID；可先拉取/构建镜像，或手动填写固定 image ID。`
+      return
+    }
+    sandboxRecreateDraft.value = {
+      ...sandboxRecreateDraft.value,
+      expectedImageId: localId,
+    }
+    sandboxRecreateExpectedImageAuto.value = true
+    const boundId = sandbox.agentImage?.imageId
+    const recipe = sandboxRecipeForRecreate(sandboxAgentRecipes.value, sandbox)
+    const expectedRevision = recipe?.expectedAssetRevision
+    const staleRevision = expectedRevision !== undefined
+      && expectedRevision !== ''
+      && metadata?.assetRevision !== expectedRevision
+    const provenance = metadata?.agentId === undefined
+      ? ''
+      : ` · ${metadata.agentId}@${metadata.agentVersion ?? '?'}`
+    const asset = metadata?.assetRevision === undefined
+      ? ''
+      : ` · assets ${metadata.assetRevision.slice(0, 12)}…`
+    const drift = boundId !== undefined && boundId !== localId
+      ? `检测到本地镜像已更新：当前绑定 ${boundId.slice(0, 19)}… → 本地 ${localId.slice(0, 19)}…；已自动填入固定 image ID，确认重建后会更新 pin。`
+      : boundId === localId
+        ? `本地 image ID 与当前绑定一致：${localId.slice(0, 19)}…${provenance}${asset}`
+        : `已自动发现本地 image ID：${localId.slice(0, 19)}…${provenance}${asset}`
+    const staleWarning = staleRevision
+      ? ` 当前镜像未匹配 Companion 期望的 asset revision ${expectedRevision.slice(0, 12)}…，可在下方构建新镜像后再重建 sandbox。`
+      : recipe?.imageBuildMode === 'runtime-worker' && metadata?.assetRevision === undefined
+        ? ' 当前镜像未声明 she.agent.asset-revision，可能是旧构建。'
+        : ''
+    const recipeWarning = recipe !== undefined
+      && metadata?.agentId !== undefined
+      && metadata.agentId !== recipe.id
+      ? ` 镜像内 Agent recipe 为 ${metadata.agentId}，与 sandbox recipe ${recipe.id} 不一致，请确认不会混用镜像。`
+      : ''
+    sandboxRecreateImageDiscoverMessage.value = `${drift}${staleWarning}${recipeWarning}`
+  } catch (cause) {
+    if (seq !== sandboxRecreateImageDiscoverSeq) return
+    sandboxRecreateImageDiscoverMessage.value = `自动发现 image ID 失败：${cause instanceof Error ? cause.message : String(cause)}`
+  } finally {
+    if (seq === sandboxRecreateImageDiscoverSeq) sandboxRecreateImageDiscovering.value = false
+  }
+}
+
+function sandboxRecreateAgentImagePin(
+  sandbox: SandboxView,
+  expectedImageId: string,
+): SandboxAgentImagePin | undefined {
+  if (expectedImageId === '') return undefined
+  const inspected = sandboxRecreateImageInspect.value
+  const discovered = inspected?.available === true && inspected.metadata?.imageId === expectedImageId
+    ? inspected.metadata
+    : undefined
+  const prior = sandbox.agentImage?.imageId === expectedImageId ? sandbox.agentImage : undefined
+  const source = discovered ?? prior
+  return {
+    expectedImageId,
+    ...(source?.imageDigest === undefined ? {} : { expectedImageDigest: source.imageDigest }),
+    ...(source?.agentId === undefined ? {} : { expectedAgentId: source.agentId }),
+    ...(source?.agentVersion === undefined ? {} : { expectedVersion: source.agentVersion }),
+    ...(source?.assetRevision === undefined ? {} : { expectedAssetRevision: source.assetRevision }),
+    ...(source?.agentId !== undefined && source?.agentVersion !== undefined ? { requireMetadata: true } : {}),
+  }
+}
+
+/**
+ * Build a fresh worker/agent image from the sandbox's managed recipe using
+ * Companion's existing `agent-image-build` job, then auto-select it and
+ * discover its immutable local image ID.
+ */
+async function buildSandboxRecreateImage(sandbox: SandboxView): Promise<void> {
+  const recipe = sandboxRecreateRecipe.value
+  if (recipe === undefined || sandboxRecreateImageBuilding.value) return
+  const build = sandboxRecreateImageBuild.value
+  const version = build.version.trim()
+  const tag = build.tag.trim()
+  const baseImage = build.baseImage.trim()
+  sandboxRecreateError.value = ''
+  if (version === '') {
+    sandboxRecreateError.value = '构建版本不能为空。'
+    return
+  }
+  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(version)) {
+    sandboxRecreateError.value = '构建版本格式无效。'
+    return
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(tag)) {
+    sandboxRecreateError.value = '新镜像 tag 格式无效。'
+    return
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(baseImage)) {
+    sandboxRecreateError.value = '基础镜像格式无效。'
+    return
+  }
+  sandboxRecreateImageBuilding.value = true
+  sandboxRecreateImageBuildMessage.value = '正在启动新镜像构建…'
+  sandboxRecreateImageBuildLines.value = []
+  try {
+    const job = await startJob('agent-image-build', {
+      agentId: recipe.id,
+      version,
+      baseImage,
+      tag,
+      ...(build.noCache ? { noCache: true } : {}),
+    })
+    let exitCode: number | undefined
+    for await (const event of streamJobEvents(job.id)) {
+      const line = event.type === 'log'
+        ? event.text
+        : event.type === 'system'
+          ? event.text
+          : event.type === 'check'
+            ? `${event.status}: ${event.label}`
+            : event.type === 'done'
+              ? `done: ${event.status} (exit ${event.exitCode})`
+              : `status: ${event.status}`
+      sandboxRecreateImageBuildLines.value = [...sandboxRecreateImageBuildLines.value.slice(-40), line]
+      sandboxRecreateImageBuildMessage.value = line
+      if (event.type === 'done') {
+        exitCode = event.exitCode
+        break
+      }
+    }
+    if (exitCode !== 0) {
+      throw new Error(exitCode === undefined
+        ? '镜像构建事件流提前结束，未收到完成事件。'
+        : `新镜像构建失败（exit ${String(exitCode)}）。`)
+    }
+    sandboxRecreateBuiltImages.value = [...new Set([...sandboxRecreateBuiltImages.value, tag])]
+    sandboxRecreateDraft.value = {
+      ...sandboxRecreateDraft.value,
+      image: tag,
+      expectedImageId: '',
+    }
+    sandboxRecreateExpectedImageAuto.value = false
+    await loadCreateContext()
+    await discoverSandboxRecreateImage(sandbox)
+    sandboxRecreateImageBuildMessage.value = `已构建并选用新镜像 ${tag}；请核对 image ID 与 asset revision 后再点击“应用设置并重建”。`
+  } catch (cause) {
+    sandboxRecreateError.value = `新镜像构建失败：${cause instanceof Error ? cause.message : String(cause)}`
+    sandboxRecreateImageBuildMessage.value = sandboxRecreateError.value
+  } finally {
+    sandboxRecreateImageBuilding.value = false
   }
 }
 
@@ -451,7 +730,7 @@ function toggleSandboxRecreateModelProxyCredential(id: string, checked: boolean)
 
 function buildSandboxRecreateModelProxySpec(sandbox: SandboxView): NonNullable<SandboxSpec['modelProxy']> {
   const form = sandboxRecreateDraft.value
-  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  const recipe = sandboxRecipeForRecreate(sandboxAgentRecipes.value, sandbox)
   const compatibility = recipeModelProxyCompatibility(recipe)
   return buildCreateModelProxySpec({
     credentials: selectedSandboxRecreateCredentials.value,
@@ -467,6 +746,14 @@ function buildSandboxRecreateModelProxySpec(sandbox: SandboxView): NonNullable<S
 
 async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
   if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value || sandboxRecreating.value) return
+  if (sandboxRecreateImageBuilding.value) {
+    sandboxRecreateError.value = '镜像构建尚未完成，请等待构建结束再重建 sandbox。'
+    return
+  }
+  if (sandboxRecreateImageDiscovering.value) {
+    sandboxRecreateError.value = '正在检测本地镜像 image ID，请稍候再确认。'
+    return
+  }
   const draft = sandboxRecreateDraft.value
   const image = draft.image.trim()
   if (image === '') {
@@ -527,16 +814,7 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
       ...(memoryMb === undefined ? {} : { memoryMb }),
       ...(pids === undefined ? {} : { pids }),
     }
-    const agentImage = expectedImageId === ''
-      ? undefined
-      : {
-          expectedImageId,
-          ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
-            ? {}
-            : { expectedImageDigest: sandbox.agentImage.imageDigest }),
-          ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
-          ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
-        } satisfies SandboxAgentImagePin
+    const agentImage = sandboxRecreateAgentImagePin(sandbox, expectedImageId)
 
     let skippedReason: string | undefined
     if (crossingNetworkMode) {
@@ -566,6 +844,10 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
         },
         refreshSharedMounts: draft.refreshSharedMounts,
         startAfterApply: draft.startAfterApply,
+        // This panel is explicitly an apply-and-recreate action. Without the
+        // flag, a missing container or an unchanged old-image rebuild would
+        // become a no-op in broker apply-settings.
+        forceRecreate: true,
         busyPolicy: draft.busyPolicy,
         ...(draft.busyPolicy === 'force' ? { confirmForce: draft.confirmForce } : {}),
       })
@@ -616,6 +898,21 @@ const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandbo
     description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
   },
 ])
+const sandboxRecreateSandbox = computed(() => sandboxes.value.find(sandbox => sandbox.name === sandboxRecreateTarget.value))
+const sandboxRecreateRecipe = computed(() => {
+  const sandbox = sandboxRecreateSandbox.value
+  return sandbox === undefined ? undefined : sandboxRecipeForRecreate(sandboxAgentRecipes.value, sandbox)
+})
+const sandboxRecreateLocalImageOptions = computed<readonly string[]>(() => {
+  const sandbox = sandboxRecreateSandbox.value
+  if (sandbox === undefined) return []
+  return sandboxRecreateImageCandidates({
+    sandbox,
+    recipe: sandboxRecreateRecipe.value,
+    localImages: sandboxPreferences.value?.localImages ?? [],
+    extraImages: [sandboxRecreateDraft.value.image, ...sandboxRecreateBuiltImages.value],
+  })
+})
 const selectedSandboxImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource))
 const selectedSandboxImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxDraft.value.image))
 const preinstalledAgentNeedsBuild = computed(() => {
@@ -2016,18 +2313,115 @@ onBeforeUnmount(() => {
                   一次事务应用 image、资源、Team 工具策略与共享挂载刷新；保留 home/cache/inbox/outbox/workspace、
                   model-proxy capability 和 credential 分配。运行中的 sandbox 会先停止，应用后按选项启动；失败自动回滚。
                 </p>
-                <label>镜像<input v-model="sandboxRecreateDraft.image" placeholder="she-agent-opencode:2.4.3" /></label>
+                <label>从本地镜像选择（构建完成后会自动加入）
+                  <select
+                    :value="sandboxRecreateDraft.image"
+                    :disabled="sandboxRecreateImageBuilding || sandboxRecreating"
+                    @change="chooseSandboxRecreateImage(sandbox, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">手动输入 / 自定义镜像</option>
+                    <option v-for="candidate in sandboxRecreateLocalImageOptions" :key="candidate" :value="candidate">
+                      {{ candidate }}{{ candidate === sandbox.image ? '（当前）' : '' }}
+                    </option>
+                  </select>
+                </label>
+                <label>镜像（可手动输入，或先构建新镜像再自动选中）
+                  <input
+                    v-model="sandboxRecreateDraft.image"
+                    :disabled="sandboxRecreateImageBuilding || sandboxRecreating"
+                    placeholder="she-agent-opencode:2.4.3"
+                    @change="markSandboxRecreateImageChanged(sandbox)"
+                  />
+                </label>
                 <label>预检 Agent binary（在挂载后的 home/PATH 中执行 command -v）
                   <input v-model="sandboxRecreateDraft.expectedBinary" placeholder="opencode（留空则跳过）" />
                 </label>
-                <label>固定 image ID（可选，sha256:...）
-                  <input v-model="sandboxRecreateDraft.expectedImageId" placeholder="留空则不额外校验；可从 sandbox 卡片复制当前 ID" />
+                <label>固定 image ID（可选，sha256:...；本地镜像检测后自动填入）
+                  <input v-model="sandboxRecreateDraft.expectedImageId" placeholder="自动检测本地镜像 SHA，也可手动填写" @input="markSandboxRecreateExpectedImageManual" />
                 </label>
                 <p v-if="sandbox.agentImage?.imageId" class="muted small-note">
                   当前绑定：<code>{{ sandbox.agentImage.imageId }}</code>
                   <template v-if="sandbox.agentImage.agentVersion"> · {{ sandbox.agentImage.agentId }}@{{ sandbox.agentImage.agentVersion }}</template>
+                  <template v-if="sandbox.agentImage.assetRevision"> · assets {{ sandbox.agentImage.assetRevision.slice(0, 12) }}…</template>
                   <template v-if="sandbox.agentImage.pinned"> · pinned</template>
                 </p>
+                <div class="job-actions">
+                  <button
+                    type="button"
+                    class="secondary"
+                    :disabled="sandboxRecreateImageDiscovering || sandboxRecreateImageBuilding || sandboxRecreating"
+                    @click="discoverSandboxRecreateImage(sandbox)"
+                  >
+                    {{ sandboxRecreateImageDiscovering ? '检测本地 image SHA 中…' : '重新检测本地 image SHA' }}
+                  </button>
+                </div>
+                <p
+                  v-if="sandboxRecreateImageDiscoverMessage"
+                  :class="['small-note', sandboxRecreateImageInspect?.metadata?.imageId !== sandbox.agentImage?.imageId ? 'warn-text' : 'muted']"
+                >
+                  {{ sandboxRecreateImageDiscoverMessage }}
+                </p>
+                <div class="wide-label">
+                  <strong>构建新镜像</strong>
+                  <p v-if="sandboxRecreateRecipe" class="muted small-note">
+                    使用当前 Companion 的受管 recipe <code>{{ sandboxRecreateRecipe.id }}</code> 与 runtime assets 构建新镜像
+                    （<code>{{ sandboxRecreateRecipe.imageBuildMode === 'runtime-worker' ? 'runtime worker' : '预装 package' }}</code>）。
+                    构建完成会校验 binary/smoke、自动填入镜像栏并发现新的 image ID；确认后再点击下方“应用设置并重建”。
+                  </p>
+                  <p v-else class="muted small-note">
+                    当前 sandbox 未匹配受管 Agent recipe，无法在页面内自动构建。可手动输入本地镜像，或先用 CLI 构建后再选择。
+                  </p>
+                  <template v-if="sandboxRecreateRecipe">
+                    <div class="settings-grid">
+                      <label>Agent 版本
+                        <input
+                          :value="sandboxRecreateImageBuild.version"
+                          :disabled="sandboxRecreateImageBuilding || sandboxRecreating"
+                          list="sandbox-recreate-build-versions"
+                          @input="updateSandboxRecreateBuildVersion(($event.target as HTMLInputElement).value)"
+                        />
+                      </label>
+                      <label>新镜像 tag
+                        <input
+                          v-model="sandboxRecreateImageBuild.tag"
+                          :disabled="sandboxRecreateImageBuilding || sandboxRecreating"
+                          placeholder="she-agent-codex-acp:2.16.1"
+                          @input="sandboxRecreateBuildTagManual = true"
+                        />
+                      </label>
+                      <label>基础镜像
+                        <input
+                          v-model="sandboxRecreateImageBuild.baseImage"
+                          :disabled="sandboxRecreateImageBuilding || sandboxRecreating"
+                          placeholder="node:24-bookworm"
+                        />
+                      </label>
+                    </div>
+                    <datalist id="sandbox-recreate-build-versions">
+                      <option v-for="version in sandboxRecreateRecipe.knownVersions" :key="`recreate-version-${version}`" :value="version" />
+                    </datalist>
+                    <label class="check-row">
+                      <input v-model="sandboxRecreateImageBuild.noCache" type="checkbox" :disabled="sandboxRecreateImageBuilding || sandboxRecreating" />
+                      无缓存构建（--no-cache）
+                    </label>
+                    <p class="muted small-note">
+                      同名 tag 重建会把 tag 指向新 image ID，旧容器仍引用旧 image ID；如需并行保留旧镜像，请先改成新 tag。
+                      runtime-worker 镜像会写入当前 runtime assets 的 <code>she.agent.asset-revision</code>。
+                    </p>
+                    <div class="job-actions">
+                      <button
+                        type="button"
+                        class="secondary"
+                        :disabled="sandboxRecreateImageBuilding || sandboxRecreating || sandboxLifecycleBusy !== ''"
+                        @click="buildSandboxRecreateImage(sandbox)"
+                      >
+                        {{ sandboxRecreateImageBuilding ? '构建新镜像中…' : '构建新镜像并选用' }}
+                      </button>
+                    </div>
+                    <p v-if="sandboxRecreateImageBuildMessage" class="muted small-note">{{ sandboxRecreateImageBuildMessage }}</p>
+                    <pre v-if="sandboxRecreateImageBuildLines.length > 0" class="small-note"><code>{{ sandboxRecreateImageBuildLines.slice(-20).join('\n') }}</code></pre>
+                  </template>
+                </div>
                 <div class="settings-grid">
                   <label>CPU 上限（留空保持）<input v-model="sandboxRecreateDraft.cpus" type="number" min="0.1" step="0.1" placeholder="例如 2" /></label>
                   <label>内存 MB（留空保持）<input v-model="sandboxRecreateDraft.memoryMb" type="number" min="1" step="1" placeholder="例如 4096" /></label>
@@ -2119,7 +2513,11 @@ onBeforeUnmount(() => {
                 <p class="muted small-note">image/harness 或 teamToolsPolicy 变化会清除旧 AgentSession 的 externalSessionId，下一次任务自动新建 runtime session。</p>
                 <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
                 <div class="job-actions">
-                  <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="confirmSandboxRecreate(sandbox)">
+                  <button
+                    class="secondary danger"
+                    :disabled="sandboxRecreating || sandboxRecreateImageDiscovering || sandboxRecreateImageBuilding || sandboxLifecycleBusy !== '' || sandboxBatchRunning"
+                    @click="confirmSandboxRecreate(sandbox)"
+                  >
                     {{ sandboxRecreating ? '应用中…' : '应用设置并重建' }}
                   </button>
                   <button class="secondary" :disabled="sandboxRecreating" @click="sandboxRecreateTarget = ''">取消</button>

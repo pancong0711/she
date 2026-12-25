@@ -60,6 +60,7 @@ interface NormalizedApplyRequest {
   readonly waitTimeoutMs: number
   readonly refreshSharedMounts: boolean
   readonly startAfterApply: boolean
+  readonly forceRecreate: boolean
 }
 
 interface NormalizedNetworkMigrationRequest {
@@ -143,6 +144,9 @@ function normalizeRequest(input: SandboxApplySettingsRequest): NormalizedApplyRe
   if (input.startAfterApply !== undefined && typeof input.startAfterApply !== 'boolean') {
     throw new TopicManagementError('invalid_request', 'startAfterApply must be a boolean')
   }
+  if (input.forceRecreate !== undefined && typeof input.forceRecreate !== 'boolean') {
+    throw new TopicManagementError('invalid_request', 'forceRecreate must be a boolean')
+  }
   const refreshSharedMounts = input.refreshSharedMounts === true
   if (refreshSharedMounts && rawSettings.sharedMounts !== undefined) {
     throw new TopicManagementError(
@@ -166,6 +170,7 @@ function normalizeRequest(input: SandboxApplySettingsRequest): NormalizedApplyRe
     waitTimeoutMs,
     refreshSharedMounts,
     startAfterApply: input.startAfterApply !== false,
+    forceRecreate: input.forceRecreate === true,
   }
 }
 
@@ -346,6 +351,7 @@ export class SandboxSettingsService {
         const result = await this.deps.broker.applySettings(name, {
           settings,
           startAfterApply: request.startAfterApply,
+          ...(request.forceRecreate ? { forceRecreate: true } : {}),
         })
         if (result.sessionsInvalidated && this.deps.invalidateSessions !== undefined) {
           await Promise.resolve(this.deps.invalidateSessions({

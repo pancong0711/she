@@ -174,6 +174,20 @@ describe('SandboxSettingsService', () => {
     })
   })
 
+  it('forwards an explicit forceRecreate request and rejects non-boolean values', async () => {
+    const { broker, service } = await harness()
+    await service.apply('sbx-a', { settings: {}, forceRecreate: true })
+    expect(broker.calls[0]?.input).toEqual({
+      settings: {},
+      startAfterApply: true,
+      forceRecreate: true,
+    })
+    await expect(service.apply('sbx-a', {
+      settings: {},
+      forceRecreate: 'yes' as never,
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
   it('requires explicit confirmation for force and waits for an idle agent when requested', async () => {
     let probes = 0
     const { broker, service } = await harness({

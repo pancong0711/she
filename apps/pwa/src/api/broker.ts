@@ -14,6 +14,8 @@ import type {
   SandboxExecResult,
   SandboxRepairResultView,
   SandboxRecreateRequest,
+  SandboxImageInspectRequest,
+  SandboxImageInspectResult,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxModelProxyAssignmentRequest,
@@ -36,6 +38,8 @@ export type {
   SandboxBatchLifecycleResult,
   SandboxLogView,
   SandboxAgentImageCheckResult,
+  SandboxImageInspectRequest,
+  SandboxImageInspectResult,
   SandboxDiagnosticsView,
   SandboxModelProxyAssignmentRequest,
   SandboxRepairResultView,
@@ -165,6 +169,13 @@ export async function destroySandbox(name: string, preserveData: boolean): Promi
 
 export async function checkSandboxAgentImage(input: SandboxAgentImageCheckRequest): Promise<SandboxAgentImageCheckResult> {
   return await mutateResult<SandboxAgentImageCheckResult>('POST', `${brokerBase()}/v1/images/agent-check`, input)
+}
+
+/** Read-only local image identity/label inspection; used by the recreate wizard to discover a rebuilt image ID. */
+export async function inspectSandboxImage(
+  input: SandboxImageInspectRequest,
+): Promise<SandboxImageInspectResult> {
+  return await mutateResult<SandboxImageInspectResult>('POST', `${brokerBase()}/v1/images/inspect`, input)
 }
 
 export async function pullSandboxImage(

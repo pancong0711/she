@@ -222,6 +222,40 @@ exit 0
     })
   })
 
+  it('maps missing, malformed and exited container inspect output without treating arrays as stopped', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-container-inspect-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = inspect ]; then
+  case "$4" in
+    missing) echo "error: no such object: missing" >&2; exit 1 ;;
+    malformed) echo '[]'; exit 0 ;;
+    empty-object) echo '{}'; exit 0 ;;
+    exited) echo '{"Id":"abc","Config":{"Image":"node:24"},"State":{"Status":"exited","Running":false,"ExitCode":0}}'; exit 0 ;;
+  esac
+fi
+exit 1
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.inspect('missing')).resolves.toEqual({ state: 'missing' })
+    await expect(runtime.inspect('malformed')).resolves.toMatchObject({
+      state: 'unknown',
+      detail: expect.stringContaining('unexpected JSON value'),
+    })
+    await expect(runtime.inspect('empty-object')).resolves.toMatchObject({
+      state: 'unknown',
+      detail: expect.stringContaining('did not include container state'),
+    })
+    await expect(runtime.inspect('exited')).resolves.toMatchObject({
+      state: 'stopped',
+      image: 'node:24',
+      detail: 'exited',
+      exitCode: 0,
+    })
+  })
+
   it('inspects image ID, repository digests and labels without starting a container', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-image-inspect-'))
     cleanup.push(root)

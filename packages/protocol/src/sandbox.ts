@@ -32,6 +32,7 @@ export type KnownSandboxCapability =
   | 'sandbox.apply-settings'
   | 'sandbox.network-migrate'
   | 'image.pull'
+  | 'image.inspect'
 
 export type SandboxCapability = KnownSandboxCapability | (string & {})
 
@@ -589,6 +590,24 @@ export interface SandboxAgentImageCheckResult {
   readonly checkedAt: number
 }
 
+/**
+ * Reads a local image's immutable identity and non-secret SHE Agent metadata
+ * without running a probe container. Used by the PWA to discover a rebuilt
+ * image ID before an explicit recreate/apply-settings confirmation.
+ */
+export interface SandboxImageInspectRequest {
+  readonly image: string
+}
+
+export interface SandboxImageInspectResult {
+  readonly image: string
+  readonly available: boolean
+  /** Present when the image exists locally. Contains no secrets. */
+  readonly metadata?: SandboxAgentImageMetadataView
+  readonly detail?: string
+  readonly checkedAt: number
+}
+
 export interface SandboxDiagnosticCheckView {
   readonly id: string
   readonly label: string
@@ -729,6 +748,12 @@ export interface SandboxApplySettingsRequest {
   readonly refreshSharedMounts?: boolean
   /** Start the sandbox after a successful apply. Defaults to true. */
   readonly startAfterApply?: boolean
+  /**
+   * Recreate the main container even when image/settings are unchanged.
+   * Used by the explicit “应用设置并重建” action so a stale container can be
+   * replaced without requiring a dummy setting change.
+   */
+  readonly forceRecreate?: boolean
 }
 
 export interface SandboxApplySettingsResult {

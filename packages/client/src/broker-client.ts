@@ -15,6 +15,8 @@ import type {
   SandboxExecResult,
   SandboxRepairResultView,
   SandboxRecreateRequest,
+  SandboxImageInspectRequest,
+  SandboxImageInspectResult,
   SandboxImagePullEvent,
   SandboxInboxFileReceipt,
   SandboxInboxFileRequest,
@@ -151,6 +153,10 @@ export class SandboxBrokerClient {
 
   async checkAgentImage(input: SandboxAgentImageCheckRequest): Promise<SandboxAgentImageCheckResult> {
     return unwrapResult(await this.requestJson<unknown>('POST', '/v1/images/agent-check', input), 'checkAgentImage')
+  }
+
+  async inspectImage(input: SandboxImageInspectRequest): Promise<SandboxImageInspectResult> {
+    return unwrapResult(await this.requestJson<unknown>('POST', '/v1/images/inspect', input), 'inspectImage')
   }
 
   async health(): Promise<SandboxBrokerHealth> {

@@ -77,18 +77,25 @@ If the sidecar is missing, recreate may create it using the existing token path.
 
 ## 6. PWA
 
-For a stopped sandbox, click:
+The per-sandbox **应用设置 / 重建** wizard is now the single rebuild entry:
 
-```text
-用当前镜像重建容器
-```
+1. it defaults to the recorded image and recipe Agent binary;
+2. it auto-discovers the local image ID and updates the pin after explicit
+   confirmation;
+3. it offers a **从本地镜像选择** picker (including freshly built images);
+4. it can build a new worker/package image through Companion's
+   `agent-image-build` job (recipe, version, tag, base image, optional
+   `--no-cache`), then auto-selects the built image and discovers its new ID;
+5. the final **应用设置并重建** request sets `forceRecreate: true`, so a
+   stopped/missing container is replaced even when no spec field changed.
 
-The form defaults to the recorded image and the recipe Agent binary. Use this
-after rebuilding an Agent image tag instead of deleting and recreating the whole
-sandbox.
+This replaces the previous standalone “用当前镜像重建容器” button while
+preserving its semantics: the same persistent data, model-proxy capability and
+credential assignment are kept, and only the main container rootfs/spec is
+replaced.
 
-Deleting a sandbox and recreating it is still appropriate when changing
-workspace, network mode or resource policy; use **转换为 model-proxy** for the
+Deleting a sandbox and recreating it is still appropriate when deliberately
+discarding the sandbox record; use **转换为 model-proxy** for the
 egress-to-internal-network transition. Legacy `role` is deprecated metadata and
 is not a reason to recreate a sandbox.
 

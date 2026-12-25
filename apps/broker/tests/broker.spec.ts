@@ -56,6 +56,7 @@ class FakeDocker implements DockerRuntime {
   readonly builds: string[] = []
   failNextProxy = false
   failNextRename = false
+  inspectOverride?: (containerName: string) => DockerInspectResult | undefined
   execOverride?: (
     containerName: string,
     request: SandboxExecRequest,
@@ -198,6 +199,8 @@ class FakeDocker implements DockerRuntime {
   }
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
+    const overridden = this.inspectOverride?.(containerName)
+    if (overridden !== undefined) return overridden
     const spec = this.containers.get(containerName)
     const sidecar = this.sidecars.get(containerName)
     if (spec === undefined && sidecar === undefined) return { state: 'missing' }
@@ -1132,6 +1135,54 @@ describe('sandbox broker service', () => {
     expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.container_recreated')
   })
 
+  it('recreates directly when the recorded old container is already missing', async () => {
+    const { docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-recreate-missing', { networkMode: 'egress' }))
+    await service.stop('sbx-recreate-missing')
+    await docker.removeContainer('she-sbx-recreate-missing')
+    docker.calls.length = 0
+
+    const recreated = await service.recreate('sbx-recreate-missing', {
+      image: 'she-opencode:new',
+      expectedBinary: 'opencode',
+    })
+    expect(recreated).toMatchObject({
+      name: 'sbx-recreate-missing',
+      image: 'she-opencode:new',
+      status: 'stopped',
+    })
+    expect(docker.calls.some(call => call.startsWith('rename:she-sbx-recreate-missing:she-sbx-recreate-missing-old-'))).toBe(false)
+    expect(docker.containers.get('she-sbx-recreate-missing')).toMatchObject({ image: 'she-opencode:new' })
+  })
+
+  it('aborts recreate without renaming when the old-container inspect is unknown', async () => {
+    const { dir, docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-recreate-unknown', {
+      networkMode: 'egress',
+      command: ['sleep', 'infinity'],
+    }))
+    await service.stop('sbx-recreate-unknown')
+    docker.calls.length = 0
+    let targetInspects = 0
+    docker.inspectOverride = containerName => {
+      if (containerName !== 'she-sbx-recreate-unknown') return undefined
+      targetInspects += 1
+      return targetInspects === 2
+        ? { state: 'unknown', detail: 'injected inspect uncertainty' }
+        : undefined
+    }
+
+    await expect(service.recreate('sbx-recreate-unknown', { image: 'she-opencode:new' }))
+      .rejects.toMatchObject({
+        code: 'unavailable',
+        message: expect.stringContaining('cannot inspect sandbox container before recreate swap'),
+      })
+    expect(docker.calls.some(call => call.startsWith('rename:she-sbx-recreate-unknown:she-sbx-recreate-unknown-old-'))).toBe(false)
+    expect(docker.containers.get('she-sbx-recreate-unknown')).toMatchObject({ image: 'she-opencode:test' })
+    expect(docker.calls.some(call => call.startsWith('remove:she-sbx-recreate-unknown-recreate-'))).toBe(true)
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.container_recreate_failed')
+  })
+
   it('applies resources, shared mounts and runtime policy to a running sandbox and starts it again', async () => {
     const { dir, docker, service } = await harness()
     await service.createSharedResource({ id: 'shr-apply', name: 'Apply shared' })
@@ -1177,6 +1228,45 @@ describe('sandbox broker service', () => {
     expect(docker.containers.get('she-sbx-apply')?.resources).toEqual({ cpus: 2, memoryMb: 512, pids: 128 })
     expect(await readFile(homeFile, 'utf8')).toBe('preserved\n')
     expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.settings_applied')
+  })
+
+  it('force-recreates a stopped sandbox even when no spec field changed', async () => {
+    const { docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-force-recreate', { networkMode: 'none' }))
+    await service.stop('sbx-force-recreate')
+    const result = await service.applySettings('sbx-force-recreate', {
+      settings: {},
+      forceRecreate: true,
+      startAfterApply: false,
+    })
+    expect(result).toMatchObject({
+      status: 'applied',
+      appliedChanges: ['forceRecreate'],
+      recreated: ['main-container'],
+      sessionsInvalidated: false,
+      rollbackPerformed: false,
+    })
+    expect(result.sandbox.status).toBe('stopped')
+    expect(docker.calls.some(call => call.startsWith('create:she-sbx-force-recreate-recreate-'))).toBe(true)
+    expect(docker.containers.has('she-sbx-force-recreate')).toBe(true)
+  })
+
+  it('recreates a missing container during apply-settings even when settings are unchanged', async () => {
+    const { docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-missing-apply', { networkMode: 'none' }))
+    await docker.removeContainer('she-sbx-missing-apply')
+    const result = await service.applySettings('sbx-missing-apply', {
+      settings: {},
+      startAfterApply: true,
+    })
+    expect(result).toMatchObject({
+      status: 'applied',
+      appliedChanges: ['missingContainer'],
+      recreated: ['main-container'],
+      rollbackPerformed: false,
+    })
+    expect(result.sandbox.status).toBe('running')
+    expect(docker.containers.has('she-sbx-missing-apply')).toBe(true)
   })
 
   it('restores the running sandbox when apply-settings preflight fails', async () => {
@@ -1648,6 +1738,45 @@ describe('sandbox broker service', () => {
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'bad binary' }))
       .rejects.toMatchObject({ code: 'invalid_request' })
     expect(docker.calls).toContain('image-check:she-opencode:test:opencode')
+  })
+
+  it('inspects a local image identity and SHE labels without running a probe container', async () => {
+    const { docker, service } = await harness()
+    await expect(service.inspectImage({ image: 'she-opencode:test' })).resolves.toMatchObject({
+      image: 'she-opencode:test',
+      available: true,
+      metadata: {
+        imageId: TEST_AGENT_IMAGE_ID,
+        imageDigest: TEST_AGENT_IMAGE_DIGEST,
+        agentId: 'opencode',
+        agentVersion: '2.4.2',
+        binary: 'opencode',
+        runtimeKind: 'opencode',
+        modelProxyMode: 'managed-config',
+        modelProxyCompatible: true,
+        buildSchema: 1,
+        assetRevision: TEST_ASSET_REVISION,
+      },
+    })
+    await expect(service.inspectImage({ image: 'missing:test' })).resolves.toMatchObject({
+      image: 'missing:test',
+      available: false,
+    })
+    await expect(service.inspectImage({ image: 'bad image' })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(docker.calls.some(call => call.startsWith('image-check:'))).toBe(false)
+  })
+
+  it('exposes local image inspection over the broker HTTP API', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'broker-inspect.sock')
+    const server = new BrokerServer({ socketPath, service, brokerVersion: '0.1.0' })
+    await server.start()
+    cleanup.push(async () => server.close())
+    const client = new SandboxBrokerClient({ socketPath })
+    await expect(client.inspectImage({ image: 'she-opencode:test' })).resolves.toMatchObject({
+      available: true,
+      metadata: { imageId: TEST_AGENT_IMAGE_ID, assetRevision: TEST_ASSET_REVISION },
+    })
   })
 
   it('validates pinned Agent image identity, recipe id and version without exposing secrets', async () => {
