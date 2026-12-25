@@ -10,9 +10,9 @@ const execFileAsync = promisify(execFile)
 const root = resolve(dirname(new URL(import.meta.url).pathname), '..')
 const outDir = resolve(process.argv[2] ?? join(root, 'artifacts', 'packages'))
 const packages = [
-  { dir: 'packages/protocol', name: '@she/protocol', version: '0.1.3' },
-  { dir: 'packages/client', name: '@she/client', version: '0.1.5' },
-  { dir: 'packages/gateway-sdk', name: '@she/gateway-sdk', version: '0.1.3' },
+  { dir: 'packages/protocol', name: '@she/protocol', version: '0.1.4' },
+  { dir: 'packages/client', name: '@she/client', version: '0.1.6' },
+  { dir: 'packages/gateway-sdk', name: '@she/gateway-sdk', version: '0.1.4' },
 ]
 const versions = new Map(packages.map(item => [item.name, item.version]))
 const stagingRoot = join(tmpdir(), `she-public-packages-${process.pid}`)

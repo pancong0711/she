@@ -2,7 +2,7 @@
 
 import type { SheErrorCode } from '@she/protocol'
 
-export const SHE_CLIENT_VERSION = '0.1.5'
+export const SHE_CLIENT_VERSION = '0.1.6'
 
 export type SheClientErrorCode = SheErrorCode | 'transport_error'
 
