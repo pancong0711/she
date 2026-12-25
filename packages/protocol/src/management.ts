@@ -642,6 +642,12 @@ export interface ConnectorInstanceView {
   /** Initial Agent used when a conversation has no active ConversationRoute yet. */
   readonly defaultAgentId?: string
   /**
+   * Preferred hard Workspace for conversations without an active route.
+   * When omitted, SHE resolves an existing route Workspace or creates/reuses a
+   * deterministic per-connector virtual default Workspace.
+   */
+  readonly defaultWorkspaceId?: string
+  /**
    * Default dsh ACP composition preset for new sessions created through this
    * Connector. Session-level explicit presets and existing sessions win.
    */

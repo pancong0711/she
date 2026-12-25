@@ -20,7 +20,7 @@ describe('connector form helpers', () => {
   it('normalizes allowlist users and hydrates env state without exposing secrets', () => {
     expect(parsePlatformUserIds('ou_1, ou_2\nou_1')).toEqual(['ou_1', 'ou_2'])
     const row = withEnvStatus({
-      id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: '', agentId: 'agent-1', agentPreset: '',
+      id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: '', agentId: 'agent-1', defaultWorkspaceId: 'workspace-1', agentPreset: '',
       accessRole: 'owner', accessMode: 'owner-only', allowedPlatformUserIds: '', ownerPlatformUserId: 'ou_owner',
       allowUserAccess: false, statusEndpoint: defaults.statusEndpoint, processMode: 'companion-managed',
       envFile: defaults.envFile, restartPolicy: 'on-failure', restartDelayMs: '2000', capabilities: 'text.inbound',
@@ -39,7 +39,7 @@ describe('connector form helpers', () => {
 
   it('builds a Connector registry without leaking UI-only secret fields', () => {
     const registry = connectorRegistryFromDrafts([{
-      id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: '', agentId: 'agent-1', agentPreset: '',
+      id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: '', agentId: 'agent-1', defaultWorkspaceId: 'workspace-1', agentPreset: '',
       accessRole: 'owner', accessMode: 'owner-only', allowedPlatformUserIds: '', ownerPlatformUserId: 'ou_owner',
       allowUserAccess: false, statusEndpoint: defaults.statusEndpoint, processMode: 'companion-managed',
       envFile: defaults.envFile, restartPolicy: 'on-failure', restartDelayMs: '2000', capabilities: 'text.inbound, text.outbound',
@@ -48,7 +48,7 @@ describe('connector form helpers', () => {
       requireMention: true, envConfigured: true, envSecretConfigured: true, envError: '',
     }], () => 123)
     expect(registry.connectors[0]).toMatchObject({
-      id: 'feishu-owner', accessRole: 'owner', ownerPlatformUserId: 'ou_owner', enabled: true, updatedAt: 123,
+      id: 'feishu-owner', accessRole: 'owner', ownerPlatformUserId: 'ou_owner', defaultWorkspaceId: 'workspace-1', enabled: true, updatedAt: 123,
       capabilities: ['text.inbound', 'text.outbound'],
     })
     expect(JSON.stringify(registry)).not.toContain('appSecret')

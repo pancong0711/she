@@ -51,6 +51,7 @@ import { TeamAuthorizationQueryService } from './team-authorization-query-servic
 import { UserAgentGrantService } from './user-agent-grant-service.js'
 import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
 import { connectorConversationKey } from './connector-access.js'
+import { resolveConnectorWorkspace } from './connector-workspace-routing.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
@@ -1368,6 +1369,17 @@ async function main(): Promise<void> {
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
   const unavailableEntryAgentMessage = (agentId: string): string =>
     `conversation entry Agent is unavailable: ${agentId}。请在 Feishu/钉钉发送 /connect <agent-id> 选择另一个可用 Agent，或在 SHE PWA 恢复该 Agent。`
+  const connectorWorkspaceDeps = {
+    getWorkspace: (workspaceId: string) => workspaceRuntime.service.get(workspaceId),
+    ensureConnectorDefault: (input: {
+      readonly connectorId: string
+      readonly connectorLabel?: string
+      readonly defaultAgentId?: string
+      readonly scopeKey?: string
+    }) => workspaceRuntime.service.ensureConnectorDefault(input),
+    resolveWorkspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+    getGroupTopicId: async (groupId: string) => (await store.agentGroups.get(groupId))?.topicId,
+  }
 
   const resolveBoundConnectorRoute = async (event: {
     readonly connectorId?: string
@@ -1381,7 +1393,12 @@ async function main(): Promise<void> {
     const actorId = event.actor?.id?.trim() ?? ''
     const conversationId = event.conversation.id.trim()
     if (actorId === '' || conversationId === '') {
-      return await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
+      const route = await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
+      const workspace = await resolveConnectorWorkspace({
+        connector,
+        agentId: route.agentId,
+      }, connectorWorkspaceDeps)
+      return { ...route, workspaceId: workspace.workspaceId }
     }
 
     const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId })
@@ -1462,16 +1479,29 @@ async function main(): Promise<void> {
       connectorId,
       access.kind === 'owner' ? conversationId : principalConversationKey,
     )
-    const agentSessionId = activeRoute !== undefined && activeRoute.activeAgentId === agentId
+    const activeRouteMatchesAgent = activeRoute !== undefined && activeRoute.activeAgentId === agentId
+    const agentSessionId = activeRouteMatchesAgent
       ? activeRoute.activeAgentSessionId
       : undefined
-    const activeRouteMatchesAgent = activeRoute !== undefined && activeRoute.activeAgentId === agentId
+    // ConversationRoute.workspaceId is the conversation's hard scope and must
+    // survive Agent/session rotation. When no route exists yet, resolve an
+    // explicit connector/Team Workspace or create/reuse the deterministic
+    // per-connector virtual default so first messages can be submitted.
+    const workspaceResolution = await resolveConnectorWorkspace({
+      connector,
+      agentId,
+      ...(activeRoute === undefined ? {} : { route: activeRoute }),
+      // User connectors are principal-isolated. Auto-created default
+      // Workspaces must not collapse two external users into one session
+      // preference scope when an explicit route Workspace is not yet present.
+      ...(access.kind === 'user' ? { fallbackScopeKey: `principal:${access.principalId}` } : {}),
+    }, connectorWorkspaceDeps)
     return {
       agentId,
       connectorId,
       ...(agentSessionId === undefined ? {} : { agentSessionId }),
       ...(activeRouteMatchesAgent && activeRoute.topicId !== undefined ? { topicId: activeRoute.topicId } : {}),
-      ...(activeRouteMatchesAgent && activeRoute.workspaceId !== undefined ? { workspaceId: activeRoute.workspaceId } : {}),
+      workspaceId: workspaceResolution.workspaceId,
       ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
       conversationKey: principalConversationKey,
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
@@ -1505,6 +1535,16 @@ async function main(): Promise<void> {
       // the Teams page, never inferred from a connector binding.
       if (!agent.capabilities.includes('agent.prompt')) {
         throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
+      }
+      const defaultWorkspaceId = connector.defaultWorkspaceId?.trim()
+      if (defaultWorkspaceId !== undefined && defaultWorkspaceId !== '') {
+        const workspace = await workspaceRuntime.service.get(defaultWorkspaceId)
+        if (workspace === undefined) {
+          throw new TopicManagementError('not_found', `connector ${connector.id} references an unknown Workspace: ${defaultWorkspaceId}。`)
+        }
+        if (workspace.status !== 'active') {
+          throw new TopicManagementError('conflict', `connector ${connector.id} default Workspace is not active: ${defaultWorkspaceId}。`)
+        }
       }
       if (connector.agentPreset !== undefined && !isDshAcpAgent(agent)) {
         throw new TopicManagementError('conflict', `connector ${connector.id} agentPreset requires a long-lived dsh ACP Agent: ${agentId}`)

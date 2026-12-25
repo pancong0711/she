@@ -30,7 +30,7 @@ import {
 import type { AgentInstanceView, CreateScheduleRequest } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { createWorkspaceRuntime } from '../src/workspace-runtime.js'
-import { WorkspaceService } from '../src/workspace-service.js'
+import { WorkspaceService, connectorDefaultWorkspaceId } from '../src/workspace-service.js'
 
 const agent: AgentInstanceView = {
   id: 'agent-workspace',
@@ -332,6 +332,46 @@ describe('WorkspaceService', () => {
         entity: 'task', recordId: 'task-ghost', actualWorkspaceId: 'workspace-ghost', reason: 'mismatch',
       }),
     ]))
+  })
+
+  it('bootstraps a connector first message through a deterministic virtual default Workspace', async () => {
+    const { sessions, taskSubmission, workspaceService } = harness()
+    const connectorId = 'dingtalk-owner'
+    const expectedId = connectorDefaultWorkspaceId(connectorId)
+    expect(expectedId).toBe(connectorDefaultWorkspaceId(connectorId))
+    expect(expectedId).toContain('dingtalk-owner')
+    expect(expectedId).not.toMatch(/[/\\\0]/)
+    expect(connectorDefaultWorkspaceId(connectorId, 'principal:ou_alice'))
+      .not.toBe(connectorDefaultWorkspaceId(connectorId, 'principal:ou_bob'))
+
+    const workspace = await workspaceService.ensureConnectorDefault({
+      connectorId,
+      connectorLabel: '钉钉 Connector',
+      defaultAgentId: agent.id,
+    })
+    expect(workspace).toMatchObject({
+      id: expectedId,
+      name: '钉钉 Connector 默认工作区',
+      ownerPrincipalId: 'local-owner',
+      defaultAgentId: agent.id,
+      status: 'active',
+    })
+    expect((await workspaceService.ensureConnectorDefault({ connectorId })).id).toBe(expectedId)
+    const alice = await workspaceService.ensureConnectorDefault({ connectorId, scopeKey: 'principal:ou_alice' })
+    const bob = await workspaceService.ensureConnectorDefault({ connectorId, scopeKey: 'principal:ou_bob' })
+    expect(alice.id).not.toBe(bob.id)
+
+    const submitted = await taskSubmission.submit({
+      workspaceId: workspace.id,
+      request: 'first connector message',
+      agentId: agent.id,
+      sessionMode: 'reuse',
+    })
+    expect(submitted.task.workspaceId).toBe(expectedId)
+    expect(await sessions.get(submitted.agentSessionId!)).toMatchObject({ workspaceId: expectedId })
+
+    await workspaceService.update(expectedId, { status: 'archived' })
+    await expect(workspaceService.ensureConnectorDefault({ connectorId })).rejects.toThrow(/archived/)
   })
 
   it('rejects conversationKey-only submits while deriving Workspace for topicId-only and honoring explicit workspaceId', async () => {

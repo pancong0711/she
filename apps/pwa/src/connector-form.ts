@@ -17,6 +17,8 @@ export interface EditableConnector {
   groupId: string
   /** Initial/default Agent for conversations without an active route. */
   agentId: string
+  /** Preferred hard Workspace for conversations without an active route. */
+  defaultWorkspaceId: string
   /** Default dsh ACP mode for new sessions created through this Connector. */
   agentPreset: '' | 'standard' | 'minimal'
   accessRole: ConnectorAccessRole
@@ -62,6 +64,7 @@ export function editableFromView(connector: ConnectorInstanceView, env: Connecto
     label: connector.label,
     groupId: connector.groupId ?? '',
     agentId: connector.defaultAgentId ?? connector.agentId ?? '',
+    defaultWorkspaceId: connector.defaultWorkspaceId ?? '',
     agentPreset: connector.agentPreset === 'minimal' || connector.agentPreset === 'standard' ? connector.agentPreset : '',
     accessRole: connector.accessRole ?? (connector.ownerPlatformUserId === undefined ? 'user' : 'owner'),
     accessMode: connector.accessMode ?? (connector.allowUserAccess === true
@@ -129,6 +132,7 @@ export function defaultConnectorDraft(channel: ConnectorChannel, defaults: Conne
     label: defaults.label,
     groupId: '',
     agentId: '',
+    defaultWorkspaceId: '',
     agentPreset: '',
     accessRole: 'owner',
     accessMode: 'owner-only',
@@ -172,6 +176,7 @@ export function connectorRegistryFromDrafts(
       ...(connector.groupId.trim() === '' ? {} : { groupId: connector.groupId.trim() }),
       defaultAgentId: connector.agentId.trim(),
       agentId: connector.agentId.trim(),
+      ...(connector.defaultWorkspaceId.trim() === '' ? {} : { defaultWorkspaceId: connector.defaultWorkspaceId.trim() }),
       ...(connector.agentPreset === '' ? {} : { agentPreset: connector.agentPreset }),
       ...(connector.accessMode === 'legacy-grant'
         ? {

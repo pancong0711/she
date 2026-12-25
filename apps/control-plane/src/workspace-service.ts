@@ -1,5 +1,6 @@
 /** Workspace lifecycle, legacy Topic derivation, backfill and shadow comparison. */
 
+import { createHash } from 'node:crypto'
 import {
   deriveWorkspaceFromTopic,
   legacyWorkspaceIdForTopic,
@@ -80,6 +81,26 @@ function normalizeRoot(root: WorkspaceRootView | null | undefined): Workspace['r
   throw new TopicManagementError('invalid_request', 'root.kind must be host-workspace or shared-folder')
 }
 
+export const CONNECTOR_DEFAULT_WORKSPACE_PREFIX = 'workspace-connector-'
+
+/**
+ * Deterministic, path-safe virtual Workspace id for one Connector. Used only
+ * as a bootstrap scope when a connector conversation has no ConversationRoute
+ * and no explicit connector-level Workspace.
+ */
+export function connectorDefaultWorkspaceId(connectorId: string, scopeKey?: string): string {
+  const normalized = connectorId.trim()
+  if (normalized === '') throw new TopicManagementError('invalid_request', 'connectorId must not be empty')
+  const scope = scopeKey?.trim() ?? ''
+  const slug = normalized
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'default'
+  const hashInput = scope === '' ? normalized : `${normalized}\u0000${scope}`
+  const digest = createHash('sha256').update(hashInput, 'utf8').digest('hex').slice(0, 12)
+  return `${CONNECTOR_DEFAULT_WORKSPACE_PREFIX}${slug}-${digest}`
+}
+
 export function workspaceView(
   workspace: Workspace,
   extras: { readonly mountPath?: string } = {},
@@ -110,6 +131,43 @@ export class WorkspaceService {
 
   async list(): Promise<readonly Workspace[]> {
     return await this.deps.workspaces.listAll()
+  }
+
+  /**
+   * Ensure the deterministic virtual default Workspace used to bootstrap a
+   * connector conversation before any ConversationRoute exists. Explicit
+   * ConversationRoute/Connector Workspace choices always take precedence.
+   */
+  async ensureConnectorDefault(input: {
+    readonly connectorId: string
+    readonly connectorLabel?: string
+    readonly defaultAgentId?: string
+    readonly ownerPrincipalId?: string
+    /** Optional isolation scope (e.g. external user principal) for the auto default Workspace. */
+    readonly scopeKey?: string
+  }): Promise<Workspace> {
+    const id = connectorDefaultWorkspaceId(input.connectorId, input.scopeKey)
+    const existing = await this.deps.workspaces.get(id)
+    if (existing !== undefined) {
+      if (existing.status !== 'active') {
+        throw new TopicManagementError('conflict', `connector default Workspace is archived: ${existing.id}`)
+      }
+      return existing
+    }
+    const label = optionalText(input.connectorLabel) ?? input.connectorId.trim()
+    const defaultAgentId = optionalText(input.defaultAgentId)
+    const now = this.deps.clock.now()
+    const workspace: Workspace = {
+      id,
+      name: `${label.slice(0, 100)} 默认工作区`,
+      ownerPrincipalId: optionalText(input.ownerPrincipalId) ?? 'local-owner',
+      ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    }
+    await this.deps.workspaces.save(workspace)
+    return workspace
   }
 
   private async assertSharedFolderRoot(root: Workspace['root'] | null | undefined): Promise<void> {

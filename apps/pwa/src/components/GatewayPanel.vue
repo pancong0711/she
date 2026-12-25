@@ -9,6 +9,7 @@ import {
   loadConnectorStatuses,
   loadConnectors,
   loadFeishu4dshConnectorStatus,
+  loadManagedWorkspaces,
   loadGatewayHealth,
   loadUserAgentGrants,
   checkFeishu4dshConnectorLatest,
@@ -31,6 +32,7 @@ import {
   type GatewayHealth,
   type JobEvent,
   type UserAgentGrantView,
+  type WorkspaceView,
 } from '../api'
 import ConversationRoutesPanel from './ConversationRoutesPanel.vue'
 import {
@@ -62,6 +64,7 @@ const agentGroups = ref<readonly AgentGroupView[]>([])
 const userAgentGrants = ref<readonly UserAgentGrantView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
+const workspaces = ref<readonly WorkspaceView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
 const connectorDefaults = ref<ConnectorSetupDefaults | null>(null)
 const feishu4dshInstalling = ref(false)
@@ -81,6 +84,7 @@ let livePoller: LivePoller | undefined
 const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilities.values ?? [])
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
+const activeWorkspaces = computed(() => workspaces.value.filter(workspace => workspace.status === 'active'))
 const exclusiveAgentIds = computed(() => new Set(
   userAgentGrants.value
     .filter(grant => grant.enabled
@@ -203,7 +207,7 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 async function refresh(): Promise<void> {
   loading.value = true
   invalidateQueries()
-  const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult, workspacesResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),
     loadAgentGroups(),
@@ -212,6 +216,7 @@ async function refresh(): Promise<void> {
     loadConnectorStatuses(),
     loadFeishu4dshConnectorStatus(),
     loadConnectorDefaults(),
+    loadManagedWorkspaces(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     controlPlaneHealth.value = gatewayResult.value
@@ -229,6 +234,7 @@ async function refresh(): Promise<void> {
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
   connectorDefaults.value = defaultsResult.status === 'fulfilled' ? defaultsResult.value : null
+  workspaces.value = workspacesResult.status === 'fulfilled' ? workspacesResult.value : []
   const initialRows = connectors.value.map(connector => editableConnectorFromView(connector, undefined))
   connectorEnvStatuses.value = await hydrateEnvStatuses(initialRows)
   editableConnectors.value = initialRows.map(row => withConnectorEnvStatus(row, connectorEnvStatuses.value[row.id]))
@@ -716,6 +722,9 @@ onBeforeUnmount(() => {
               <span :class="['pill', connector.agentId.trim() ? 'succeeded' : 'failed']">
                 agent {{ connector.agentId.trim() ? 'bound' : 'missing' }}
               </span>
+              <span class="pill pill-muted">
+                workspace {{ connector.defaultWorkspaceId.trim() || 'auto' }}
+              </span>
               <span :class="['pill', connector.accessMode === 'legacy-grant' ? 'warn' : 'pill-muted']">
                 {{ accessSummary(connector) }}
               </span>
@@ -782,6 +791,18 @@ onBeforeUnmount(() => {
               </select>
               <small class="muted small-note">
                 Owner Connector 只选择此 bot 的消息入口 Agent，不在这里设置 Team Coordinator；入口 Agent 只需 canBeEntry。User Connector 仍只能绑定不能协调/委派的 Worker Agent。
+              </small>
+            </label>
+            <label>
+              默认 Workspace（可选）
+              <select v-model="connector.defaultWorkspaceId">
+                <option value="">自动（已有会话路由 / Connector 默认工作区）</option>
+                <option v-for="workspace in activeWorkspaces" :key="workspace.id" :value="workspace.id">
+                  {{ workspace.name }} · {{ workspace.id }}
+                </option>
+              </select>
+              <small class="muted small-note">
+                新会话无 ConversationRoute 时优先使用此 Workspace；留空则按既有路由、Team Topic 或 Connector 自动默认工作区引导，避免首条消息因缺少 Workspace 被拒绝。
               </small>
             </label>
             <label>

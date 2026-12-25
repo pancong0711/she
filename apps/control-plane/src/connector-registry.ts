@@ -56,6 +56,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     seen.add(id)
     const agentId = optionalText(row.agentId, `connectors[${String(index)}].agentId`, 300)
     const defaultAgentId = optionalText(row.defaultAgentId, `connectors[${String(index)}].defaultAgentId`, 300)
+    const defaultWorkspaceId = optionalText(row.defaultWorkspaceId, `connectors[${String(index)}].defaultWorkspaceId`, 300)
     if (agentId !== undefined && defaultAgentId !== undefined && agentId !== defaultAgentId) {
       throw new Error(`connectors[${String(index)}].agentId and defaultAgentId must match when both are set`)
     }
@@ -155,6 +156,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       label: text(row.label, `connectors[${String(index)}].label`, 200),
       ...(groupId === undefined ? {} : { groupId }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
+      ...(defaultWorkspaceId === undefined ? {} : { defaultWorkspaceId }),
       ...(agentPreset === undefined ? {} : { agentPreset }),
       ...(agentId === undefined ? {} : { agentId }),
       ...(ownerActorId === undefined ? {} : { ownerActorId }),
