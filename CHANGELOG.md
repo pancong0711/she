@@ -1,3 +1,18 @@
+## 0.8.66-dev.1 (2026-12-25)
+
+**共享工作区策略解除调用绑定修复**
+
+### Fixed
+
+- 修复 `SharedWorkspaceService.detachPolicy()` 解构 broker 方法后以无 receiver 方式调用的问题：此前策略解除在控制面即抛出 `Cannot read properties of undefined (reading 'requestJson')`，请求从未到达 broker；现在显式绑定 `SandboxBrokerClient` receiver，停止后的 sandbox 可正常执行 policy-only shared-mount detach、保留 sandbox 记录与持久数据并标记 `pendingRecreate`，随后可删除旧共享资源，无需删除 sandbox。
+- 新增 regression test：使用依赖 `this` 的 broker 方法验证 policy-only detach 的 receiver 保留；原测试桩为箭头函数，未覆盖该绑定路径。
+
+### Compatibility
+
+- 仅修复 control-plane 的调用绑定；不修改 broker wire 协议、shared resource 删除语义或 Agent image identity fail-closed 校验。
+- 本地镜像 tag 与 sandbox image pin 漂移时，普通 unbind/rebind 仍会拒绝 recreate；应使用“停止并策略解除”解除旧挂载（不触发镜像重建），或显式更新 `agentImage` pin 后重建 sandbox。策略解除不会放宽后续 recreate 的镜像身份校验。
+- core `0.4.63-dev.1` 仅随 dev 通道统一版本号，无新增 schema 或运行时代码变更。
+
 ## 0.8.65-dev.1 (2026-12-25)
 
 **feishu4dsh connector 0.30.1 与按 release 的 SHE package 校验**
