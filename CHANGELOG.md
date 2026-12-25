@@ -1,3 +1,26 @@
+## 0.8.70-dev.1 (2026-12-25)
+
+**Connector 首条消息默认 Workspace 引导与 User principal 隔离修复**
+
+### Fixed
+
+- 修复 Topic 降级后 Connector 首条消息在尚无 `ConversationRoute` 时提交失败的问题：`resolveBoundConnectorRoute()` 现在始终解析硬范围，顺序为 `ConversationRoute.workspaceId` → Topic 派生 Workspace → Connector 显式 `defaultWorkspaceId` → Team Topic → 确定性 per-connector 虚拟默认 Workspace，不再把无 workspace 的消息交给 `TaskSubmissionService` 触发 `workspaceId, topicId, teamGroupId or parentTaskId is required`。
+- `ConversationRoute.workspaceId` 是会话级硬范围，Agent/session 切换时继续保留并透传；`/session new|list|use|resume` 与 `/submit` 在空白会话上也可通过同一默认 Workspace 正常工作。
+- User Connector 自动创建的默认 Workspace 使用 principal scope 哈希隔离，避免 open/allowlist 模式不同外部用户落入同一 Session preference 范围；owner/显式 route workspace 行为不变。
+- Connector Registry 新增 additive `defaultWorkspaceId` 配置，PWA Gateway 页面可选择默认 Workspace；保存时校验 Workspace 存在且为 active。
+
+### Tests
+
+- 新增 connector workspace routing 回归测试：既有 route 优先、legacy Topic 派生、显式 Connector Workspace、Team Topic 回退、确定性默认 Workspace 与 principal scope 隔离。
+- 新增首条消息端到端任务提交回归：自动默认 Workspace 创建后可直接提交 Task 并创建同 Workspace 的 AgentSession；归档默认 Workspace 时明确报错。
+- 覆盖 Connector Registry `defaultWorkspaceId` 解析和 PWA connector form 序列化。
+
+### Compatibility
+
+- SQLite schema 无变更；`ConnectorInstanceView.defaultWorkspaceId` 为 additive 可选字段，旧 connector registry 无需迁移。
+- 既有 `ConversationRoute` 与显式 Workspace 优先；只在无已有路由/配置时创建无 root 的确定性虚拟默认 Workspace。
+- core `0.4.67-dev.1` 随 dev 通道统一版本号并包含本次 control-plane/protocol/PWA 修复。
+
 ## 0.8.69-dev.1 (2026-12-25)
 
 **Sandbox inspect 同名容器/网络碰撞修复与 canonical Agent ID 对齐**
