@@ -1,3 +1,26 @@
+## 0.8.69-dev.1 (2026-12-25)
+
+**Sandbox inspect 同名容器/网络碰撞修复与 canonical Agent ID 对齐**
+
+### Fixed
+
+- 修复 model-proxy/egress-proxy sandbox 在旧容器被策略解除移除后无法“应用设置并重建”的问题：Broker `DockerCliRuntime.inspect()` 改用 `docker container inspect`，不再使用会回退到同名 Docker 网络的通用 `docker inspect`；并补充容器 `Id` 校验。容器缺失时稳定映射为 `missing`，`pendingRecreate` 重建链路可继续执行。
+- 修复 control-plane sandbox Agent 识别不一致：`SandboxSettingsService` 与 `SandboxBatchLifecycleService` 统一优先使用 `agentRuntime.kind` 生成 canonical `sandbox:<name>:<kind>`，仅在无 runtime 时回退 legacy Agent ID；busy 探针、共享挂载刷新与 session invalidation 均使用 canonical ID。
+- 修复 Broker 共享资源删除阻塞项返回 legacy recipe ID 的问题：`sharedResourceDeleteBlockers()` 统一返回 canonical Agent ID，使共享工作区写锁匹配、busy 探针、策略解除（`detachPolicy`）与 PWA 阻塞项展示使用同一身份。
+- 修复正常停止的容器在 `SandboxView.lastError` 中显示 `exited` / `created` 等无害 Docker 状态的问题：仅在容器错误、非零退出码或 inspect 返回 `unknown` 时暴露 `lastError`。
+
+### Tests
+
+- 新增 `DockerCliRuntime.inspect()` 回归测试：同名 network 存在而 container 缺失时返回 `missing`；缺 `Id`、数组/空对象与 exited 容器解析覆盖。
+- 新增 Broker canonical deletion blocker 与 `lastError` 语义测试。
+- 新增 control-plane canonical runtime Agent ID 与无 `agentRuntime` legacy 回退测试。
+
+### Compatibility
+
+- 不修改 gateway/companion/broker 既有 SSRF、capability、credential、SQLite schema 或对外协议字段；本次变更仅修正容器 inspect 作用域与内部 Agent 身份解析。
+- 既有 sandbox 记录和持久数据无需迁移；`pendingRecreate` sandbox 应用本版本后可直接“应用设置并重建”。
+- core `0.4.66-dev.1` 随 dev 通道统一版本号并包含本次 broker/control-plane 修复。
+
 ## 0.8.68-dev.1 (2026-12-25)
 
 **Sandbox 重建修复、新镜像构建与新镜像选择**
