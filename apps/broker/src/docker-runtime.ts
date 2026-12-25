@@ -583,7 +583,14 @@ export class DockerCliRuntime implements DockerRuntime {
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
     try {
-      const raw = (await this.run(['inspect', '--format', '{{json .}}', containerName])).trim()
+      // Scope the lookup to containers. Docker permits a network and a
+      // container to share a name (SHE uses `she-<sandbox>` for both in
+      // model-proxy/egress-proxy modes). Generic `docker inspect` falls back
+      // to the network when the container is gone, returning an object with
+      // no `State` that used to be misclassified as `unknown`.
+      const raw = (await this.run([
+        'container', 'inspect', '--format', '{{json .}}', containerName,
+      ])).trim()
       const parsed = JSON.parse(raw) as unknown
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         return { state: 'unknown', detail: 'docker inspect returned an unexpected JSON value' }
@@ -597,6 +604,9 @@ export class DockerCliRuntime implements DockerRuntime {
       if (typeof detail.State !== 'object' || detail.State === null
         || (typeof detail.State.Running !== 'boolean' && typeof detail.State.Status !== 'string')) {
         return { state: 'unknown', detail: 'docker inspect response did not include container state' }
+      }
+      if (typeof detail.Id !== 'string' || detail.Id.trim() === '') {
+        return { state: 'unknown', detail: 'docker inspect response did not include container id' }
       }
       const state = detail.State
       const image = typeof detail.Config?.Image === 'string' && detail.Config.Image.trim() !== ''

@@ -1237,7 +1237,11 @@ export class SandboxBrokerService implements SandboxProvider {
             : `sandbox state is ${sandboxStatus}; detach the mount before deleting the resource`
       return {
         sandboxName: sandbox.name,
-        agentId: sandbox.agentId,
+        // Downstream consumers (shared-workspace detachPolicy, busy probes and
+        // PWA labels) resolve this through AgentRuntimeManager, which keys the
+        // sandbox agent as `sandbox:<name>:<runtimeKind>`. Do not leak the
+        // legacy recipe id (e.g. `codex-acp`) here.
+        agentId: sandboxControlPlaneAgentId(sandbox),
         readOnly,
         sandboxStatus,
         canPolicyDetach,
@@ -5067,7 +5071,9 @@ export class SandboxBrokerService implements SandboxProvider {
         ? { lastError: inspect.error }
         : inspect.exitCode !== undefined && inspect.exitCode !== 0
           ? { lastError: `container exited with code ${String(inspect.exitCode)}${inspect.oomKilled ? ' (OOM killed)' : ''}` }
-          : inspect.detail !== undefined && inspect.state !== 'running'
+          // `stopped` carries the benign Docker status ("exited"/"created") in
+          // detail; only an unknown/failed inspection is a container error.
+          : inspect.state === 'unknown' && inspect.detail !== undefined
             ? { lastError: inspect.detail }
             : {}),
       health: inspect.state === 'running'

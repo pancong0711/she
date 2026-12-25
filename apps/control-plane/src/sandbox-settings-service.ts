@@ -18,6 +18,7 @@ import type {
 } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import type { KeyedAsyncLock } from './keyed-async-lock.js'
+import { canonicalSandboxAgentId } from './sandbox-agent-id.js'
 
 const DEFAULT_WAIT_TIMEOUT_MS = 300_000
 const MAX_WAIT_TIMEOUT_MS = 3_600_000
@@ -88,13 +89,6 @@ interface BusyResolution {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function canonicalAgentId(sandbox: SandboxView): string | undefined {
-  const explicit = sandbox.agentId?.trim()
-  if (explicit !== undefined && explicit !== '') return explicit
-  const kind = sandbox.agentRuntime?.kind?.trim()
-  return kind === undefined || kind === '' ? undefined : `sandbox:${sandbox.name}:${kind}`
 }
 
 function currentSharedMounts(sandbox: SandboxView): readonly SandboxSharedMount[] {
@@ -301,7 +295,7 @@ export class SandboxSettingsService {
           'settings.modelProxy is only valid for model-proxy or egress-proxy sandboxes; network-mode changes require the migration path',
         )
       }
-      const agentId = canonicalAgentId(sandbox)
+      const agentId = canonicalSandboxAgentId(sandbox)
       const before = currentSharedMounts(sandbox)
       const busy = await this.resolveBusy(agentId, request)
       if (!busy.allow) {
@@ -420,7 +414,7 @@ export class SandboxSettingsService {
       if (this.deps.broker.migrateNetworkMode === undefined) {
         throw new TopicManagementError('unavailable', 'broker network migration is not configured')
       }
-      const agentId = canonicalAgentId(sandbox)
+      const agentId = canonicalSandboxAgentId(sandbox)
       const before = currentSharedMounts(sandbox)
       const busy = await this.resolveBusy(agentId, request)
       if (!busy.allow) {

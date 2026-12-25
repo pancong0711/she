@@ -140,7 +140,7 @@ describe('SandboxSettingsService', () => {
     const { broker, events, invalidated, service } = await harness({
       hasActiveAgentWork: async () => ({ active: false }),
       resolveSharedMounts: async ({ agentId, sandboxName }) => {
-        expect(agentId).toBe('agent-a')
+        expect(agentId).toBe('sandbox:sbx-a:dsh')
         expect(sandboxName).toBe('sbx-a')
         return [{ resourceId: 'shr-team', readOnly: true }]
       },
@@ -166,12 +166,62 @@ describe('SandboxSettingsService', () => {
         after: [{ resourceId: 'shr-team', readOnly: true }],
       },
     })
-    expect(invalidated).toEqual([{ sandboxName: 'sbx-a', agentId: 'agent-a', reason: 'sandbox_settings_applied' }])
+    expect(invalidated).toEqual([{ sandboxName: 'sbx-a', agentId: 'sandbox:sbx-a:dsh', reason: 'sandbox_settings_applied' }])
     const stored = await events.readAfter(null)
     expect(stored.events.at(-1)?.event).toMatchObject({
       type: 'sandbox.settings_applied',
       payload: { sandboxName: 'sbx-a', refreshedSharedMounts: true, sessionsInvalidated: true },
     })
+  })
+
+  it('keys busy probes, shared-mount refresh and session invalidation by canonical runtime Agent ID', async () => {
+    const seenBusy: string[] = []
+    const seenMounts: string[] = []
+    const { broker, invalidated, service } = await harness({
+      hasActiveAgentWork: async agentId => {
+        seenBusy.push(agentId)
+        return { active: false }
+      },
+      resolveSharedMounts: async ({ agentId }) => {
+        seenMounts.push(agentId)
+        return [{ resourceId: 'shr-codex', readOnly: true }]
+      },
+    })
+    broker.sandbox = sandboxView({
+      name: 'sbx-codex',
+      agentId: 'codex-acp',
+      agentRuntime: { kind: 'codex', mode: 'http', state: 'running' },
+    })
+    const result = await service.apply('sbx-codex', {
+      settings: {},
+      refreshSharedMounts: true,
+    })
+    expect(result.status).toBe('applied')
+    expect(seenBusy).toEqual(['sandbox:sbx-codex:codex'])
+    expect(seenMounts).toEqual(['sandbox:sbx-codex:codex'])
+    expect(broker.calls[0]?.input.settings.sharedMounts).toEqual([{ resourceId: 'shr-codex', readOnly: true }])
+    expect(invalidated).toEqual([{
+      sandboxName: 'sbx-codex',
+      agentId: 'sandbox:sbx-codex:codex',
+      reason: 'sandbox_settings_applied',
+    }])
+  })
+
+  it('falls back to the legacy agent id only when the sandbox has no runtime kind', async () => {
+    const seenBusy: string[] = []
+    const { broker, invalidated, service } = await harness({
+      hasActiveAgentWork: async agentId => {
+        seenBusy.push(agentId)
+        return { active: false }
+      },
+    })
+    const legacy = sandboxView({ name: 'sbx-legacy', agentId: 'opencode' })
+    delete legacy.agentRuntime
+    broker.sandbox = legacy
+    const result = await service.apply('sbx-legacy', { settings: {} })
+    expect(result.status).toBe('applied')
+    expect(seenBusy).toEqual(['opencode'])
+    expect(invalidated).toEqual([{ sandboxName: 'sbx-legacy', agentId: 'opencode', reason: 'sandbox_settings_applied' }])
   })
 
   it('forwards an explicit forceRecreate request and rejects non-boolean values', async () => {
@@ -358,7 +408,7 @@ describe('SandboxSettingsService', () => {
       modeAfter: 'egress',
       sharedMounts: { refreshed: true, after: [{ resourceId: 'shr-net', readOnly: true }] },
     })
-    expect(invalidated).toEqual([{ sandboxName: 'sbx-a', agentId: 'agent-a', reason: 'sandbox_network_migrated' }])
+    expect(invalidated).toEqual([{ sandboxName: 'sbx-a', agentId: 'sandbox:sbx-a:dsh', reason: 'sandbox_network_migrated' }])
     const stored = await events.readAfter(null)
     expect(stored.events.at(-1)?.event).toMatchObject({
       type: 'sandbox.network_migrated',

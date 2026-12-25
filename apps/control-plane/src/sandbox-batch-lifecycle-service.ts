@@ -32,6 +32,7 @@ import type {
   SandboxView,
 } from '@she/protocol'
 import type { KeyedAsyncLock } from './keyed-async-lock.js'
+import { canonicalSandboxAgentId } from './sandbox-agent-id.js'
 
 const DEFAULT_WAIT_TIMEOUT_MS = 300_000
 const MAX_WAIT_TIMEOUT_MS = 3_600_000
@@ -89,11 +90,6 @@ interface Target {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function canonicalAgentId(sandbox: SandboxView): string | undefined {
-  const kind = sandbox.agentRuntime?.kind?.trim()
-  return kind === undefined || kind === '' ? undefined : `sandbox:${sandbox.name}:${kind}`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -308,7 +304,7 @@ export class SandboxBatchLifecycleService {
   private async resolveTargets(scope: SandboxBatchLifecycleScope): Promise<readonly Target[]> {
     if (scope.kind === 'all') {
       return (await this.deps.broker.list()).map(sandbox => {
-        const agentId = canonicalAgentId(sandbox)
+        const agentId = canonicalSandboxAgentId(sandbox)
         return {
           sandboxName: sandbox.name,
           ...(agentId === undefined ? {} : { agentId }),
@@ -421,7 +417,7 @@ export class SandboxBatchLifecycleService {
     return await this.deps.sandboxLock.run(target.sandboxName, async () => {
       const sandbox = await this.deps.broker.inspect(target.sandboxName)
       if (sandbox === undefined) return this.failedResult(target, 'sandbox_not_found')
-      const agentId = target.agentId ?? canonicalAgentId(sandbox)
+      const agentId = target.agentId ?? canonicalSandboxAgentId(sandbox)
       const withAgent = {
         sandboxName: target.sandboxName,
         ...(agentId === undefined ? {} : { agentId }),

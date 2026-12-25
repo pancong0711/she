@@ -3012,6 +3012,62 @@ describe('broker-managed shared resources', () => {
     await expect(readFile(join(dir, 'shared', 'shared-cleanup', 'probe.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('reports canonical runtime Agent IDs in shared-resource deletion blockers', async () => {
+    const { service } = await harness()
+    await service.createSharedResource({ id: 'shared-canonical' })
+    await service.create(sandboxSpec('sbx-canonical', {
+      agentId: 'codex-acp',
+      networkMode: 'egress',
+      agentRuntime: { kind: 'codex', mode: 'command' },
+      command: ['sleep', 'infinity'],
+      sharedMounts: [{ resourceId: 'shared-canonical', readOnly: true }],
+    }))
+
+    await expect(service.inspectSharedResourceDeletion('shared-canonical')).resolves.toMatchObject({
+      resourceId: 'shared-canonical',
+      deletable: false,
+      blockers: [{
+        sandboxName: 'sbx-canonical',
+        agentId: 'sandbox:sbx-canonical:codex',
+        readOnly: true,
+        sandboxStatus: 'running',
+        suggestedAction: 'stop_then_detach',
+      }],
+    })
+  })
+
+  it('surfaces lastError only for real container failures, not clean stopped status', async () => {
+    const { docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-last-error', {
+      networkMode: 'egress',
+      command: ['sleep', 'infinity'],
+    }))
+    const container = 'she-sbx-last-error'
+
+    docker.inspectOverride = name => name === container
+      ? { state: 'stopped', detail: 'exited', exitCode: 0 }
+      : undefined
+    let view = await service.inspect('sbx-last-error')
+    expect(view?.status).toBe('stopped')
+    expect(view?.lastError).toBeUndefined()
+
+    docker.inspectOverride = name => name === container
+      ? { state: 'stopped', detail: 'exited', exitCode: 137, oomKilled: true }
+      : undefined
+    view = await service.inspect('sbx-last-error')
+    expect(view?.lastError).toBe('container exited with code 137 (OOM killed)')
+
+    docker.inspectOverride = name => name === container
+      ? { state: 'unknown', detail: 'docker inspect response did not include container state' }
+      : undefined
+    view = await service.inspect('sbx-last-error')
+    expect(view).toMatchObject({
+      status: 'failed',
+      health: 'unknown',
+      lastError: 'docker inspect response did not include container state',
+    })
+  })
+
   it('policy-only detaches mounts from a stopped sandbox, blocks start, and clears pendingRecreate on recreate', async () => {
     const { docker, service } = await harness()
     await service.createSharedResource({ id: 'shared-policy' })

@@ -522,7 +522,7 @@ try {
   if (intoEgress.status !== 'migrated' || intoEgress.sandbox.networkMode !== 'egress') {
     throw new Error(`egress-proxy -> egress migration failed: ${JSON.stringify(intoEgress)}`)
   }
-  const sidecarRemoved = await docker(['inspect', migrationSidecarName]).then(() => false).catch(() => true)
+  const sidecarRemoved = await docker(['container', 'inspect', migrationSidecarName]).then(() => false).catch(() => true)
   const tokenRemoved = await readFile(migrationTokenPath, 'utf8').then(() => false).catch(() => true)
   if (!sidecarRemoved || !tokenRemoved) throw new Error('leaving the proxy family left sidecar/token artifacts behind')
   const cleanedJsonc = await service.exec(migrationSandboxName, {

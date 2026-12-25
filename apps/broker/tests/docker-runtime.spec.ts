@@ -222,24 +222,33 @@ exit 0
     })
   })
 
-  it('maps missing, malformed and exited container inspect output without treating arrays as stopped', async () => {
+  it('scopes inspect to containers and maps missing, malformed and exited output without treating arrays as stopped', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-container-inspect-'))
     cleanup.push(root)
     const fakeDocker = join(root, 'docker')
     await writeFile(fakeDocker, `#!/bin/sh
-if [ "$1" = inspect ]; then
-  case "$4" in
-    missing) echo "error: no such object: missing" >&2; exit 1 ;;
+# Container-scoped inspect: $1=container $2=inspect $3=--format $4={{json .}} $5=name
+if [ "$1" = container ] && [ "$2" = inspect ]; then
+  case "$5" in
+    missing) echo "error: no such container: missing" >&2; exit 1 ;;
+    network-collision) echo "error: no such container: network-collision" >&2; exit 1 ;;
     malformed) echo '[]'; exit 0 ;;
     empty-object) echo '{}'; exit 0 ;;
+    no-id) echo '{"Config":{"Image":"node:24"},"State":{"Status":"exited","Running":false,"ExitCode":0}}'; exit 0 ;;
     exited) echo '{"Id":"abc","Config":{"Image":"node:24"},"State":{"Status":"exited","Running":false,"ExitCode":0}}'; exit 0 ;;
   esac
+fi
+# Decoy: generic docker inspect resolves a same-named network when the
+# container is gone and returns a JSON object without State.
+if [ "$1" = inspect ] && [ "$4" = network-collision ]; then
+  echo '{"Name":"network-collision","Id":"net-1","Driver":"bridge"}'; exit 0
 fi
 exit 1
 `)
     await chmod(fakeDocker, 0o755)
     const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
     await expect(runtime.inspect('missing')).resolves.toEqual({ state: 'missing' })
+    await expect(runtime.inspect('network-collision')).resolves.toEqual({ state: 'missing' })
     await expect(runtime.inspect('malformed')).resolves.toMatchObject({
       state: 'unknown',
       detail: expect.stringContaining('unexpected JSON value'),
@@ -247,6 +256,10 @@ exit 1
     await expect(runtime.inspect('empty-object')).resolves.toMatchObject({
       state: 'unknown',
       detail: expect.stringContaining('did not include container state'),
+    })
+    await expect(runtime.inspect('no-id')).resolves.toMatchObject({
+      state: 'unknown',
+      detail: expect.stringContaining('did not include container id'),
     })
     await expect(runtime.inspect('exited')).resolves.toMatchObject({
       state: 'stopped',
