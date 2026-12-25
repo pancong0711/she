@@ -52,36 +52,36 @@ git diff --check                         ✓
 bash scripts/build-dev-release.sh artifacts/dev  ✓
 core bundle smoke                        ✓ 0.4.65-dev.1 (control=ok, broker=ok)
 verify-companion-bundle                  ✓ 0.8.68-dev.1
-runtime image manifest                   ✓ 待生成
-release hygiene (tracked + generated)    ✓ 待生成
+runtime image manifest                   ✓ 9/10 present (qoder missing in local Docker)
+release hygiene (tracked + generated)    ✓ 1572 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-sha256 core:      __CORE_SHA__
-bytes core:       __CORE_BYTES__
+sha256 core:      430f53cecdd825398d62fdd4c9dec00490d654d75e077aa81c5495ccdf4b2ba2
+bytes core:       541704
 
-sha256 companion: __COMPANION_SHA__
-bytes companion:  __COMPANION_BYTES__
+sha256 companion: effc1c2f3142bd715b7e5703ef4c7467e9b52404cb43917b28c17a490f7dcba1
+bytes companion:  3632082
 
-sha256 launcher:  __LAUNCHER_SHA__
-bytes launcher:   __LAUNCHER_BYTES__
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
 
-sha256 companion manifest: __COMPANION_MANIFEST_SHA__
-bytes companion manifest:  __COMPANION_MANIFEST_BYTES__
+sha256 companion manifest: ba51efef05fcfb07fd5876e574e79fa97b7c577b9f35432566c21433a26219ee
+bytes companion manifest:  1201
 
-sha256 core manifest:      __CORE_MANIFEST_SHA__
-bytes core manifest:       __CORE_MANIFEST_BYTES__
+sha256 core manifest:      e74d3c54d6a4be5e4840294b96c570d37be5d659b71fc0440847f1840478bb3d
+bytes core manifest:       773
 
-sha256 runtime images:     __RUNTIME_MANIFEST_SHA__
-bytes runtime images:      __RUNTIME_MANIFEST_BYTES__
+sha256 runtime images:     14918b497b730c33d41d94073a07be92af6e1984101b2914cb4d9db0cbf728ff
+bytes runtime images:      8585
 
 sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
 sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
 
-buildId:           __BUILD_ID__
-source commit:     __SOURCE_COMMIT__
+buildId:           20261225164859
+source commit:     2a9cbd6d473a68786b4cdb0f20717b9ac5f5cddf
 ```
 
 ## 安装与更新
@@ -108,7 +108,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地构建与校验待发布后复核。
+- 本地构建与校验完成：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（249 files / 1529 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify、runtime image manifest 与 release hygiene（1572 files，含生成产物）均通过；
+- GitHub fixed Release `dev`、Pages dev 通道与 GitHub Actions 状态待发布后复核。
 
 ## 兼容性与已知限制
 
