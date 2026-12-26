@@ -118,8 +118,24 @@ Qoder 使用 sandbox-native 账号登录（`requiresUserLogin: true`），无凭
 - `apps/companion/tests/qoder-worker-image.spec.ts`：断言 Qoder/OpenCode 脚本先删除 `node` 用户再创建 UID 1000 `agent`，并覆盖 npm mirror 与 launcher 参数转义；
 - 本地 Docker 构建与 smoke 结果见 `docs/DEV-RELEASE-0.8.71-dev.1.md` 的“验证”章节。
 
-## 7. 后续防回归
+## 7. Nightly 后续暴露问题与修复
 
-- Nightly 的 `Build sandbox and runtime images` 现在会在修复后的基础上完整构建 Qoder 镜像；
-- E2E 内置 UID/用户名与 CLI 可执行检查，若后续改动破坏基础镜像用户约定会立即失败；
+修复 Qoder 镜像并触发 Nightly 后，又暴露出两个被原有构建失败长期掩盖的 CI/E2E 问题：
+
+1. `Build sandbox and runtime images` 只构建了部分 runtime 镜像，而 `e2e:runtime-sidecars` 要求全部 10 个镜像；首次重跑报 `required runtime image is missing: she-dsh-acp-minimal-worker:0.1.0`。
+   - 修复：workflow 补齐 `dsh-acp-minimal`、Kimi、MCode、MCode no-subagent、Claude Code、Codex 镜像构建；新增 `apps/companion/tests/nightly-docker-e2e.spec.ts` 防止 workflow 与 E2E 镜像集合再次漂移。
+2. `e2e:model-proxy` 在 GitHub-hosted rootful Docker runner 上失败：runner 进程 UID 非 0，而 sandbox 主容器使用默认 root（且 `--cap-drop ALL`），无法遍历 broker 创建的 0700 宿主 home 挂载目录。
+   - 修复：`scripts/e2e-model-proxy.mjs` 检测 rootless Docker；在 rootful runner 上基于测试镜像派生一个 `USER <runner uid>:<gid>` 的临时镜像，使 bind mount 读写与 rootless 基线一致，并补充失败诊断输出。
+
+## 8. 最终验证与发布
+
+- 本地：`pnpm typecheck`、`pnpm test`（251 files / 1545 tests）、`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm qoder:worker-image`、`e2e:runtime-sidecars`（10/10）、`e2e:model-proxy` 与 `build-dev-release.sh` 全部通过；
+- GitHub Actions（最终提交 `c8a04fb7`）：CI run `51947040959`、Pages run `51947040902`、Platform Smoke run `51947040940`（macOS + Windows）、Nightly Docker E2E run `51947056100`（全部镜像构建 + runtime sidecar smoke + model-proxy smoke）均 success；
+- 发布：companion `0.8.71-dev.1` / core `0.4.68-dev.1` 已更新到固定 GitHub Release `dev` 与 Pages dev 通道；在线 manifest、bundle、launcher 与 Release asset SHA-256/bytes 一致。详见 `docs/DEV-RELEASE-0.8.71-dev.1.md`。
+
+## 9. 后续防回归
+
+- Nightly 的 `Build sandbox and runtime images` 现在完整构建 E2E 所需的全部 runtime 镜像；回归测试会校验 workflow 与 package scripts 对齐；
+- E2E 内置 Qoder UID/用户名与 CLI 可执行检查，若后续改动破坏基础镜像用户约定会立即失败；
+- `e2e:model-proxy` 兼容 rootful/rootless Docker 的宿主 UID 映射差异；
 - 真实 Qoder prompt 仍需在具备 sandbox 登录态/PAT/Service Account 的环境中单独验收，不应在无凭据 CI 中伪装为已覆盖。
