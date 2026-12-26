@@ -41,6 +41,12 @@ jobs:
           pnpm opencode:worker-image
           pnpm qwen0:worker-image
           pnpm dsh:worker-image
+          pnpm dsh-acp-minimal:worker-image
+          pnpm kimi:worker-image
+          pnpm mcode:worker-image
+          pnpm mcode:worker-image:no-subagent
+          pnpm claude-code:worker-image
+          pnpm codex:worker-image
           pnpm qoder:worker-image
 
       - name: Runtime sidecar Docker smoke
