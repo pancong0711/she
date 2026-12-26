@@ -1,3 +1,26 @@
+## 0.8.71-dev.1 (2026-12-26)
+
+**Nightly Docker E2E Qoder 镜像构建修复与 runtime smoke 加固**
+
+### Fixed
+
+- 修复 Qoder worker 镜像基于 `node:24-bookworm` 构建时，`useradd --uid 1000 agent` 与基础镜像内置 UID 1000 `node` 用户冲突导致 `useradd: UID 1000 is not unique`（退出码 4）的问题：创建 `agent` 前先执行 `(userdel -r node 2>/dev/null || true)`，与 OpenCode worker 脚本保持一致。
+- Qoder 镜像新增可配置 npm mirror（`SHE_QODER_NPM_REGISTRY`，默认 `https://registry.npmmirror.com`），降低 npm 官方源 DNS/网络波动导致构建失败的风险。
+- 修复 `/usr/local/bin/qodercn` 指向不存在的安装路径的问题：官方 Qoder CLI 安装器只生成 `qoderclicn`，现将 `qodercn` 作为 `qoderclicn` 的兼容别名；同时修正 `she-qoder-bridge` launcher 生成时 `$@` 被提前展开的问题。
+- 修复 Qoder SDK runtime sidecar 空闲 `session.resume` 伪造 `qoderSessionId` 的问题：首次 prompt 前不再错误地向 qoderclicn 传入不存在的 `--resume` transcript id，避免 `daemon resume/fork 找不到源会话 transcript`。
+- 加固真实 Docker runtime sidecar E2E：对 Qoder 镜像校验运行用户 `uid=1000(agent)` 与 `qodercn`/`qoderclicn` 可执行文件；无凭据 nightly 跳过 Qoder 真实 prompt 并显式输出 `promptSkipped: qoder-sandbox-login-required`，同时显式标记 Qoder 单进程 bridge 的 `restartSkipped: runtime-sidecar-not-separate`；真实 prompt 需在具备 Qoder 登录态的环境显式设置 `SHE_E2E_QODER_PROMPT=1`。
+
+### Tests
+
+- 新增 Qoder runtime sidecar 回归测试：空闲 `resumeSession` 后首次 prompt 必须使用 `sessionId` 新建 transcript，不得使用 `resume`。
+- 新增 Qoder worker 镜像构建脚本回归测试：校验 Qoder/OpenCode 均先删除基础镜像 `node` 用户再创建 UID 1000 `agent`，并覆盖 npm mirror 配置与 launcher 参数转义。
+
+### Compatibility
+
+- 不修改 Agent Runtime Protocol、Companion API、Gateway API、SQLite schema 或既有 wire contract。
+- Qoder 真实 prompt 仍依赖 sandbox-native Qoder 登录态/PAT/Service Account；无凭据 CI 只验证镜像构建、启动、健康、会话生命周期与 UID/CLI 不变量，不伪装为真实 prompt 已通过。
+- core `0.4.68-dev.1` 随 dev 通道统一版本号并包含本次 Qoder runtime sidecar 修复。
+
 ## 0.8.70-dev.1 (2026-12-25)
 
 **Connector 首条消息默认 Workspace 引导与 User principal 隔离修复**
