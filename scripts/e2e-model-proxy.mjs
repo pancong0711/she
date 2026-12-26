@@ -11,7 +11,7 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +22,7 @@ import { DockerCliRuntime, SandboxBrokerService } from '../apps/broker/dist/inde
 
 const execFileAsync = promisify(execFile)
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
-const sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-node:24.04'
+let sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-node:24.04'
 const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.3.0'
 const keep = process.env.SHE_E2E_KEEP === '1'
 const sandboxName = `sbx-e2e-${randomUUID().slice(0, 8)}`
@@ -47,6 +47,33 @@ async function docker(args) {
     const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : ''
     throw new Error(`docker ${args[0] ?? ''} failed${stderr === '' ? '' : `: ${stderr}`}`)
   }
+}
+
+/**
+ * On rootful Docker the container UID does not map to the invoking host user.
+ * The sandbox main container has no `--user`, so a fallback image running as
+ * root without CAP_DAC_OVERRIDE cannot traverse the broker's 0700 host home.
+ * Derive a tiny test-only image with the host UID/GID so bind-mounted configs
+ * and writes behave the same as in the supported rootless baseline.
+ */
+async function adaptSandboxImageForRootful(baseImage) {
+  let securityOptions
+  try {
+    securityOptions = JSON.parse((await docker(['info', '--format', '{{json .SecurityOptions}}'])).stdout)
+  } catch {
+    return baseImage
+  }
+  const rootless = Array.isArray(securityOptions)
+    && securityOptions.some(option => typeof option === 'string' && option.includes('rootless'))
+  if (rootless) return baseImage
+  const uid = process.getuid?.()
+  const gid = process.getgid?.()
+  if (uid === undefined || gid === undefined || uid === 0) return baseImage
+  const tag = `she-e2e-sandbox-uid-${String(uid)}-${String(gid)}:24.04`
+  const context = await mkdtemp(join(root, 'sandbox-user-'))
+  await writeFile(join(context, 'Dockerfile'), `FROM ${baseImage}\nUSER ${String(uid)}:${String(gid)}\n`)
+  await docker(['build', '--pull=false', '-t', tag, context])
+  return tag
 }
 
 function unixHttpGet(socketPath, requestPath) {
@@ -74,6 +101,7 @@ async function waitForAgentTunnel(service, name) {
 
 try {
   await docker(['image', 'inspect', sandboxImage])
+  sandboxImage = await adaptSandboxImageForRootful(sandboxImage)
   const sidecarWasCached = await docker(['image', 'inspect', sidecarImage]).then(() => true).catch(() => false)
 
   const upstreamPaths = []
@@ -194,7 +222,7 @@ try {
   if (openCodeConfig.exitCode !== 0
     || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')
     || !openCodeConfig.stdout.includes('/inference/go/openai/v1')) {
-    throw new Error('OpenCode provider config was not generated with the provider base path')
+    throw new Error(`OpenCode provider config was not generated with the provider base path (exit=${String(openCodeConfig.exitCode)}, stdout=${JSON.stringify(openCodeConfig.stdout.slice(-500))}, stderr=${JSON.stringify(openCodeConfig.stderr.slice(-500))})`)
   }
 
   // Simulate provider-side expiry/revocation, then prove the broker health path
