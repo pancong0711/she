@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${SHE_QODER_WORKER_IMAGE:-she-qoder-worker:0.1.0}"
 QODERCLI_VERSION="${QODERCLI_VERSION:-1.1.96}"
 QODER_SDK_VERSION="${QODER_SDK_VERSION:-1.0.61}"
+NPM_REGISTRY="${SHE_QODER_NPM_REGISTRY:-https://registry.npmmirror.com}"
 CONTEXT="$(mktemp -d -t she-qoder-worker.XXXXXX)"
 trap 'rm -rf "$CONTEXT"' EXIT
 
@@ -28,17 +29,18 @@ RUN apt-get update \\
  && mkdir -p /opt/she/qoder-runtime \\
  && HOME=/opt/she/qoder-runtime curl -fsSL https://static.qoder.com.cn/qoder-cli-cn/install.sh \\
       | HOME=/opt/she/qoder-runtime bash -s -- --version v${QODERCLI_VERSION} --skip-path \\
- && ln -sfn /opt/she/qoder-runtime/.local/bin/qodercn /usr/local/bin/qodercn \\
+ && ln -sfn /opt/she/qoder-runtime/.local/bin/qoderclicn /usr/local/bin/qodercn \\
  && ln -sfn /opt/she/qoder-runtime/.local/bin/qoderclicn /usr/local/bin/qoderclicn \\
  && mkdir -p /opt/she/qoder-bridge \\
  && cd /opt/she/qoder-bridge \\
  && npm init -y >/dev/null \\
- && npm install --no-audit --no-fund @qodercn-ai/qodercn-agent-sdk@${QODER_SDK_VERSION} \\
+ && npm install --registry ${NPM_REGISTRY} --no-audit --no-fund @qodercn-ai/qodercn-agent-sdk@${QODER_SDK_VERSION} \\
  && npm cache clean --force
 
 COPY bridge/qoder-bridge.mjs /opt/she/qoder-bridge/qoder-bridge.mjs
-RUN printf '#!/bin/sh\nexec node /opt/she/qoder-bridge/qoder-bridge.mjs "$@"\n' > /usr/local/bin/she-qoder-bridge \\
+RUN printf '#!/bin/sh\nexec node /opt/she/qoder-bridge/qoder-bridge.mjs \$@\n' > /usr/local/bin/she-qoder-bridge \\
  && chmod 0755 /usr/local/bin/she-qoder-bridge \\
+ && (userdel -r node 2>/dev/null || true) \\
  && useradd --create-home --uid 1000 agent
 
 ENV QODER_BRIDGE_HOST=0.0.0.0

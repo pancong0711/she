@@ -228,7 +228,9 @@ export class QoderSdkBackend implements RuntimeBackend {
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
     const session = this.sessions.get(sessionId)
     if (session === undefined) throw this.error('not_found', `session not found: ${sessionId}`)
-    session.qoderSessionId ??= sessionId
+    // Do not synthesize a Qoder transcript id here. Before the first prompt
+    // there is no transcript yet; the first query must start a new session with
+    // sessionId, not ask qoderclicn to --resume a file that does not exist.
     return { ...session.view, state: 'idle', lastActivityAt: this.now() }
   }
 

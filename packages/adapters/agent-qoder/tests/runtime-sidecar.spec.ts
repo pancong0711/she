@@ -66,6 +66,36 @@ describe('Qoder runtime sidecar on SHE Agent Runtime Protocol v1', () => {
     ])
   })
 
+  it('does not resume a nonexistent Qoder transcript after an idle session resume', async () => {
+    const optionsSeen: Array<Readonly<Record<string, unknown>>> = []
+    const queryFn: QoderSdkQueryFn = ({ options }) => {
+      optionsSeen.push(options)
+      const iterator = (async function* (): AsyncGenerator<unknown> {
+        yield { type: 'system', subtype: 'init', session_id: 'qoder-real-session' }
+        yield {
+          type: 'assistant',
+          session_id: 'qoder-real-session',
+          message: { id: 'msg-resume', content: [{ type: 'text', text: 'ok' }] },
+        }
+        yield { type: 'result', subtype: 'success', session_id: 'qoder-real-session' }
+      })()
+      return Object.assign(iterator, { interrupt: async () => undefined })
+    }
+    const backend = new QoderSdkBackend({ queryFn })
+    const session = await backend.createSession({
+      sessionKey: 'topic-resume',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    await backend.resumeSession(session.sessionId)
+    const context = { requestTool: async () => ({}), signal: new AbortController().signal }
+    for await (const _event of backend.prompt(session.sessionId, { promptId: 'p1', text: 'first' }, context)) {
+      // consume the stream
+    }
+    expect(optionsSeen).toHaveLength(1)
+    expect(optionsSeen[0]).toMatchObject({ sessionId: session.sessionId })
+    expect(optionsSeen[0]).not.toHaveProperty('resume')
+  })
+
   it('round-trips host-mediated team MCP tools through RuntimeHttpAdapter', async () => {
     let requestTool: (() => Promise<unknown>) | undefined
     const toolQuery: QoderSdkQueryFn = () => {

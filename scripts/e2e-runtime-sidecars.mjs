@@ -28,6 +28,12 @@ const staticRuntimes = [
     image: process.env.SHE_QODER_WORKER_IMAGE?.trim() || 'she-qoder-worker:0.1.0',
     port: 4100,
     command: ['she-qoder-bridge'],
+    // Qoder authenticates with a sandbox-native account. The credential-free
+    // nightly still verifies image startup, protocol, session lifecycle and
+    // launcher/UID invariants, but only runs a real prompt when explicitly
+    // enabled in an environment that has provisioned Qoder login state.
+    authGatedPrompt: true,
+    supportsRestart: false,
   },
   {
     id: 'opencode',
@@ -929,7 +935,8 @@ async function exercise(runtime) {
   const name = `she-e2e-runtime-${runtime.id.replace(/[^a-z0-9]+/g, '-')}-${randomUUID().slice(0, 8)}`
   let started = false
   try {
-    const useMock = promptProbe && runtime.mockKind !== undefined
+    const promptAvailable = promptProbe && !(runtime.authGatedPrompt === true && process.env.SHE_E2E_QODER_PROMPT !== '1')
+    const useMock = promptAvailable && runtime.mockKind !== undefined
     const args = ['run', '-d', '--name', name, '-p', `127.0.0.1::${String(runtime.port)}`]
     if (useMock) args.push('--entrypoint', 'sleep', runtime.image, 'infinity')
     else args.push(runtime.image, ...runtime.command)
@@ -943,6 +950,11 @@ async function exercise(runtime) {
     const baseUrl = `http://127.0.0.1:${String(port)}`
     const health = await waitFor(() => jsonRequest(`${baseUrl}/v1/health`, { method: 'GET' }), `${runtime.id} health`)
     if (health.protocolVersion !== 'she-agent-runtime.v1') throw new Error(`unexpected protocol: ${JSON.stringify(health)}`)
+    if (runtime.id === 'qoder') {
+      await docker(['exec', name, 'sh', '-lc',
+        'test "$(id -u)" = "1000" && test "$(id -un)" = "agent" && command -v qodercn >/dev/null && command -v qoderclicn >/dev/null',
+      ], 15_000)
+    }
     const capabilities = await jsonRequest(`${baseUrl}/v1/capabilities`, { method: 'GET' })
     if (!capabilities.capabilities.includes('session.create') || !capabilities.capabilities.includes('prompt.stream')) {
       throw new Error(`required capabilities missing: ${JSON.stringify(capabilities)}`)
@@ -962,7 +974,7 @@ async function exercise(runtime) {
     let concurrency
     let nativeTools
     let modelSwitch
-    if (promptProbe) {
+    if (promptAvailable) {
       const lines = await ndjsonRequest(
         `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
         {
@@ -999,7 +1011,7 @@ async function exercise(runtime) {
       : undefined
     let restartResumed = false
     let teamToolBridgedAfterRestart = false
-    if (restartProbe) {
+    if (restartProbe && runtime.supportsRestart !== false) {
       await restartRuntimeSidecar(name, runtime)
       await waitFor(() => jsonRequest(`${baseUrl}/v1/health`, { method: 'GET' }), `${runtime.id} sidecar health after restart`)
       await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/resume`, { method: 'POST', body: '{}' })
@@ -1057,9 +1069,11 @@ async function exercise(runtime) {
       sessionCreated: true,
       sessionResumed: true,
       prompted,
+      ...(promptProbe && !promptAvailable ? { promptSkipped: 'qoder-sandbox-login-required' } : {}),
       teamToolBridged: prompted && runtime.skipTeamToolProbe !== true,
       cancelProbe: prompted,
       restartResumed,
+      ...(restartProbe && runtime.supportsRestart === false ? { restartSkipped: 'runtime-sidecar-not-separate' } : {}),
       teamToolBridgedAfterRestart,
       ...(concurrency === undefined ? {} : { concurrency }),
       ...(nativeTools === undefined ? {} : { nativeTools }),
