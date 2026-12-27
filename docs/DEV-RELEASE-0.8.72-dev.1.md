@@ -4,7 +4,7 @@
 > Companion: `0.8.72-dev.1`
 > Core: `0.4.69-dev.1`
 > 主题：Codex Responses→Chat 协议适配、模型刷新 allowlist 与 Provider Route 元数据同步
-> 状态：待发布。
+> 状态：已发布并完成 Pages/Release 产物复核；GitHub Release `dev` 资产 digest、Pages dev 通道与产物 SHA-256/bytes 一致，CI / Pages / Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -60,36 +60,36 @@ git diff --check                         ✓
 bash scripts/build-dev-release.sh artifacts/dev  ✓
 core bundle smoke                        ✓ 0.4.69-dev.1 (control=ok, broker=ok)
 verify-companion-bundle                  ✓ 0.8.72-dev.1
-runtime image manifest                   ✓ __RUNTIME_SUMMARY__
-release hygiene (tracked + generated)    ✓ __HYGIENE_SUMMARY__
+runtime image manifest                   ✓ 10/10 present (qoder present)
+release hygiene (tracked + generated)    ✓ 1599 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-sha256 core:      __CORE_SHA__
-bytes core:       __CORE_BYTES__
+sha256 core:      22812fe81c31078be84c3f3e0c7a170b142e2fee303366a6d128b943945e332f
+bytes core:       551343
 
-sha256 companion: __COMPANION_SHA__
-bytes companion:  __COMPANION_BYTES__
+sha256 companion: f70aeac45e7f71e1c22bbacf144f07e78f7bd33c84fe1091c49ad8de7c7f8f33
+bytes companion:  3633100
 
-sha256 launcher:  __LAUNCHER_SHA__
-bytes launcher:   __LAUNCHER_BYTES__
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
 
-sha256 companion manifest: __COMPANION_MANIFEST_SHA__
-bytes companion manifest:  __COMPANION_MANIFEST_BYTES__
+sha256 companion manifest: 13bc1ca539bbe56580d25812a357880660a3f14b018628ee08c61d58d5669720
+bytes companion manifest:  1201
 
-sha256 core manifest:      __CORE_MANIFEST_SHA__
-bytes core manifest:       __CORE_MANIFEST_BYTES__
+sha256 core manifest:      c7e11219151cd8fc3d71394c08f00e39d135c108bd26c6e4575ff4d79730a5a9
+bytes core manifest:       773
 
-sha256 runtime images:     __RUNTIME_MANIFEST_SHA__
-bytes runtime images:      __RUNTIME_MANIFEST_BYTES__
+sha256 runtime images:     83b84b278cd4975c2f81548ffb7a1391936a876dea8eb6832418f2fcb083fd3a
+bytes runtime images:      9115
 
-sha256 install-companion.sh:   __INSTALL_SH_SHA__
-sha256 install-companion.ps1:  __INSTALL_PS1_SHA__
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
 
-buildId:           __BUILD_ID__
-source commit:     __SOURCE_COMMIT__
+buildId:           20261227154717
+source commit:     ffd18eef8a55c32e8670d417c773059d4fec1c57
 ```
 
 ## 安装与更新
@@ -116,7 +116,13 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待发布后复核。
+- 本地构建与门禁通过：`pnpm release:check-versions`、`pnpm security:check`（1450 tracked files）、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（254 files / 1562 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify、runtime image manifest（10/10 present）与 release hygiene（1599 files，含生成产物）均通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.72-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.72-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.69-dev.1` / `0.8.72-dev.1`（buildId `20261227154717`，source commit `ffd18eef`），在线 core/companion bundle 与 launcher 的 SHA-256/bytes 和下方校验值一致；
+- Pages workflow 通过 GitHub Release fallback URL 下载并校验了本版本 bundle/launcher，Release 资产 digest 与 Pages 在线产物一致；
+- GitHub Actions：发布 manifests 提交 `fc8e5289` 的 CI run `52077861031` 与 Pages run `52077861023` 均 success；CI 的 Node 22 job 首轮通过，Node 24 job 首轮 PWA layout smoke 出现已知 headless Chrome `ECONNREFUSED 127.0.0.1` 抖动，重跑失败 job 后通过；Platform Smoke run `52077861036`（macOS + Windows）success；
+- 发布产物由 `ffd18eef` 构建；后续 `fc8e5289` 仅更新 dev 通道 manifest 的 buildId/commit/产物摘要，不改变 bundle 内容；
+- 发布前去敏检查通过：tracked + generated release hygiene（1599 files）通过，提交 diff、发布说明与解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
