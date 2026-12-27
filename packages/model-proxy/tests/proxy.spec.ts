@@ -65,6 +65,22 @@ async function upstreamServer(options: {
   }
 }
 
+async function rawUpstreamServer(
+  handler: (request: IncomingMessage, response: ServerResponse) => void,
+): Promise<{ readonly url: string; readonly close: () => Promise<void> }> {
+  const server = createServer(handler)
+  await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('upstream did not bind')
+  return {
+    url: `http://127.0.0.1:${String(address.port)}`,
+    close: () => new Promise<void>((resolvePromise, rejectPromise) => {
+      server.close(error => error === undefined ? resolvePromise() : rejectPromise(error))
+      server.closeAllConnections?.()
+    }),
+  }
+}
+
 describe('HostModelProxy', () => {
   it('replaces an opaque sandbox token with the host provider key', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
@@ -99,6 +115,158 @@ describe('HostModelProxy', () => {
     expect(JSON.stringify(payload)).not.toContain(capability.token)
     expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
     expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
+  })
+
+  it('applies a separate first-byte timeout for upstream response headers', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-first-byte-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await rawUpstreamServer((_request, response) => {
+      const timer = setTimeout(() => {
+        if (!response.destroyed) {
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end('{"late":true}')
+        }
+      }, 5_000)
+      timer.unref()
+      response.once('close', () => clearTimeout(timer))
+    })
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const audit: number[] = []
+    const proxy = new HostModelProxy({
+      manager,
+      credentials,
+      host: '127.0.0.1',
+      upstreamFirstByteTimeoutMs: 40,
+      upstreamStreamIdleTimeoutMs: 1_000,
+      onAudit: event => { audit.push(event.status) },
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-first-byte-timeout',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url,
+      allowedModels: ['gpt-test'],
+    })
+
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'think' }] }),
+    })
+    expect(response.status).toBe(502)
+    expect(JSON.stringify(await response.json())).toContain('upstream model provider is unavailable')
+    expect(audit).toEqual([502])
+  })
+
+  it('resets the stream idle timeout for each upstream chunk and allows streams longer than it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-stream-reset-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await rawUpstreamServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      let index = 0
+      const timer = setInterval(() => {
+        response.write(`data: chunk-${String(index)}\n\n`)
+        index += 1
+        if (index === 5) {
+          clearInterval(timer)
+          response.end('data: [DONE]\n\n')
+        }
+      }, 25)
+      response.once('close', () => clearInterval(timer))
+    })
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({
+      manager,
+      credentials,
+      host: '127.0.0.1',
+      upstreamFirstByteTimeoutMs: 1_000,
+      upstreamStreamIdleTimeoutMs: 80,
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-stream-reset',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url,
+      allowedModels: ['gpt-test'],
+    })
+
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'stream' }] }),
+    })
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    for (let index = 0; index < 5; index += 1) expect(body).toContain(`chunk-${String(index)}`)
+    expect(body).toContain('[DONE]')
+  })
+
+  it('cuts off an idle upstream stream after the stream idle timeout', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-stream-idle-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await rawUpstreamServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write('data: first\n\n')
+      const timer = setTimeout(() => {
+        if (!response.destroyed) response.end('data: late\n\n')
+      }, 5_000)
+      timer.unref()
+      response.once('close', () => clearTimeout(timer))
+    })
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({
+      manager,
+      credentials,
+      host: '127.0.0.1',
+      upstreamFirstByteTimeoutMs: 1_000,
+      upstreamStreamIdleTimeoutMs: 50,
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-stream-idle',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url,
+      allowedModels: ['gpt-test'],
+    })
+
+    const result = await new Promise<{ readonly status: number; readonly body: string; readonly ended: boolean }>((resolvePromise, rejectPromise) => {
+      const request = httpRequest(`${proxy.url}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      }, response => {
+        let body = ''
+        let settled = false
+        const finish = (ended: boolean): void => {
+          if (settled) return
+          settled = true
+          resolvePromise({ status: response.statusCode ?? 0, body, ended })
+        }
+        response.on('data', chunk => { body += String(chunk) })
+        response.on('aborted', () => finish(false))
+        response.on('error', () => finish(false))
+        response.on('end', () => finish(true))
+      })
+      request.on('error', rejectPromise)
+      request.end(JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'stall' }] }))
+    })
+    expect(result.status).toBe(200)
+    expect(result.body).toContain('data: first')
+    expect(result.ended).toBe(false)
   })
 
   it('forwards Codex Responses requests to an OpenCode Zen BYOK route without changing provider', async () => {

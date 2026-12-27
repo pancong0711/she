@@ -653,6 +653,8 @@ async function main(): Promise<void> {
         manager: modelProxyCapabilities,
         credentials: credentialStore,
         socketPath: config.modelProxySocketPath,
+        upstreamFirstByteTimeoutMs: config.modelProxyFirstByteTimeoutMs,
+        upstreamStreamIdleTimeoutMs: config.modelProxyStreamIdleTimeoutMs,
         upstreamPolicy: modelProxyUpstreamPolicy,
         onAudit: event => modelProxyAudit.append(event),
         onAuditError: error => {

@@ -107,7 +107,7 @@ function forwardToAgent(request, response) {
     response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders)
     upstreamResponse.pipe(response)
   })
-  upstream.setTimeout(120_000, () => upstream.destroy(new Error('agent tunnel upstream timeout')))
+  upstream.setTimeout(600_000, () => upstream.destroy(new Error('agent tunnel upstream timeout')))
   upstream.on('error', () => {
     if (!response.headersSent) reply(response, 502, 'sandbox agent endpoint is unavailable')
     else response.destroy()
@@ -199,7 +199,7 @@ const server = createServer((request, response) => {
     response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders)
     upstreamResponse.pipe(response)
   })
-  upstream.setTimeout(120_000, () => upstream.destroy(new Error('model proxy upstream timeout')))
+  upstream.setTimeout(600_000, () => upstream.destroy(new Error('model proxy upstream timeout')))
   upstream.on('error', () => {
     if (!response.headersSent) reply(response, 502, 'host model proxy is unavailable')
     else response.destroy()

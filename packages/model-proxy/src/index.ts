@@ -1293,6 +1293,17 @@ function forwardedHeaders(
   return Object.fromEntries(headers.entries())
 }
 
+/** Default timeout for the first upstream response bytes (response headers). */
+export const DEFAULT_MODEL_PROXY_FIRST_BYTE_TIMEOUT_MS = 600_000
+/** Default maximum idle gap between upstream response body chunks. */
+export const DEFAULT_MODEL_PROXY_STREAM_IDLE_TIMEOUT_MS = 600_000
+
+function timeoutOptionMs(value: number | undefined, fallback: number, field: string): number {
+  if (value === undefined) return fallback
+  if (!Number.isFinite(value) || value < 0) throw new Error(`${field} must be a non-negative finite number`)
+  return Math.floor(value)
+}
+
 export interface HostModelProxyOptions {
   readonly manager: ModelProxyCapabilityManager
   readonly credentials: Pick<FileCredentialStore, 'get'>
@@ -1301,6 +1312,19 @@ export interface HostModelProxyOptions {
   /** Unix domain socket mode. When set, host/port are ignored. */
   readonly socketPath?: string
   readonly maxBodyBytes?: number
+  /**
+   * Maximum time from opening an upstream request until response headers
+   * (the first upstream bytes) arrive. 0 disables the timer. Defaults to
+   * 600 seconds, allowing long model reasoning before the provider responds.
+   */
+  readonly upstreamFirstByteTimeoutMs?: number
+  /**
+   * Maximum idle gap between upstream response body chunks once headers have
+   * arrived. The timer is reset for every chunk, so long streamed responses
+   * are allowed to run for more than this duration. 0 disables the timer.
+   * Defaults to 600 seconds.
+   */
+  readonly upstreamStreamIdleTimeoutMs?: number
   /** Re-validated at connection time so DNS rebinding cannot bypass issue-time checks. */
   readonly upstreamPolicy?: ModelProxyUpstreamPolicy
   /** Optional resolver override used by tests; production uses dns.lookup. */
@@ -1331,6 +1355,8 @@ export class HostModelProxy {
   private readonly port: number
   private readonly socketPath: string | undefined
   private readonly maxBodyBytes: number
+  private readonly upstreamFirstByteTimeoutMs: number
+  private readonly upstreamStreamIdleTimeoutMs: number
   private readonly upstreamPolicy: ModelProxyUpstreamPolicy | undefined
   private readonly resolveHost: (hostname: string) => Promise<readonly ResolvedModelProxyAddress[]>
   private readonly upstreamLookup: LookupFunction
@@ -1345,6 +1371,16 @@ export class HostModelProxy {
     this.port = options.port ?? 0
     this.socketPath = options.socketPath
     this.maxBodyBytes = options.maxBodyBytes ?? 8 * 1024 * 1024
+    this.upstreamFirstByteTimeoutMs = timeoutOptionMs(
+      options.upstreamFirstByteTimeoutMs,
+      DEFAULT_MODEL_PROXY_FIRST_BYTE_TIMEOUT_MS,
+      'upstreamFirstByteTimeoutMs',
+    )
+    this.upstreamStreamIdleTimeoutMs = timeoutOptionMs(
+      options.upstreamStreamIdleTimeoutMs,
+      DEFAULT_MODEL_PROXY_STREAM_IDLE_TIMEOUT_MS,
+      'upstreamStreamIdleTimeoutMs',
+    )
     this.upstreamPolicy = options.upstreamPolicy
     this.resolveHost = options.resolveHost ?? (async hostname => await lookup(hostname, { all: true, verbatim: true }))
     this.upstreamLookup = (hostname, lookupOptions, callback) => {
@@ -1470,7 +1506,21 @@ export class HostModelProxy {
   ): Promise<{ readonly statusCode: number; readonly headers: IncomingHttpHeaders; readonly body: IncomingMessage }> {
     validateUpstreamPolicy(upstreamUrl, this.upstreamPolicy)
     const transport = upstreamUrl.protocol === 'https:' ? httpsRequest : httpRequest
+    const firstByteTimeoutMs = this.upstreamFirstByteTimeoutMs
     return await new Promise((resolve, reject) => {
+      let settled = false
+      let firstByteTimer: ReturnType<typeof setTimeout> | undefined
+      const clearFirstByteTimer = (): void => {
+        if (firstByteTimer === undefined) return
+        clearTimeout(firstByteTimer)
+        firstByteTimer = undefined
+      }
+      const fail = (error: Error): void => {
+        if (settled) return
+        settled = true
+        clearFirstByteTimer()
+        reject(error)
+      }
       const request = transport(upstreamUrl, {
         method,
         headers: {
@@ -1479,6 +1529,12 @@ export class HostModelProxy {
         },
         lookup: this.upstreamLookup,
       }, response => {
+        if (settled) {
+          response.resume()
+          return
+        }
+        settled = true
+        clearFirstByteTimer()
         const statusCode = response.statusCode ?? 502
         if (statusCode >= 300 && statusCode < 400) {
           response.resume()
@@ -1487,12 +1543,15 @@ export class HostModelProxy {
         }
         resolve({ statusCode, headers: response.headers, body: response })
       })
-      const timer = setTimeout(() => {
-        request.destroy(new Error('upstream model provider timed out'))
-      }, 120_000)
-      timer.unref()
-      request.once('close', () => clearTimeout(timer))
-      request.once('error', reject)
+      if (firstByteTimeoutMs > 0) {
+        firstByteTimer = setTimeout(() => {
+          if (settled) return
+          request.destroy(new Error('upstream model provider first byte timed out'))
+        }, firstByteTimeoutMs)
+        firstByteTimer.unref()
+      }
+      request.once('close', clearFirstByteTimer)
+      request.once('error', fail)
       if (body === undefined) request.end()
       else request.end(body)
     })
@@ -1698,11 +1757,42 @@ export class HostModelProxy {
         this.onAuditError?.(error)
       }
     })
+    const streamIdleTimeoutMs = this.upstreamStreamIdleTimeoutMs
+    let streamIdleTimer: ReturnType<typeof setTimeout> | undefined
+    const clearStreamIdleTimer = (): void => {
+      if (streamIdleTimer === undefined) return
+      clearTimeout(streamIdleTimer)
+      streamIdleTimer = undefined
+    }
+    const resetStreamIdleTimer = (): void => {
+      clearStreamIdleTimer()
+      if (streamIdleTimeoutMs <= 0) return
+      streamIdleTimer = setTimeout(() => {
+        upstream.body.destroy(new Error('upstream model provider stream idle timed out'))
+      }, streamIdleTimeoutMs)
+      streamIdleTimer.unref()
+    }
+    // Reset the idle window per upstream chunk. This is deliberately separate
+    // from the first-byte timeout so a long but active stream is not capped by
+    // a total request duration.
+    const streamIdleReset = new Transform({
+      transform(chunk, _encoding, callback) {
+        resetStreamIdleTimer()
+        callback(null, chunk)
+      },
+      flush(callback) {
+        clearStreamIdleTimer()
+        callback()
+      },
+    })
+    resetStreamIdleTimer()
     try {
-      if (responseTransform === undefined) await pipeline(upstream.body, collector, response)
-      else await pipeline(upstream.body, responseTransform, collector, response)
+      if (responseTransform === undefined) await pipeline(upstream.body, streamIdleReset, collector, response)
+      else await pipeline(upstream.body, streamIdleReset, responseTransform, collector, response)
     } catch {
       response.destroy()
+    } finally {
+      clearStreamIdleTimer()
     }
   }
 

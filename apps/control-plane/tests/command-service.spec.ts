@@ -1630,6 +1630,8 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
     expect(defaults.modelProxyPriceTablePath).toBe('/srv/she/state/model-proxy/prices.json')
+    expect(defaults.modelProxyFirstByteTimeoutMs).toBe(600_000)
+    expect(defaults.modelProxyStreamIdleTimeoutMs).toBe(600_000)
     expect(defaults.secretaryRoutesPath).toBe('/srv/she/config/secretary-routes.json')
 
     const longHome = resolveControlPlaneConfig({ SHE_HOME: `/srv/${'x'.repeat(180)}` })
@@ -1667,6 +1669,8 @@ describe('resolveControlPlaneConfig', () => {
       SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
       SHE_MATERIALIZATION_PENDING_STALE_MS: '120000',
       SHE_TASK_CANCEL_GRACE_MS: '2500',
+      SHE_MODEL_PROXY_FIRST_BYTE_TIMEOUT_MS: '300000',
+      SHE_MODEL_PROXY_STREAM_IDLE_TIMEOUT_MS: '450000',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
@@ -1693,6 +1697,8 @@ describe('resolveControlPlaneConfig', () => {
       materializationMaxAttempts: 7,
       materializationRetryDelayMs: 1_000,
       materializationPendingStaleMs: 120_000,
+      modelProxyFirstByteTimeoutMs: 300_000,
+      modelProxyStreamIdleTimeoutMs: 450_000,
       tokenFile: '/config/token',
     })
   })

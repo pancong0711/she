@@ -97,6 +97,10 @@ export interface ControlPlaneConfig {
   readonly modelProxyCapabilitiesPath: string
   readonly modelProxyAuditPath: string
   readonly modelProxyPriceTablePath: string
+  /** Max wait for upstream model-provider response headers (first byte). 0 disables. */
+  readonly modelProxyFirstByteTimeoutMs: number
+  /** Max idle gap between upstream model-provider response chunks. 0 disables. */
+  readonly modelProxyStreamIdleTimeoutMs: number
   readonly model?: AgentModelRef
 }
 
@@ -182,6 +186,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const eventRetentionMs = Number(env.SHE_EVENT_RETENTION_MS ?? 7 * 24 * 60 * 60_000)
   const eventRetentionSweepMs = Number(env.SHE_EVENT_RETENTION_SWEEP_MS ?? 60 * 60_000)
   const eventMaxCount = Number(env.SHE_EVENT_MAX_COUNT ?? 100_000)
+  const modelProxyFirstByteTimeoutMs = Number(env.SHE_MODEL_PROXY_FIRST_BYTE_TIMEOUT_MS ?? 600_000)
+  const modelProxyStreamIdleTimeoutMs = Number(env.SHE_MODEL_PROXY_STREAM_IDLE_TIMEOUT_MS ?? 600_000)
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
@@ -288,6 +294,12 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     modelProxyCapabilitiesPath: env.SHE_MODEL_PROXY_CAPABILITIES?.trim() || join(stateHome, 'model-proxy', 'capabilities.json'),
     modelProxyAuditPath: env.SHE_MODEL_PROXY_AUDIT?.trim() || join(stateHome, 'model-proxy', 'audit.jsonl'),
     modelProxyPriceTablePath: env.SHE_MODEL_PROXY_PRICES?.trim() || join(stateHome, 'model-proxy', 'prices.json'),
+    modelProxyFirstByteTimeoutMs: Number.isFinite(modelProxyFirstByteTimeoutMs) && modelProxyFirstByteTimeoutMs >= 0
+      ? Math.floor(modelProxyFirstByteTimeoutMs)
+      : 600_000,
+    modelProxyStreamIdleTimeoutMs: Number.isFinite(modelProxyStreamIdleTimeoutMs) && modelProxyStreamIdleTimeoutMs >= 0
+      ? Math.floor(modelProxyStreamIdleTimeoutMs)
+      : 600_000,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: {
           providerId,
