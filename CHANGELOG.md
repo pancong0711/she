@@ -1,3 +1,26 @@
+## 0.8.74-dev.1 (2026-12-27)
+
+**Model proxy 长思考超时拆分：首包与流式空闲独立窗口**
+
+### Changed
+
+- `HostModelProxy` 不再对单次上游模型请求使用固定总时长上限，拆分为 `upstreamFirstByteTimeoutMs`（发起请求到收到响应头/首字节）与 `upstreamStreamIdleTimeoutMs`（收到响应头后，相邻上游响应 chunk 的最大空闲间隔），默认均为 600 秒，设置为 `0` 可禁用。
+- 流式空闲计时器在每个上游 chunk 到达时重置，持续输出的长流可以运行超过 600 秒；仅当上游连续 600 秒没有任何数据时才主动断开，避免长思考或长生成被固定的请求总时长截断。
+- 新增 Control Plane 环境变量 `SHE_MODEL_PROXY_FIRST_BYTE_TIMEOUT_MS` 与 `SHE_MODEL_PROXY_STREAM_IDLE_TIMEOUT_MS`，默认 `600000`，并透传到 `HostModelProxy`。
+- Broker model-proxy sidecar 的模型代理转发上游与 Agent HTTP tunnel 空闲超时由 120 秒提升到 600 秒，避免模型长时间思考期间没有 ACP 事件时提前断开模型或 prompt 流。
+
+### Tests
+
+- `packages/model-proxy/tests/proxy.spec.ts` 新增首包超时、按 chunk 重置流式空闲超时、空闲超时断流回归测试。
+- `apps/control-plane/tests/command-service.spec.ts` 新增模型代理超时默认值与环境变量覆盖断言。
+
+### Compatibility
+
+- 不修改 SQLite schema、Gateway API、Companion API 或 Agent Runtime Protocol。
+- 首包与流式空闲窗口互相独立：非流式请求仍受首包 600 秒约束；流式请求在持续有数据时不再受总时长限制。
+- 若需要超过 10 分钟的静默模型思考，还需同步调大 `SHE_TASK_NO_EVENT_TIMEOUT_MS`（默认 600000）；sidecar 与 Agent tunnel 当前固定为 600 秒。
+- 当前 dev 版本：Companion `0.8.74-dev.1` / Core `0.4.71-dev.1`。
+
 ## 0.8.73-dev.1 (2026-12-27)
 
 **Codex slash 模型发现修复与 dsh ACP 模型路由默认值修复**
