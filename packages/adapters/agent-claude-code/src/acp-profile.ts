@@ -1,7 +1,7 @@
 /** Claude Code ACP harness profile (Claude Agent SDK adapter differences only). */
 
 import {
-  parseAcpModelValue,
+  parseAcpPlainModelValue,
   type AcpHarnessProfile,
   type AcpModelValueParser,
 } from '@she/agent-runtime'
@@ -14,7 +14,7 @@ import {
  */
 const parseClaudeCodeModelValue: AcpModelValueParser = (value, group) => {
   if (value.trim().toLowerCase() === 'default') return undefined
-  return parseAcpModelValue(value, group)
+  return parseAcpPlainModelValue(value, group)
 }
 
 export const CLAUDE_CODE_ACP_PROFILE: AcpHarnessProfile = {

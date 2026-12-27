@@ -10,6 +10,22 @@ interface DshPatchMerge {
   readonly text: string
   readonly addedDefaultModel: boolean
   readonly preservedDefaultModel?: string
+  /** User-owned ACP plugin default preserved in the acp profile patch. */
+  readonly preservedAcpDefaultModel?: string
+}
+
+interface DshPatchMergeOptions {
+  /**
+   * The ACP profile's `acp` plugin config carries its own provider/model
+   * defaults, which take precedence over `agent-default-model` for
+   * `session/new`. Patch that row too so sessions created without an explicit
+   * SHE model never fall back to the sandbox-native DeepSeek provider.
+   */
+  readonly manageAcpDefaults?: boolean
+}
+
+function isManagedDshProvider(value: unknown): value is string {
+  return typeof value === 'string' && (value === 'she-proxy' || value.startsWith('she-proxy-'))
 }
 
 function dshProvider(endpoint: string, models: readonly string[], metadata?: readonly { readonly id: string; readonly name?: string; readonly efforts?: readonly string[] }[]): JsonRecord {
@@ -49,12 +65,18 @@ function dshProvider(endpoint: string, models: readonly string[], metadata?: rea
  *
  * - `llm-pi-ai.config.providers.she-proxy`;
  * - a missing `agent-default-model` entry, or an existing entry that already
- *   selects `she-proxy`.
+ *   selects `she-proxy`;
+ * - for the ACP profile only, the `acp` plugin's own provider/model defaults
+ *   (which override `agent-default-model` during `session/new`).
  *
  * Every other plugin, provider, field and YAML comment is preserved. Malformed
  * YAML or unexpected structures are left untouched and reported as preserved.
  */
-function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[]): DshPatchMerge {
+function mergeDshPatch(
+  source: string,
+  routes: readonly ResolvedAgentModelRoute[],
+  options: DshPatchMergeOptions = {},
+): DshPatchMerge {
   // yaml's parsed-node generics are intentionally broader than the narrow
   // subset we manipulate; keep the AST dynamic and verify the serialized
   // output below.
@@ -127,8 +149,8 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
     const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
     const modelValue: unknown = isMap(config) ? config.get('model') : undefined
     const first = routes[0]!
-    const managed = typeof providerValue === 'string' && (providerValue === 'she-proxy' || providerValue.startsWith('she-proxy-'))
-    if (typeof providerValue === 'string' && !managed) {
+    const managed = isManagedDshProvider(providerValue)
+    if (typeof providerValue === 'string' && providerValue.trim() !== '' && !managed) {
       preservedDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
     } else if (managed && (providerValue !== first.providerKey || modelValue !== first.models[0])) {
       doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
@@ -138,6 +160,38 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
       doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
     }
   }
+
+  let preservedAcpDefaultModel: string | undefined
+  if (options.manageAcpDefaults === true) {
+    const acpIndexes = findEntries('acp')
+    if (acpIndexes.length > 1) throw new Error('dsh patch contains duplicate acp entries')
+    const acpIndex = acpIndexes[0]
+    const first = routes[0]!
+    if (acpIndex === undefined) {
+      root.add(doc.createNode({
+        id: 'acp',
+        config: { provider: first.providerKey, model: first.models[0]! },
+      }))
+    } else {
+      const entry = entries[acpIndex]
+      if (!isMap(entry)) throw new Error('dsh acp entry must be a YAML mapping')
+      const config = entry.get('config', true)
+      if (config !== null && config !== undefined && !isMap(config)) {
+        throw new Error('dsh acp.config must be a YAML mapping')
+      }
+      const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
+      const modelValue: unknown = isMap(config) ? config.get('model') : undefined
+      if (typeof providerValue === 'string' && providerValue.trim() !== '' && !isManagedDshProvider(providerValue)) {
+        preservedAcpDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
+      } else if (isMap(config)) {
+        doc.setIn([acpIndex, 'config', 'provider'], first.providerKey)
+        doc.setIn([acpIndex, 'config', 'model'], first.models[0])
+      } else {
+        entry.set('config', doc.createNode({ provider: first.providerKey, model: first.models[0]! }))
+      }
+    }
+  }
+
   const text = doc.toString()
   const verification = parseDocument(text)
   if (verification.errors.length > 0) throw new Error('generated dsh patch failed YAML verification')
@@ -145,6 +199,7 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
     text,
     addedDefaultModel,
     ...(preservedDefaultModel === undefined ? {} : { preservedDefaultModel }),
+    ...(preservedAcpDefaultModel === undefined ? {} : { preservedAcpDefaultModel }),
   }
 }
 
@@ -176,9 +231,9 @@ export function cleanupDshPatchText(source: string): string {
         if (changed && providers.items.length === 0) config.delete('providers')
       }
     }
-    if (id === 'agent-default-model' && isMap(config)) {
+    if ((id === 'agent-default-model' || id === 'acp') && isMap(config)) {
       const provider = config.get('provider')
-      if (typeof provider === 'string' && (provider === 'she-proxy' || provider.startsWith('she-proxy-'))) {
+      if (isManagedDshProvider(provider)) {
         config.delete('provider')
         config.delete('model')
         changed = true
@@ -219,7 +274,9 @@ export async function configureDsh(context: ModelProxyWriterContext): Promise<Sa
     }
   }
   try {
-    const merged = current.map(item => mergeDshPatch(item.text ?? '', context.routes))
+    const merged = current.map((item, index) => mergeDshPatch(item.text ?? '', context.routes, {
+      manageAcpDefaults: profiles[index] === 'acp',
+    }))
     for (const [index, item] of merged.entries()) {
       const header = current[index]!.exists
         ? ''
@@ -227,13 +284,18 @@ export async function configureDsh(context: ModelProxyWriterContext): Promise<Sa
       await writeConfigText(paths[index]!, `${header}${item.text}`)
     }
     const preservedDefault = merged.find(item => item.preservedDefaultModel !== undefined)?.preservedDefaultModel
+    const preservedAcpDefault = merged.find(item => item.preservedAcpDefaultModel !== undefined)?.preservedAcpDefaultModel
+    const notes = [
+      ...(preservedDefault === undefined ? [] : [`existing default model ${preservedDefault} preserved`]),
+      ...(preservedAcpDefault === undefined ? [] : [`existing ACP default model ${preservedAcpDefault} preserved`]),
+    ]
     return {
       status: current.some(item => item.exists) ? 'merged' : 'configured',
       agentKind: 'dsh',
       path: paths[0]!,
-      detail: preservedDefault === undefined
+      detail: notes.length === 0
         ? `managed llm-pi-ai provider she-proxy and default model are configured for profiles: ${profiles.join(', ')}`
-        : `managed llm-pi-ai provider she-proxy was merged for profiles: ${profiles.join(', ')}; existing default model ${preservedDefault} preserved`,
+        : `managed llm-pi-ai provider she-proxy was merged for profiles: ${profiles.join(', ')}; ${notes.join('; ')}`,
     }
   } catch (error) {
     return {

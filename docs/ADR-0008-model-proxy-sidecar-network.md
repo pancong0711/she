@@ -118,7 +118,7 @@ control-plane 与 broker 必须使用相同的 `SHE_MODEL_PROXY_SOCKET`。
 自动 provisioned sandbox 会收到：
 
 ```text
-SHE_MODEL_PROXY_BASE_URL=http://she-<name>-model-proxy:8080/v1
+SHE_MODEL_PROXY_BASE_URL=http://she-<name>-model-proxy:8080/__she/routes/<route-id><upstream-path>
 SHE_MODEL_PROXY_API_KEY=she-sidecar-managed
 SHE_MODEL_PROXY_PROVIDER=<provider>
 SHE_MODEL_PROXY_CREDENTIAL_ID=<credential-id>

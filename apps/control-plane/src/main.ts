@@ -1131,6 +1131,7 @@ async function main(): Promise<void> {
             ...(resolved.workspacePath === undefined ? {} : { workspacePath: resolved.workspacePath }),
             ...(resolved.sandboxName === undefined ? {} : { sandboxName: resolved.sandboxName }),
             ...(resolved.agentPreset === undefined ? {} : { agentPreset: resolved.agentPreset }),
+            ...(resolved.model === undefined ? {} : { model: resolved.model }),
           }
         },
         runAgentTurn: async (agentId, fn, sessionId, context) => await agentTurnCoordinator.run(

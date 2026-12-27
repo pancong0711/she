@@ -664,11 +664,11 @@ describe('sandbox broker service', () => {
       routes: { default: 'she-cap-opaque-secret' },
     })
     expect(docker.containers.get('she-sbx-auto-proxy')?.environment).toMatchObject({
-      SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/__she/routes/default/v1',
       SHE_MODEL_PROXY_API_KEY: 'she-sidecar-managed',
-      OPENAI_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      OPENAI_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/__she/routes/default/v1',
       OPENAI_API_KEY: 'she-sidecar-managed',
-      DEEPSEEK_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      DEEPSEEK_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/__she/routes/default/v1',
       DEEPSEEK_API_KEY: 'she-sidecar-managed',
       SHE_MODEL_PROXY_PROVIDER: 'openai',
       SHE_MODEL_PROXY_CREDENTIAL_ID: 'openai-main',
@@ -1099,7 +1099,7 @@ describe('sandbox broker service', () => {
       networkName: 'she-sbx-convert',
       homePath: join(dir, 'sandboxes', 'sbx-convert', 'home'),
       environment: {
-        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-convert-model-proxy:8080/v1',
+        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-convert-model-proxy:8080/__she/routes/default/v1',
         SHE_MODEL_PROXY_PROVIDER: 'deepseek',
         SHE_MODEL_PROXY_CREDENTIAL_ID: 'deepseek-main',
       },
@@ -2639,7 +2639,7 @@ describe('sandbox broker service', () => {
       networkMode: 'model-proxy',
       networkName: 'she-sbx-network-cycle',
       environment: {
-        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-network-cycle-model-proxy:8080/v1',
+        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-network-cycle-model-proxy:8080/__she/routes/default/v1',
         SHE_MODEL_PROXY_PROVIDER: 'openai',
       },
     })

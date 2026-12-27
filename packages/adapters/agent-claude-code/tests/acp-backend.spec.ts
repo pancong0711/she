@@ -27,6 +27,29 @@ const CLAUDE_CONFIG_OPTIONS = [
   },
 ]
 
+describe('Claude Code ACP bare model ids', () => {
+  it('preserves slash-containing model ids while hiding the synthetic default row', async () => {
+    const configOptions = [{
+      type: 'select',
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: 'MiniMax/minimax-m4',
+      options: [
+        { value: 'default', name: 'Default (recommended)' },
+        { value: 'MiniMax/minimax-m4', name: 'MiniMax M4' },
+      ],
+    }]
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'claude-slash', configOptions })
+    const backend = new ClaudeCodeAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+
+    await expect(backend.listModels()).resolves.toEqual([
+      { providerId: 'acp', modelId: 'MiniMax/minimax-m4', name: 'MiniMax M4', variants: [] },
+    ])
+    await backend.close()
+  })
+})
+
 describe('Claude Code ACP runtime backend', () => {
   it('lists concrete availableModels while hiding ACP default, then selects a route model on create', async () => {
     const child = new FakeAcpProcess({ sessionIdPrefix: 'claude-session', configOptions: CLAUDE_CONFIG_OPTIONS })

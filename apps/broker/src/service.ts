@@ -1869,7 +1869,17 @@ export class SandboxBrokerService implements SandboxProvider {
             const firstRoute = modelProxyRoutesOf(spec.modelProxy)[0]
             return {
               environment: modelProxyEnvironment({
-                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+                // The sidecar only accepts route-prefixed paths once a routes
+                // file is mounted. Keep the generic env fallback usable by
+                // pointing it at the first route instead of the sidecar root.
+                endpoint: firstRoute === undefined
+                  ? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl)
+                  : modelProxyRouteEndpoint(
+                      name,
+                      firstRoute.id,
+                      this.options.modelProxy?.sidecarPort,
+                      firstRoute.upstreamBaseUrl,
+                    ),
                 ...(firstRoute?.provider === undefined && spec.modelProxy?.provider === undefined
                   ? {}
                   : { provider: firstRoute?.provider ?? spec.modelProxy!.provider }),

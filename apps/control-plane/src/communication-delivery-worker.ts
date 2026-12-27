@@ -11,7 +11,7 @@ import type {
   IdGenerator,
 } from '@she/core'
 import { communicationBatchable, communicationReplyExpected, communicationWake } from '@she/core'
-import type { AgentEventEnvelope, CommunicationDeliveryStatusView } from '@she/protocol'
+import type { AgentEventEnvelope, AgentModelRef, CommunicationDeliveryStatusView } from '@she/protocol'
 import { CommunicationService } from './communication-service.js'
 
 export interface CommunicationDeliveryResolvedAgent {
@@ -19,6 +19,8 @@ export interface CommunicationDeliveryResolvedAgent {
   readonly workspacePath?: string
   readonly sandboxName?: string
   readonly agentPreset?: string
+  /** Resolved per-Agent model override, applied when creating or prompting sessions. */
+  readonly model?: AgentModelRef
 }
 
 export interface CommunicationDeliveryWorkerOptions {
@@ -675,6 +677,7 @@ export class CommunicationDeliveryWorker {
           },
           ...(runtime.agentPreset === undefined || runtime.agentPreset === '' ? {} : { agentPreset: runtime.agentPreset }),
           ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
+          ...(runtime.model === undefined ? {} : { model: runtime.model }),
           metadata: {
             agentSessionId: session.id,
             mailboxMessageId: first.id,
@@ -693,6 +696,7 @@ export class CommunicationDeliveryWorker {
           },
           ...(runtime.agentPreset === undefined || runtime.agentPreset === '' ? {} : { agentPreset: runtime.agentPreset }),
           ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
+          ...(runtime.model === undefined ? {} : { model: runtime.model }),
           metadata: { agentSessionId: session.id },
         })
         runtimeSessionId = created.sessionId
@@ -740,6 +744,7 @@ export class CommunicationDeliveryWorker {
         idempotencyKey: claimed.length === 1 && pendingPassive.length === 0
           ? first.idempotencyKey
           : `mailbox-batch:${first.id}:${claimed[claimed.length - 1]?.id ?? first.id}:${String(promptMessages.length)}`,
+        ...(runtime.model === undefined ? {} : { model: runtime.model }),
         signal: promptSignal,
         metadata: {
           source: 'mailbox',

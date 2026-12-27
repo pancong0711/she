@@ -103,6 +103,20 @@ export function parseAcpModelValue(value: string, group?: string): AcpParsedMode
   }
 }
 
+/**
+ * Parse a harness value that is a bare model id without a provider prefix.
+ *
+ * Codex and Claude Code ACP expose the provider's `model.id` directly. Hosted
+ * gateways commonly use ids such as `MiniMax/minimax-m4`, so splitting on the
+ * first slash would silently truncate the model id before SHE reconciles it
+ * against the Provider Route catalog.
+ */
+export function parseAcpPlainModelValue(value: string, group?: string): AcpParsedModel | undefined {
+  const trimmed = value.trim()
+  if (trimmed === '') return undefined
+  return { providerId: group ?? 'acp', modelId: trimmed }
+}
+
 /** Extract choices from an ACP `configOptions` model select. */
 export function acpModelChoicesFromConfigOptions(
   configOptions: readonly unknown[],

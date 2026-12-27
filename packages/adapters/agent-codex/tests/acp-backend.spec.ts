@@ -42,6 +42,47 @@ const CODEX_CONFIG_OPTIONS = [
   },
 ]
 
+describe('OpenAI Codex ACP bare model ids', () => {
+  it('keeps slash-containing model ids intact and selects them by raw value', async () => {
+    const configOptions = [{
+      type: 'select',
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: 'MiniMax/minimax-m4',
+      options: [
+        { value: 'qwen4-max', name: 'Qwen4 Max', description: null },
+        { value: 'MiniMax/minimax-m4', name: 'MiniMax M4', description: null },
+        { value: 'vendor/model#tag', name: 'Tagged', description: null },
+      ],
+    }]
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'codex-slash', configOptions })
+    const backend = new CodexAcpBackend({
+      spawnImpl: fakeAcpSpawn(child),
+      defaultWorkspacePath: '/workspace',
+    })
+
+    await expect(backend.listModels()).resolves.toEqual([
+      { providerId: 'acp', modelId: 'qwen4-max', name: 'Qwen4 Max', variants: [] },
+      { providerId: 'acp', modelId: 'MiniMax/minimax-m4', name: 'MiniMax M4', variants: [] },
+      { providerId: 'acp', modelId: 'vendor/model#tag', name: 'Tagged', variants: [] },
+    ])
+    const session = await backend.createSession({
+      sessionKey: 'topic-slash',
+      workspace: { key: 'workspace', path: '/workspace' },
+      // Control-plane reconciliation normalizes a single managed route to
+      // she-proxy while preserving the full upstream model id.
+      model: { providerId: 'she-proxy', modelId: 'MiniMax/minimax-m4' },
+    })
+    expect(child.received.find(item => item.method === 'session/set_config_option')?.params).toMatchObject({
+      sessionId: session.sessionId,
+      configId: 'model',
+      value: 'MiniMax/minimax-m4',
+    })
+    await backend.close()
+  })
+})
+
 describe('OpenAI Codex ACP runtime backend', () => {
   it('uses the pinned Codex ACP contract: configOptions models, resume/close and Team MCP injection', async () => {
     const child = new FakeAcpProcess({ sessionIdPrefix: 'codex-session', configOptions: CODEX_CONFIG_OPTIONS })

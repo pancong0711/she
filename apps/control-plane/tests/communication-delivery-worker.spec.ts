@@ -12,6 +12,8 @@ import type { CommunicationMessage } from '@she/core'
 import { CommunicationService } from '../src/communication-service.js'
 import { CommunicationDeliveryWorker } from '../src/communication-delivery-worker.js'
 
+const FORWARDED_MODEL = { providerId: 'she-proxy', modelId: 'MiniMax/minimax-m4', routeId: 'aliyun-main' } as const
+
 class FakeAgent implements AgentAdapter {
   readonly descriptor = {
     adapterId: 'fake',
@@ -127,7 +129,7 @@ describe('CommunicationDeliveryWorker', () => {
     const lockedSessionIds: Array<string | undefined> = []
     const worker = new CommunicationDeliveryWorker({
       communications, sessions, service, events, ids, clock,
-      resolveAgent: async () => ({ agent }),
+      resolveAgent: async () => ({ agent, model: FORWARDED_MODEL }),
       runAgentTurn: async (_agentId, fn, sessionId) => {
         lockedSessionIds.push(sessionId)
         await fn()
@@ -144,6 +146,7 @@ describe('CommunicationDeliveryWorker', () => {
       expect(agent.resumed).toEqual(['external-1'])
       expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: ['team_context', 'task_publish_artifact'] }])
       expect(lockedSessionIds).toEqual(['she-session-1'])
+      expect(agent.prompts[0]?.model).toEqual(FORWARDED_MODEL)
       expect(agent.prompts[0]?.text).toContain('[SHE mailbox delivery]')
       expect(agent.prompts[0]?.text).toContain('worker finished the task')
       expect((await sessions.get('she-session-1'))?.state).toBe('idle')
@@ -180,7 +183,7 @@ describe('CommunicationDeliveryWorker', () => {
     }))
     const worker = new CommunicationDeliveryWorker({
       communications, sessions, service, events, ids, clock,
-      resolveAgent: async () => ({ agent }),
+      resolveAgent: async () => ({ agent, model: FORWARDED_MODEL }),
       runAgentTurn: async (_agentId, fn) => await fn(),
       freshSessionForMessage: item => item.kind === 'task.report',
       pollIntervalMs: 10,
@@ -195,8 +198,10 @@ describe('CommunicationDeliveryWorker', () => {
       expect(agent.created).toHaveLength(1)
       expect(agent.created[0]).toMatchObject({
         sessionKey: 'she-session-1:mailbox:comm-fresh',
+        model: FORWARDED_MODEL,
         metadata: { agentSessionId: 'she-session-1', mailboxMessageId: 'comm-fresh', mailboxMode: 'fresh' },
       })
+      expect(agent.prompts[0]?.model).toEqual(FORWARDED_MODEL)
       expect(agent.prompts[0]?.text).toContain('[task task-1 · 标题]')
       expect(agent.prompts[0]?.text).toContain('result.md')
       const emittedTexts = (await events.readAfter(null)).events

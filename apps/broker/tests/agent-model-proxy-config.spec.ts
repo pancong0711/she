@@ -273,6 +273,7 @@ describe('agent model proxy config writers', () => {
     expect(parsed.find(entry => entry.id === 'agent-default-model').config).toEqual({
       provider: 'she-proxy', model: 'deepseek-test',
     })
+    expect(parsed.find(entry => entry.id === 'acp')).toBeUndefined()
     expect(text).not.toContain('sk-')
     expect(text).not.toContain('she-cap-')
     const webPath = join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml')
@@ -281,6 +282,67 @@ describe('agent model proxy config writers', () => {
     const acpText = await readFile(acpPath, 'utf8')
     expect(acpText).toContain('provider: she-proxy')
     expect(acpText).toContain('http://she-sbx-model-proxy:8080/v1')
+    const acpParsed = parseYaml(acpText) as any[]
+    expect(acpParsed.find(entry => entry.id === 'acp')?.config).toEqual({
+      provider: 'she-proxy', model: 'deepseek-test',
+    })
+    expect(acpParsed.find(entry => entry.id === 'agent-default-model')?.config).toEqual({
+      provider: 'she-proxy', model: 'deepseek-test',
+    })
+  })
+
+  it('updates the dsh acp plugin default while preserving user ACP settings and non-SHE defaults', async () => {
+    const root = await home()
+    const acpPath = join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
+    await mkdir(dirname(acpPath), { recursive: true })
+    await writeFile(acpPath, `# user acp settings
+- id: acp
+  config:
+    sessionListPageSize: 25
+    provider: she-proxy
+    model: old-model
+- id: custom-entry
+  config:
+    enabled: true
+`, { mode: 0o600 })
+
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://she-sbx-model-proxy:8080/__she/routes/aliyun-main/compatible-mode/v1',
+      allowedModels: ['MiniMax/minimax-m4'],
+    })
+    expect(result.status).toBe('merged')
+    const updatedText = await readFile(acpPath, 'utf8')
+    expect(updatedText).toContain('# user acp settings')
+    const updated = parseYaml(updatedText) as any[]
+    expect(updated.find(entry => entry.id === 'acp')?.config).toEqual({
+      sessionListPageSize: 25,
+      provider: 'she-proxy',
+      model: 'MiniMax/minimax-m4',
+    })
+    expect(updated.some(entry => entry.id === 'custom-entry')).toBe(true)
+
+    // A user-owned ACP default provider is preserved rather than replaced.
+    await writeFile(acpPath, `- id: acp
+  config:
+    provider: my-gateway
+    model: my-model
+`, { mode: 0o600 })
+    const preserved = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://proxy/v2',
+      allowedModels: ['deepseek-test'],
+    })
+    expect(preserved).toMatchObject({
+      status: 'merged',
+      detail: expect.stringContaining('existing ACP default model my-gateway/my-model preserved'),
+    })
+    const preservedParsed = parseYaml(await readFile(acpPath, 'utf8')) as any[]
+    expect(preservedParsed.find(entry => entry.id === 'acp')?.config).toEqual({
+      provider: 'my-gateway', model: 'my-model',
+    })
   })
 
   it('merges dsh providers without replacing user providers, comments or an existing default model', async () => {
@@ -1192,6 +1254,17 @@ env_key = "OPENAI_API_KEY"
     await cleanupAgentForModelProxy({ homeRoot: dshRoot, agentKind: 'dsh', modelProxy: proxy })
     expect(parseYaml(await readFile(dshHeadlessPath, 'utf8'))).toEqual(parseYaml(dshUserPatch))
     await expect(readFile(dshAcpPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // A managed acp plugin default is pruned while unrelated ACP settings stay.
+    const dshAcpUserRoot = await home()
+    const dshAcpUserPath = join(dshAcpUserRoot, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
+    await mkdir(dirname(dshAcpUserPath), { recursive: true })
+    await writeFile(dshAcpUserPath, '- id: acp\n  config:\n    sessionListPageSize: 25\n    provider: she-proxy\n    model: old-model\n', 'utf8')
+    await configureAgentForModelProxy({ homeRoot: dshAcpUserRoot, agentKind: 'dsh', ...routeInput })
+    await cleanupAgentForModelProxy({ homeRoot: dshAcpUserRoot, agentKind: 'dsh', modelProxy: proxy })
+    expect(parseYaml(await readFile(dshAcpUserPath, 'utf8'))).toEqual([
+      { id: 'acp', config: { sessionListPageSize: 25 } },
+    ])
 
     // MCode YAML: the generated empty custom_provider mapping is removed and
     // the remaining user field is restored.
