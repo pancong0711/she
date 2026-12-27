@@ -1,3 +1,26 @@
+## 0.8.75-dev.1 (2026-12-27)
+
+**Sandbox Agent 注入 Prompt 精简与委派边界纠正**
+
+### Changed
+
+- Coordinator task Team context 顶部加入委派边界：问候、状态/连通性检查、模糊 `test` 与 `test this change` 直接处理；仅用户明确要求对指定 Worker/Team 运行测试，或交付物确需独立执行时才委派；禁止因请求短或模糊向全部 Worker fanout。
+- Worker task/mailbox context 移除 Coordinator 专用的 `team_delegate_task` 指引；Coordinator 与 Worker 的 mailbox 工具提示按角色分别生成。
+- 压缩重复注入：Coordinator 成员目录移除逐成员 shared 路径，只保留身份、角色与启用状态，详细状态按需调用 `team_list_members`；文件投递 context 仅保留 `/outbox` + `task_publish_artifact`，不再重复 Team 交接与消息卫生规则。
+- 统一 Team MCP 工具描述来源：`team_delegate_task` / `team_send_message` / `team_context` 使用共享常量，删除无条件“standard first-activation”与“先调用委派”表述；Qoder 与 canonical 描述同步。
+
+### Tests
+
+- 新增 prompt 顺序、角色隔离、去重与长度预算回归测试；
+- 新增 canonical 与 Qoder 工具描述一致性断言；
+- 新增 `TaskRunner` 对 `ping` / `测试` / `测试一下这个改动` 原文透传、不自动创建子任务的不变量测试。
+
+### Compatibility
+
+- 不修改 Team MCP input schema、控制面 API、SQLite schema 或工具权限。
+- 未引入关键词硬拦截；fanout/depth 权限上限保持原状。
+- 当前 dev 版本：Companion `0.8.75-dev.1` / Core `0.4.72-dev.1`。
+
 ## 0.8.74-dev.1 (2026-12-27)
 
 **Model proxy 长思考超时拆分：首包与流式空闲独立窗口**
