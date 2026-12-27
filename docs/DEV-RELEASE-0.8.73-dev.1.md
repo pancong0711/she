@@ -4,7 +4,7 @@
 > Companion: `0.8.73-dev.1`
 > Core: `0.4.70-dev.1`
 > 主题：Codex slash 模型发现修复与 dsh ACP 模型路由默认值修复
-> 状态：待发布。
+> 状态：已发布并完成 Pages/Release 产物复核；GitHub Release `dev` 资产 digest、Pages dev 通道与产物 SHA-256/bytes 一致，CI / Pages / Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -51,8 +51,8 @@ git diff --check                         ✓
 bash scripts/build-dev-release.sh artifacts/dev  ✓
 core bundle smoke                        ✓ 0.4.70-dev.1 (control=ok, broker=ok)
 verify-companion-bundle                  ✓ 0.8.73-dev.1
-runtime image manifest                   ✓ __RUNTIME_SUMMARY__
-release hygiene (tracked + generated)    ✓ __HYGIENE_SUMMARY__
+runtime image manifest                   ✓ 10/10 present
+release hygiene (tracked + generated)    ✓ 1592 files scanned
 ```
 
 真实运行时抽查：
@@ -67,29 +67,29 @@ dsh route request                        ✓ POST /__she/routes/aliyun-main/comp
 ## 产物校验值
 
 ```text
-sha256 core:      __CORE_SHA__
-bytes core:       __CORE_BYTES__
+sha256 core:      93a652baee19e9e6f336ce5975df60f049301d130cd6f98ce3b373ae819f45ea
+bytes core:       551852
 
-sha256 companion: __COMPANION_SHA__
-bytes companion:  __COMPANION_BYTES__
+sha256 companion: 98f9a57aa982ab792a231e3a4a7d097583d428a4850d2088ce6031bcda720e2c
+bytes companion:  3632994
 
-sha256 launcher:  __LAUNCHER_SHA__
-bytes launcher:   __LAUNCHER_BYTES__
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
 
-sha256 companion manifest: __COMPANION_MANIFEST_SHA__
-bytes companion manifest:  __COMPANION_MANIFEST_BYTES__
+sha256 companion manifest: 23b70bb6e7f2c81220e13b42a50ea647e03fc2212a755d1bb5308abb378ad6d1
+bytes companion manifest:  1201
 
-sha256 core manifest:      __CORE_MANIFEST_SHA__
-bytes core manifest:       __CORE_MANIFEST_BYTES__
+sha256 core manifest:      689ac0d1d95814367b7886d5cddf3a76095b1d1017921cfd2dadfce7d0755de8
+bytes core manifest:       773
 
-sha256 runtime images:     __RUNTIME_MANIFEST_SHA__
-bytes runtime images:      __RUNTIME_MANIFEST_BYTES__
+sha256 runtime images:     f74d756d28280775f2b7a7cfdcdd16c5186c7fdd435931575223b748440b20d0
+bytes runtime images:      9115
 
-sha256 install-companion.sh:   __INSTALL_SH_SHA__
-sha256 install-companion.ps1:  __INSTALL_PS1_SHA__
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
 
-buildId:           __BUILD_ID__
-source commit:     __SOURCE_COMMIT__
+buildId:           20261227172052
+source commit:     3ad8216f46f7744efde378dbcebdd12f1f02cf54
 ```
 
 ## 安装与更新
@@ -116,7 +116,13 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待发布后复核。
+- 本地构建与门禁通过：`pnpm release:check-versions`、`pnpm security:check`（1451 tracked files）、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（254 files / 1565 tests）、`pnpm pwa:build`、`build-dev-release.sh`、core bundle smoke、companion bundle verify、runtime image manifest（10/10 present）与 release hygiene（1592 files，含生成产物）均通过；
+- 真实运行时抽查通过：`codex-acp` sidecar `/v1/models` 返回 `acp/MiniMax/minimax-m4`，`AgentRuntimeManager.diagnostics()` 对账后输出 `she-proxy/qwen4-max` 与 `she-proxy/MiniMax/minimax-m4`；真实 dsh 0.3.0 ACP 使用新 writer patch 后默认模型为 `she-proxy/qwen4-max`，请求发往 `/__she/routes/aliyun-main/compatible-mode/v1/chat/completions` 并完成；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.73-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.73-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.70-dev.1` / `0.8.73-dev.1`（buildId `20261227172052`，source commit `3ad8216f`），在线 core/companion bundle 与 launcher 的 SHA-256/bytes 和下方校验值一致；
+- GitHub Actions：发布 manifests 提交 `827c91c5` 的 CI run `52087970612`、Pages run `52087970663`、Platform Smoke run `52087970756` 均 success；CI 的 Node 24 job 首轮 PWA layout smoke 出现已知 headless Chrome `ECONNREFUSED 127.0.0.1` 抖动，重跑失败 job 后通过；
+- 发布产物由 `3ad8216f` 构建；后续 `827c91c5` 仅更新 dev 通道 manifest 的 buildId/commit/产物摘要，不改变 bundle 内容；
+- 发布前去敏检查通过：tracked + generated release hygiene（1592 files）通过，提交 diff、发布说明与解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
 
