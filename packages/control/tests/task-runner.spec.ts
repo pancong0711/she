@@ -529,6 +529,23 @@ describe('TaskRunner', () => {
     expect(userMessage?.event.payload).toMatchObject({ text: 'who is in my team?' })
   })
 
+  it('forwards short test and ping requests verbatim without auto-delegating', async () => {
+    for (const request of ['ping', '测试', '测试一下这个改动']) {
+      const { service, runner, agent, events, tasks } = createHarness('success')
+      const submitted = await service.submit({
+        topicId: 'topic-1', workspaceId: 'workspace-1',
+        request,
+      })
+      const result = await runner.runNext({ ownerId: 'worker-1' })
+      expect(result?.finalStatus).toBe('succeeded')
+      expect(agent.prompts).toEqual([request])
+      const page = await events.readAfter(null)
+      const userMessage = page.events.find(item => item.event.type === 'task.user_message')
+      expect(userMessage?.event.payload).toMatchObject({ text: request })
+      expect((await tasks.listAll()).map(task => task.id)).toEqual([submitted.task.id])
+    }
+  })
+
   it('forwards the resolved agentPreset only when creating a runtime session', async () => {
     const clock = new FixedClock(1_000)
     const ids = new SequentialIdGenerator()

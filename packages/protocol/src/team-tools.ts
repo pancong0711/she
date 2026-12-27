@@ -10,6 +10,23 @@ import type {
 import type { GatewayTaskSnapshot } from './gateway.js'
 import type { GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from './backup.js'
 
+/**
+ * Shared delegation policy for Coordinator task prompts and the model-facing
+ * team_delegate_task description. Kept in one place so prompt and tool copy
+ * cannot drift.
+ */
+export const TEAM_DELEGATION_BOUNDARY =
+  'Delegation is for work that needs another Agent\'s independent execution. Handle greetings, status questions, connectivity checks (e.g. "ping", "is worker-a online"), and other work you can complete directly without delegating. Do not interpret a vague "test" as Worker/Team testing; "test this change" means run the project tests yourself. Delegate only when the user explicitly asks to run a test on named Workers/the Team, or when the deliverable genuinely requires delegated execution. For explicit Worker tests, use only the named Worker(s), one bounded task each; never fan out to every available Worker because the request is short or ambiguous.'
+
+export const TEAM_CONTEXT_DESCRIPTION =
+  'Return the current agent TeamGroup memberships and allowed team actions. Use team_list_members when the full member list/status is needed; full member lists are not injected into every mailbox turn.'
+
+export const TEAM_SEND_MESSAGE_DESCRIPTION =
+  'Send a short coordination pointer to an EXISTING active Team session (taskId, title, status, /shared/... paths); never paste file contents, logs, or base64. Use for missing files, decisions, or actionable pointers; final results return automatically as task.report. team_send_message reaches active sessions only; use team_delegate_task only for genuinely delegated new work, and never broadcast all Workers for short/ambiguous requests. notice defaults wake=false; unsendable recipients are skipped.'
+
+export const TEAM_DELEGATE_TASK_DESCRIPTION =
+  'Delegate one bounded child task to a Worker only when the user explicitly asks to run a test on named Workers/the Team, or the deliverable genuinely requires independent Worker execution. Do not use for greetings, status/connectivity checks, vague "test"/"ping" requests, or direct work; never fan out to every Worker: use only the Worker(s) the user named, one task each. Creates a child task + Team session. Write brief.md/inputs in your shared folder and pass title + briefPath/inputPaths; omit resultPath (SHE generates it; never reuse your own task id as the Worker folder). Path pointers only: never paste history, file contents, logs, or base64. Do not ask Workers to write execution_log.md or tool_call_details.md; SHE records tool activity by toolCallId.'
+
 /** Canonical host-mediated SHE Team MCP tool names. */
 export const SHE_TEAM_TOOL_NAMES = [
   'team_context',

@@ -259,10 +259,12 @@ describe('Qoder bridge', () => {
 
   it('defines the SHE Team MCP tools with host-mediated execution', async () => {
     const definitions: Array<{ name: string; handler: (input: Record<string, unknown>) => Promise<unknown> }> = []
+    const descriptions = new Map<string, string>()
     const schemas = new Map<string, Record<string, unknown>>()
     const sdk = {
       query: () => { throw new Error('not used') },
-      tool: (name: string, _description: string, schema: Record<string, unknown>, handler: (input: Record<string, unknown>) => Promise<unknown>) => {
+      tool: (name: string, description: string, schema: Record<string, unknown>, handler: (input: Record<string, unknown>) => Promise<unknown>) => {
+        descriptions.set(name, description)
         schemas.set(name, schema)
         const definition = { name, handler }
         definitions.push(definition)
@@ -302,6 +304,12 @@ describe('Qoder bridge', () => {
       includeActivity: expect.anything(),
       activityLimit: expect.anything(),
     })
+    expect(descriptions.get('team_delegate_task')).toContain('only when the user explicitly asks')
+    expect(descriptions.get('team_delegate_task')).toContain('never fan out to every Worker')
+    expect(descriptions.get('team_delegate_task')).not.toContain('standard first-activation path')
+    expect(descriptions.get('team_send_message')).toContain('only for genuinely delegated new work')
+    expect(descriptions.get('team_send_message')).not.toContain('To activate a Worker for new work')
+    expect(descriptions.get('team_context')).toContain('team_list_members')
     const send = definitions.find(item => item.name === 'team_send_message')
     expect(send).toBeDefined()
     const result = await send!.handler({

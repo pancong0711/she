@@ -1,6 +1,13 @@
 /** Canonical tool declarations for host-mediated Flat Team/A2A MCP endpoints. */
 
-import { SHE_COORDINATOR_TEAM_TOOL_NAMES, SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
+import {
+  SHE_COORDINATOR_TEAM_TOOL_NAMES,
+  SHE_TEAM_TOOL_NAMES,
+  TEAM_CONTEXT_DESCRIPTION,
+  TEAM_DELEGATE_TASK_DESCRIPTION,
+  TEAM_SEND_MESSAGE_DESCRIPTION,
+  type TeamToolName,
+} from '@she/protocol'
 
 export { SHE_TEAM_TOOL_NAMES }
 export type SheTeamToolName = TeamToolName
@@ -34,7 +41,7 @@ const coordinationKind = { type: 'string', enum: ['coordination.request', 'coord
 export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   {
     name: 'team_context',
-    description: 'Return the current agent TeamGroup memberships and allowed team actions. Full member lists are not injected into every mailbox turn.',
+    description: TEAM_CONTEXT_DESCRIPTION,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -44,7 +51,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_send_message',
-    description: 'Send a short coordination pointer to an EXISTING active Team session. Use it for taskId, title, status and /shared/... paths (workspace-scoped tasks use /shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/...); put details in brief.md/result.md rather than pasting content. Do not message the Coordinator for completion acknowledgements; final results are reported automatically as task.report. Use this tool mainly when required files are missing, a decision is needed, or a short pointer is actionable. To activate a Worker for new work, call team_delegate_task first; unsendable recipients are returned as skipped. notice defaults wake=false (passive).',
+    description: TEAM_SEND_MESSAGE_DESCRIPTION,
     inputSchema: {
       type: 'object',
       properties: {
@@ -159,7 +166,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates a new child task id and Team session. Write the requirements brief and input files under your own shared folder first, then pass title plus briefPath/inputPaths under /shared/...; omit resultPath so SHE generates and validates the child Worker path. Never reuse your own task id as the Worker folder, and never paste session history, file contents, logs or base64 into the request. The Worker writes result.md into its own writable shared folder; completion is reported automatically as a compact task.report pointer (task id + title + result path). Do not ask the Worker to write execution_log.md or tool_call_details.md for observability; SHE records tool activity by toolCallId from host events.',
+    description: TEAM_DELEGATE_TASK_DESCRIPTION,
     inputSchema: {
       type: 'object',
       properties: {

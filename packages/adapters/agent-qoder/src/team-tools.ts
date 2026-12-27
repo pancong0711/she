@@ -2,7 +2,13 @@
 
 import type { QoderSdkModule } from './sdk.js'
 
-import { SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
+import {
+  SHE_TEAM_TOOL_NAMES,
+  TEAM_CONTEXT_DESCRIPTION,
+  TEAM_DELEGATE_TASK_DESCRIPTION,
+  TEAM_SEND_MESSAGE_DESCRIPTION,
+  type TeamToolName,
+} from '@she/protocol'
 
 export const QODER_TEAM_TOOL_NAMES = SHE_TEAM_TOOL_NAMES
 export type QoderTeamToolName = TeamToolName
@@ -59,12 +65,12 @@ export async function createQoderTeamToolServer(
     }
   }
   const tools = [
-    tool('team_context', 'Return the current agent TeamGroup memberships and allowed team actions.', {}, async () =>
+    tool('team_context', TEAM_CONTEXT_DESCRIPTION, {}, async () =>
       await invoke('team_context', {})),
     tool('team_list_members', 'List members of one accessible TeamGroup.', {
       teamId: z.string().optional(),
     }, async input => await invoke('team_list_members', input)),
-    tool('team_send_message', 'Send a short coordination pointer (taskId, status, /shared/... paths; workspace tasks use projects/<workspaceId>/tasks/<taskId>/) inside the current TeamGroup.', {
+    tool('team_send_message', TEAM_SEND_MESSAGE_DESCRIPTION, {
       teamId: z.string(),
       recipient: z.union([
         z.object({ kind: z.literal('agent'), agentId: z.string() }),
@@ -104,7 +110,7 @@ export async function createQoderTeamToolServer(
       threadId: z.string().optional(),
       limit: z.number().int().min(1).max(50).optional(),
     }, async input => await invoke('team_list_messages', input)),
-    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write the brief and input files under your shared folder, then pass only title plus /shared/... path pointers; never paste Coordinator session history or file content. SHE records host tool activity automatically; do not ask Workers to write execution_log.md or tool_call_details.md.', {
+    tool('team_delegate_task', TEAM_DELEGATE_TASK_DESCRIPTION, {
       teamId: z.string(),
       workerAgentId: z.string(),
       title: z.string().optional(),

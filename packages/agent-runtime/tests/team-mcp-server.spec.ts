@@ -172,6 +172,14 @@ describe('Team MCP role-based tool surface', () => {
     expect(delegate?.description).toContain('toolCallId')
     expect(delegate?.description).toContain('execution_log.md')
     expect(delegate?.description).toContain('tool_call_details.md')
+    expect(delegate?.description).toContain('only when the user explicitly asks')
+    expect(delegate?.description).toContain('never fan out to every Worker')
+    expect(delegate?.description).not.toContain('standard first-activation path')
+    const send = sheTeamToolDefinitionsForNames(['team_send_message'])[0]
+    expect(send?.description).toContain('only for genuinely delegated new work')
+    expect(send?.description).not.toContain('To activate a Worker for new work')
+    const teamContext = sheTeamToolDefinitionsForNames(['team_context'])[0]
+    expect(teamContext?.description).toContain('team_list_members')
     const readResult = sheTeamToolDefinitionsForNames(['team_read_result'])[0]
     expect(readResult?.description).toContain('host-aggregated tool activity summary')
     expect(readResult?.description).toContain('do not need to self-write')
