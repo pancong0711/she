@@ -325,6 +325,9 @@ importers:
       '@she/credential-store':
         specifier: workspace:*
         version: link:../credential-store
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/protocol: {}
 

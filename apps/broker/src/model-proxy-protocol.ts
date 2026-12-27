@@ -1,10 +1,10 @@
 /** Compatibility rules between managed Agent runtimes and model-proxy upstream protocols. */
 
-import type { ModelProxyApiProtocol } from '@she/protocol'
+import { modelProxyRouteSupportsAnyClientProtocol, type ModelProxyApiProtocol } from '@she/protocol'
 import { BrokerError } from './errors.js'
 
 export interface AgentModelProxyProtocolConstraint {
-  /** At least one of these upstream protocols must be declared by a new route. */
+  /** Agent client protocols; each route must support one natively or through a host adapter. */
   readonly protocols: readonly ModelProxyApiProtocol[]
   /** Maximum Provider Route count for managed single-provider Agent configs. */
   readonly maxRoutes?: number
@@ -16,6 +16,8 @@ const CLAUDE_CODE_CONSTRAINT: AgentModelProxyProtocolConstraint = {
 }
 
 const CODEX_CONSTRAINT: AgentModelProxyProtocolConstraint = {
+  // Codex always speaks Responses to SHE; Chat-only upstream routes are
+  // accepted when the host model proxy can adapt Responses -> Chat.
   protocols: ['openai-responses'],
   maxRoutes: 1,
 }
@@ -64,7 +66,17 @@ export function apiProtocolsAllowRequirement(
   required: readonly ModelProxyApiProtocol[],
 ): boolean {
   if (apiProtocols === undefined) return true
-  return required.some(protocol => apiProtocols.includes(protocol))
+  return modelProxyRouteSupportsAnyClientProtocol(apiProtocols, required)
+}
+
+/** True when an agent's required client protocol is native or host-adaptable. */
+export function agentModelProxyProtocolsAllow(
+  agentKind: string | undefined,
+  apiProtocols: readonly ModelProxyApiProtocol[] | undefined,
+): boolean {
+  const constraint = modelProxyAgentConstraint(agentKind)
+  if (constraint === undefined) return true
+  return apiProtocolsAllowRequirement(apiProtocols, constraint.protocols)
 }
 
 export function assertAgentModelProxyProtocolCompatibility(
@@ -81,8 +93,8 @@ export function assertAgentModelProxyProtocolCompatibility(
     if (!apiProtocolsAllowRequirement(route.apiProtocols, constraint.protocols)) {
       throw new BrokerError(
         'invalid_request',
-        `${agentKind ?? 'agent'} requires upstream protocol ${constraint.protocols.join(' or ')}; `
-        + `route "${route.id}" declares ${route.apiProtocols.join(', ')}`,
+        `${agentKind ?? 'agent'} requires upstream protocol ${constraint.protocols.join(' or ')} `
+        + `(or a route the host proxy can adapt); route "${route.id}" declares ${route.apiProtocols.join(', ')}`,
       )
     }
   }

@@ -3,6 +3,7 @@
 import {
   MODEL_PROXY_API_PROTOCOLS,
   MODEL_PROXY_AUTH_MODES,
+  modelProxyRouteSupportsClientProtocol,
   type ModelProxyApiProtocol,
   type ModelProxyAuthMode,
 } from '@she/protocol'
@@ -13,7 +14,7 @@ export const MODEL_PROXY_PROTOCOL_OPTIONS: readonly {
   readonly detail: string
 }[] = [
   { id: 'openai-chat', label: 'OpenAI Chat Completions', detail: 'OpenAI-compatible /chat/completions' },
-  { id: 'openai-responses', label: 'OpenAI Responses', detail: 'OpenAI Responses API（Codex 必需）' },
+  { id: 'openai-responses', label: 'OpenAI Responses', detail: 'OpenAI Responses API（Codex 客户端协议；Chat-only 路由可由宿主代理适配）' },
   { id: 'anthropic-messages', label: 'Anthropic Messages', detail: 'Anthropic /v1/messages（Claude Code 必需）' },
 ]
 
@@ -56,7 +57,8 @@ export function modelProxyAuthModeLabel(mode: string | undefined): string {
 
 /**
  * Routes without explicit protocols remain compatible for historical configs.
- * Once a route declares protocols, at least one required protocol must match.
+ * Once a route declares protocols, at least one agent client protocol must be
+ * supported either natively or through a registered host-proxy adaptation.
  */
 export function routeAllowsRecipeProtocols(
   apiProtocols: readonly ModelProxyApiProtocol[] | undefined,
@@ -64,7 +66,8 @@ export function routeAllowsRecipeProtocols(
 ): boolean {
   if (requiredProtocols === undefined || requiredProtocols.length === 0) return true
   if (apiProtocols === undefined) return true
-  return requiredProtocols.some(protocol => apiProtocols.includes(protocol as ModelProxyApiProtocol))
+  return requiredProtocols.some(protocol =>
+    isModelProxyApiProtocol(protocol) && modelProxyRouteSupportsClientProtocol(apiProtocols, protocol))
 }
 
 export function credentialSupportsRecipeConstraint(
@@ -88,7 +91,7 @@ export function assertModelProxyRecipeCompatibility(
         const declared = (route.apiProtocols ?? []).map(modelProxyProtocolLabel).join('、')
         const wanted = required.map(modelProxyProtocolLabel).join(' 或 ')
         throw new Error(
-          `${agent} 需要 ${wanted} 上游协议，但 Provider Route “${route.id ?? 'unknown'}” 声明的是 ${declared}。`
+          `${agent} 需要 ${wanted}（或其上游协议可由宿主代理适配），但 Provider Route “${route.id ?? 'unknown'}” 声明的是 ${declared}。`
           + '请到 Model Access 修改接口协议，或改选兼容的 Provider Route。',
         )
       }

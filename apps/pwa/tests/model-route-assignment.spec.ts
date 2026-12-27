@@ -29,6 +29,7 @@ describe('providerRouteAssignment', () => {
       credentialId: 'opencode-main',
       upstreamBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
       allowedModels: ['model-a'],
+      models: [{ id: 'model-a' }, { id: 'model-b' }],
       upstreamHeaders: { 'x-opencode-session': 'session-123' },
       apiProtocols: ['openai-chat'],
       authMode: 'bearer',
@@ -43,6 +44,7 @@ describe('providerRouteAssignment', () => {
       },
     }))
     expect(input.allowedModels).toEqual(['gpt-a'])
+    expect(input.models).toEqual([{ id: 'gpt-a' }])
     expect(input.upstreamHeaders).toBeNull()
     expect(input.apiProtocols).toBeNull()
     expect(input.authMode).toBeNull()

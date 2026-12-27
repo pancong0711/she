@@ -10,13 +10,18 @@ import { dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { FileCredentialStore } from '@she/credential-store'
+import {
+  MODEL_PROXY_API_PROTOCOLS,
+  MODEL_PROXY_AUTH_MODES,
+  type ModelProxyApiProtocol,
+  type ModelProxyAuthMode,
+} from '@she/protocol'
+import { normalizeOpenAiChatRequestBody } from './openai-chat-normalizer.js'
+import { modelProxyClientProtocolForPath, selectModelProxyProtocolAdapter } from './protocols/registry.js'
 
-/** API protocols a Provider Route / capability is known to speak. */
-export const MODEL_PROXY_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages'] as const
-export type ModelProxyApiProtocol = typeof MODEL_PROXY_API_PROTOCOLS[number]
-/** Host credential header modes supported by the proxy. */
-export const MODEL_PROXY_AUTH_MODES = ['bearer', 'x-api-key'] as const
-export type ModelProxyAuthMode = typeof MODEL_PROXY_AUTH_MODES[number]
+export { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES }
+export type { ModelProxyApiProtocol, ModelProxyAuthMode }
+export { normalizeOpenAiChatRequestBody } from './openai-chat-normalizer.js'
 
 export interface ModelProxyCapabilityInput {
   readonly sandboxName: string
@@ -1119,13 +1124,19 @@ function usageFromObject(value: unknown, accumulated?: ModelProxyTokenUsage): Mo
   const direct = typeof record.usage === 'object' && record.usage !== null
     ? record.usage as Record<string, unknown>
     : undefined
+  const response = typeof record.response === 'object' && record.response !== null
+    ? record.response as Record<string, unknown>
+    : undefined
+  const responseUsage = response !== undefined && typeof response.usage === 'object' && response.usage !== null
+    ? response.usage as Record<string, unknown>
+    : undefined
   const message = typeof record.message === 'object' && record.message !== null
     ? record.message as Record<string, unknown>
     : undefined
   const nestedMessageUsage = message !== undefined && typeof message.usage === 'object' && message.usage !== null
     ? message.usage as Record<string, unknown>
     : undefined
-  const usage = direct ?? nestedMessageUsage
+  const usage = direct ?? responseUsage ?? nestedMessageUsage
   if (usage === undefined) return accumulated
   const promptTokens = nonNegativeInteger(usage.prompt_tokens ?? usage.input_tokens) || accumulated?.promptTokens || 0
   const completionTokens = nonNegativeInteger(usage.completion_tokens ?? usage.output_tokens) || accumulated?.completionTokens || 0
@@ -1159,6 +1170,18 @@ function extractUsage(text: string): ModelProxyTokenUsage | undefined {
 function usageCollector(onUsage: (usage: ModelProxyTokenUsage) => void): Transform {
   let captured = ''
   let capturedBytes = 0
+  let pendingLine = ''
+  let streamedUsage: ModelProxyTokenUsage | undefined
+
+  const consumeDataLine = (data: string): void => {
+    if (data === '' || data === '[DONE]') return
+    try {
+      streamedUsage = usageFromObject(JSON.parse(data) as unknown, streamedUsage)
+    } catch {
+      // Ignore malformed SSE frames; the response has already been forwarded.
+    }
+  }
+
   return new Transform({
     transform(chunk: Buffer | string, _encoding, callback) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -1168,11 +1191,28 @@ function usageCollector(onUsage: (usage: ModelProxyTokenUsage) => void): Transfo
         captured += slice.toString('utf8')
         capturedBytes += slice.byteLength
       }
+      // Parse SSE frames incrementally so final usage events are not lost
+      // when a long streamed response exceeds the JSON capture window.
+      pendingLine += buffer.toString('utf8')
+      while (true) {
+        const index = pendingLine.indexOf('\n')
+        if (index < 0) break
+        let line = pendingLine.slice(0, index)
+        pendingLine = pendingLine.slice(index + 1)
+        if (line.endsWith('\r')) line = line.slice(0, -1)
+        if (line.startsWith('data:')) consumeDataLine(line.slice(5).trim())
+      }
       callback(null, chunk)
     },
     flush(callback) {
       try {
-        const usage = extractUsage(captured)
+        if (pendingLine !== '') {
+          let line = pendingLine
+          pendingLine = ''
+          if (line.endsWith('\r')) line = line.slice(0, -1)
+          if (line.startsWith('data:')) consumeDataLine(line.slice(5).trim())
+        }
+        const usage = streamedUsage ?? extractUsage(captured)
         if (usage !== undefined) onUsage(usage)
       } catch {
         // Usage extraction is best-effort and never fails the proxied response.
@@ -1199,120 +1239,6 @@ async function readBody(request: IncomingMessage, maxBytes = 8 * 1024 * 1024): P
     chunks.push(buffer)
   }
   return Buffer.concat(chunks)
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isAliyunOpenAiCompatHost(hostname: string): boolean {
-  const host = hostname.toLowerCase()
-  return /(?:^|\.)dashscope(?:-intl|-us)?\.aliyuncs\.com$/u.test(host)
-    || /(?:^|\.)maas\.aliyuncs\.com$/u.test(host)
-    || /(?:^|\.)maas\.(?:qianwenaiapi|qwencloudapi)\.com$/u.test(host)
-}
-
-function isAliyunOpenAiCompatUpstream(upstreamBaseUrl: string, provider: string): boolean {
-  try {
-    if (isAliyunOpenAiCompatHost(new URL(upstreamBaseUrl).hostname)) return true
-  } catch {
-    // Fall through to the provider-name hint for legacy/test endpoints.
-  }
-  const normalized = provider.trim().toLowerCase()
-  return normalized === 'aliyun'
-    || normalized === 'dashscope'
-    || normalized === 'qianwen'
-    || normalized === 'qianwenai'
-    || normalized === 'qianwenaiapi'
-    || normalized === 'qwencloud'
-    || normalized === 'qwencloudapi'
-}
-
-function textBlocksToString(value: unknown): string | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined
-  const parts: string[] = []
-  for (const item of value) {
-    if (!isJsonObject(item) || item.type !== 'text' || typeof item.text !== 'string') return undefined
-    // Preserve content blocks carrying gateway-specific metadata (for example
-    // cache_control); only plain text blocks are safe to collapse.
-    if (Object.keys(item).some(key => key !== 'type' && key !== 'text')) return undefined
-    parts.push(item.text)
-  }
-  return parts.join('\n')
-}
-
-/**
- * Normalize only the narrow OpenAI Chat Completions compatibility cases that
- * SHE-managed harnesses are known to emit but strict gateways reject:
- *
- * - text-only content arrays (`[{ type: "text", text: "..." }]`) become strings;
- * - null/omitted message content becomes an empty string;
- * - for Aliyun/DashScope-family endpoints, remove/translate fields their
- *   compatible-mode schema does not accept (`store`, `max_completion_tokens`,
- *   `developer` role and tool-level `strict`).
- *
- * Non-JSON bodies, non-chat paths and unknown shapes are forwarded unchanged.
- */
-export function normalizeOpenAiChatRequestBody(
-  body: Buffer,
-  context: { readonly upstreamBaseUrl: string; readonly requestPath: string; readonly provider: string },
-): Buffer {
-  const pathname = context.requestPath.split('?')[0] ?? ''
-  if (body.byteLength === 0 || !pathname.endsWith('/chat/completions')) return body
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body.toString('utf8'))
-  } catch {
-    return body
-  }
-  if (!isJsonObject(parsed)) return body
-  let changed = false
-  const strictAliyun = isAliyunOpenAiCompatUpstream(context.upstreamBaseUrl, context.provider)
-
-  if (Array.isArray(parsed.messages)) {
-    for (const message of parsed.messages) {
-      if (!isJsonObject(message)) continue
-      if (strictAliyun && message.role === 'developer') {
-        message.role = 'system'
-        changed = true
-      }
-      const collapsed = textBlocksToString(message.content)
-      if (collapsed !== undefined) {
-        message.content = collapsed
-        changed = true
-      } else if (Array.isArray(message.content) && message.content.length === 0) {
-        message.content = ''
-        changed = true
-      } else if (message.content === null || message.content === undefined) {
-        // Pure-text OpenAI-compatible gateways require a string content field.
-        message.content = ''
-        changed = true
-      }
-    }
-  }
-
-  if (strictAliyun) {
-    if ('store' in parsed) {
-      delete parsed.store
-      changed = true
-    }
-    if ('max_completion_tokens' in parsed) {
-      if (parsed.max_tokens === undefined) parsed.max_tokens = parsed.max_completion_tokens
-      delete parsed.max_completion_tokens
-      changed = true
-    }
-    if (Array.isArray(parsed.tools)) {
-      for (const tool of parsed.tools) {
-        if (!isJsonObject(tool) || !isJsonObject(tool.function)) continue
-        if ('strict' in tool.function) {
-          delete tool.function.strict
-          changed = true
-        }
-      }
-    }
-  }
-
-  return changed ? Buffer.from(JSON.stringify(parsed), 'utf8') : body
 }
 
 function isOpenCodeGoCapability(capability: ModelProxyCapability): boolean {
@@ -1683,20 +1609,46 @@ export class HostModelProxy {
       response.end(JSON.stringify({ error: { type: 'api_error', message: 'host credential is unavailable' } }))
       return
     }
-    const upstreamUrl = new URL(path, `${capability.upstreamBaseUrl}/`)
+    const adapterContext = {
+      pathname: safePath.pathname,
+      provider: capability.provider,
+      upstreamBaseUrl: capability.upstreamBaseUrl,
+      method: request.method,
+    }
+    const clientProtocol = modelProxyClientProtocolForPath(safePath.pathname)
+    const protocolAdapter = clientProtocol === undefined
+      ? undefined
+      : selectModelProxyProtocolAdapter(clientProtocol, capability.apiProtocols)
+    const prepared = protocolAdapter?.prepareRequest(body, adapterContext)
+    const querySuffix = safePath.pathWithQuery.slice(safePath.pathname.length)
+    const upstreamPathname = prepared?.pathname ?? safePath.pathname
+    const upstreamPathWithQuery = `${upstreamPathname}${querySuffix}`
+    const upstreamUrl = new URL(upstreamPathWithQuery, `${capability.upstreamBaseUrl}/`)
+    const sourceBody = prepared?.body ?? body
     const upstreamBody = request.method === 'GET' || request.method === 'HEAD'
       ? undefined
-      : normalizeOpenAiChatRequestBody(body, {
+      : normalizeOpenAiChatRequestBody(sourceBody, {
           upstreamBaseUrl: capability.upstreamBaseUrl,
-          requestPath: safePath.pathname,
+          requestPath: upstreamPathname,
           provider: capability.provider,
         })
+    const upstreamRequestHeaders = forwardedHeaders(
+      request,
+      credential.secret,
+      effectiveUpstreamHeaders(capability),
+      capability.authMode ?? 'bearer',
+    )
+    if (prepared !== undefined) {
+      // A translated body is synthesized locally; ask the upstream for an
+      // uncompressed response so protocol conversion can parse it safely.
+      delete upstreamRequestHeaders['accept-encoding']
+    }
     let upstream: Awaited<ReturnType<HostModelProxy['requestUpstream']>>
     try {
       upstream = await this.requestUpstream(
         upstreamUrl,
         request.method ?? 'GET',
-        forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability), capability.authMode ?? 'bearer'),
+        upstreamRequestHeaders,
         upstreamBody,
       )
     } catch {
@@ -1706,15 +1658,32 @@ export class HostModelProxy {
       return
     }
     await this.audit(request, reserved, path, upstream.statusCode, model, body.byteLength, startedAt)
+    const upstreamContentType = String(upstream.headers['content-type'] ?? '')
+    const responseContext = {
+      upstreamIsSse: upstreamContentType.toLowerCase().includes('text/event-stream'),
+      upstreamContentType,
+    }
+    const responseTransform = prepared !== undefined
+      && upstream.statusCode >= 200
+      && upstream.statusCode < 300
+      ? prepared.createResponseTransform(responseContext)
+      : undefined
     const headers = new Headers()
     for (const [name, value] of Object.entries(upstream.headers)) {
       const lower = name.toLowerCase()
-      if ([
+      const skip = [
         'set-cookie', 'content-length', 'connection', 'keep-alive',
         'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
-      ].includes(lower)) continue
+        ...(responseTransform === undefined ? [] : ['content-encoding']),
+      ]
+      if (skip.includes(lower)) continue
       if (Array.isArray(value)) for (const item of value) headers.append(name, item)
       else if (value !== undefined) headers.set(name, value)
+    }
+    if (prepared !== undefined && responseTransform !== undefined) {
+      const contentType = prepared.responseContentType(responseContext)
+      headers.set('content-type', contentType)
+      if (contentType.includes('text/event-stream')) headers.set('cache-control', 'no-cache')
     }
     response.writeHead(upstream.statusCode, Object.fromEntries(headers.entries()))
     if (request.method === 'HEAD' || upstream.statusCode === 204 || upstream.statusCode === 304) {
@@ -1730,7 +1699,8 @@ export class HostModelProxy {
       }
     })
     try {
-      await pipeline(upstream.body, collector, response)
+      if (responseTransform === undefined) await pipeline(upstream.body, collector, response)
+      else await pipeline(upstream.body, responseTransform, collector, response)
     } catch {
       response.destroy()
     }

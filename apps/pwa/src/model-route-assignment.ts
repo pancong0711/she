@@ -30,11 +30,19 @@ export function providerRouteAssignment(credential: HostCredentialMetadata): San
   const headers = route.upstreamHeaders === undefined
     ? null
     : Object.keys(route.upstreamHeaders).length === 0 ? null : { ...route.upstreamHeaders }
+  const models = route.models === undefined || route.models.length === 0
+    ? null
+    : route.models.map(model => ({
+        id: model.id,
+        ...(model.name === undefined ? {} : { name: model.name }),
+        ...(model.efforts === undefined ? {} : { efforts: [...model.efforts] }),
+      }))
   return {
     provider: credential.provider,
     credentialId: credential.id,
     upstreamBaseUrl: baseUrl,
     allowedModels,
+    models,
     upstreamHeaders: headers,
     apiProtocols: route.apiProtocols === undefined ? null : [...route.apiProtocols],
     authMode: route.authMode === undefined ? null : route.authMode,

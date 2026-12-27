@@ -294,6 +294,8 @@ export interface SandboxModelProxyAssignmentRequest {
   readonly upstreamBaseUrl?: string
   /** Defaults to the existing capability model allowlist when omitted; null clears it. */
   readonly allowedModels?: readonly string[] | null
+  /** Optional model display/effort metadata mirroring the host credential route; null clears stale metadata. */
+  readonly models?: readonly SandboxModelProxyRouteModelSpec[] | null
   /** Non-secret headers injected into upstream provider requests; null clears old headers. */
   readonly upstreamHeaders?: Readonly<Record<string, string>> | null
   readonly apiProtocols?: readonly ModelProxyApiProtocol[] | null

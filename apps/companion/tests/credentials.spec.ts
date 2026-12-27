@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error dependency-free companion ESM helper
-import { defaultCredentialRoot, listCredentials, refreshCredentialModels, removeCredential, setCredential, updateCredentialMetadata } from '../credentials.mjs'
+import { defaultCredentialRoot, listCredentials, mergeAllowedModelsAfterRefresh, refreshCredentialModels, removeCredential, setCredential, updateCredentialMetadata } from '../credentials.mjs'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -107,7 +107,30 @@ describe('companion credential store', () => {
     expect(seen).toEqual([{ url: 'https://opencode.example/v1/models', authorization: 'Bearer sk-hidden', session: 'session-1' }])
     expect(refreshed?.modelRoute?.models?.map(model => model.id)).toEqual(['gpt-5.1', 'deepseek-chat'])
     expect(refreshed?.modelRoute?.models?.find(model => model.id === 'gpt-5.1')?.efforts).toEqual(['low', 'high'])
+    // The previous allowlist covered every known model, so newly discovered
+    // models are included and the sandbox can publish them without a manual edit.
+    expect(refreshed?.modelRoute?.allowedModels).toEqual(['gpt-5.1', 'deepseek-chat'])
     expect(JSON.stringify(refreshed)).not.toContain('sk-hidden')
+  })
+
+  it('keeps a partial allowlist narrow across model refreshes', () => {
+    expect(mergeAllowedModelsAfterRefresh(
+      [{ id: 'qwen4-max' }],
+      ['qwen4-max'],
+      [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
+    )).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
+
+    expect(mergeAllowedModelsAfterRefresh(
+      [{ id: 'qwen4-max' }, { id: 'old-model' }],
+      ['qwen4-max'],
+      [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
+    )).toEqual(['qwen4-max'])
+
+    expect(mergeAllowedModelsAfterRefresh(
+      [{ id: 'qwen4-max' }, { id: 'removed-model' }],
+      ['qwen4-max', 'removed-model'],
+      [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
+    )).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
   })
 
 

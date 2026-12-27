@@ -851,6 +851,66 @@ describe('sandbox broker service', () => {
     expect(record?.spec.modelProxy?.routes?.[0]?.allowedModels).toBeUndefined()
   })
 
+  it('updates route model metadata during credential assignment and preserves the rest of the route', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+
+    await service.create(sandboxSpec('sbx-route-metadata', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        allowedModels: ['gpt-test'],
+        routes: [{
+          id: 'primary',
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          allowedModels: ['gpt-test'],
+          apiProtocols: ['openai-chat'],
+          models: [{ id: 'gpt-test', name: 'Old Name' }],
+        }],
+      },
+    }))
+
+    await service.assignModelProxyCredential('sbx-route-metadata', {
+      provider: 'aliyun',
+      credentialId: 'aliyun-main',
+      upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      allowedModels: ['qwen4-max', 'MiniMax/minimax-m4'],
+      models: [
+        { id: 'qwen4-max', name: 'Qwen4 Max' },
+        { id: 'MiniMax/minimax-m4', efforts: ['low', 'high'] },
+      ],
+      apiProtocols: ['openai-chat'],
+    })
+
+    const updated = service.registryView.sandboxes.find(item => item.name === 'sbx-route-metadata')
+    expect(updated?.spec.modelProxy?.routes?.[0]).toMatchObject({
+      id: 'primary',
+      provider: 'aliyun',
+      credentialId: 'aliyun-main',
+      upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      allowedModels: ['qwen4-max', 'MiniMax/minimax-m4'],
+      apiProtocols: ['openai-chat'],
+      models: [
+        { id: 'qwen4-max', name: 'Qwen4 Max' },
+        { id: 'MiniMax/minimax-m4', efforts: ['low', 'high'] },
+      ],
+    })
+
+    await service.assignModelProxyCredential('sbx-route-metadata', {
+      provider: 'aliyun',
+      credentialId: 'aliyun-main',
+      models: null,
+    })
+    const cleared = service.registryView.sandboxes.find(item => item.name === 'sbx-route-metadata')
+    expect(cleared?.spec.modelProxy?.routes?.[0]?.models).toBeUndefined()
+    expect(cleared?.spec.modelProxy?.routes?.[0]?.allowedModels).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
+  })
+
   it('detects and recreates a sidecar left on an older image after Core upgrade', async () => {
     const { dir, docker, service, modelProxyProvisioner } = await harness()
     const socketPath = join(dir, 'run', 'model-proxy.sock')

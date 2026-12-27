@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES, type ModelProxyApiProtocol, type ModelProxyAuthMode, type SandboxModelProxyRouteSpec, type SandboxModelProxySpec, type SandboxSpec } from '@she/protocol'
+import { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES, type ModelProxyApiProtocol, type ModelProxyAuthMode, type SandboxModelProxyRouteModelSpec, type SandboxModelProxyRouteSpec, type SandboxModelProxySpec, type SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import { assertAgentModelProxyProtocolCompatibility } from './model-proxy-protocol.js'
 
@@ -208,6 +208,51 @@ export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBas
   return `http://${modelProxyContainerName(sandboxName)}:${String(port)}${modelProxyAgentPath(upstreamBaseUrl)}`
 }
 
+/** Validate and normalize route model metadata shared by specs and assignments. */
+export function normalizeModelProxyRouteModels(
+  value: unknown,
+  label = 'modelProxy.models',
+): readonly SandboxModelProxyRouteModelSpec[] | null | undefined {
+  if (value === undefined || value === null) return value
+  if (!Array.isArray(value)) throw new BrokerError('invalid_request', `${label} must be an array`)
+  if (value.length > 500) throw new BrokerError('invalid_request', `${label} has too many entries`)
+  const seen = new Set<string>()
+  return value.map((raw, index) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new BrokerError('invalid_request', `${label}[${String(index)}] must be an object`)
+    }
+    const item = raw as Record<string, unknown>
+    if (typeof item.id !== 'string' || item.id.trim() === '' || item.id.length > 200 || /[\u0000-\u001f]/.test(item.id)) {
+      throw new BrokerError('invalid_request', `${label}[${String(index)}].id is invalid`)
+    }
+    const id = item.id.trim()
+    if (seen.has(id)) throw new BrokerError('invalid_request', `${label} contains duplicate model id: ${id}`)
+    seen.add(id)
+    if (item.name !== undefined
+      && (typeof item.name !== 'string' || item.name.length > 300 || /[\u0000-\u001f]/.test(item.name))) {
+      throw new BrokerError('invalid_request', `${label}[${String(index)}].name is invalid`)
+    }
+    let efforts: readonly string[] | undefined
+    if (item.efforts !== undefined) {
+      if (!Array.isArray(item.efforts) || item.efforts.length > 32) {
+        throw new BrokerError('invalid_request', `${label}[${String(index)}].efforts is invalid`)
+      }
+      const normalized = item.efforts.map(effort => {
+        if (typeof effort !== 'string' || effort.trim() === '' || effort.length > 100 || /[\u0000-\u001f]/.test(effort)) {
+          throw new BrokerError('invalid_request', `${label}[${String(index)}].efforts is invalid`)
+        }
+        return effort.trim()
+      })
+      if (normalized.length > 0) efforts = [...new Set(normalized)]
+    }
+    return {
+      id,
+      ...(item.name === undefined ? {} : { name: item.name as string }),
+      ...(efforts === undefined ? {} : { efforts }),
+    }
+  })
+}
+
 function assertUpstreamHeaders(
   headers: Readonly<Record<string, string>> | undefined,
   label: string,
@@ -281,6 +326,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       if (upstream.search !== '' || upstream.hash !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain query or fragment`)
       assertModelProxyRouteMetadata(route.apiProtocols, route.authMode, label)
       assertUpstreamHeaders(route.upstreamHeaders, label)
+      normalizeModelProxyRouteModels(route.models, `${label}.models`)
       if (route.allowedModels !== undefined && route.allowedModels.length === 0) throw new BrokerError('invalid_request', `${label}.allowedModels must not be empty when provided`)
     }
     if (modelProxy.defaultRouteId !== undefined && !routeIds.has(modelProxy.defaultRouteId)) {

@@ -66,7 +66,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerModelProxyRouteRecord, 
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, normalizeModelProxySpec, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, normalizeModelProxyRouteModels, normalizeModelProxySpec, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { cleanupAgentForModelProxy, configureAgentForModelProxy, snapshotAgentModelProxyConfig } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -4247,6 +4247,7 @@ export class SandboxBrokerService implements SandboxProvider {
       : input.allowedModels === null || input.allowedModels.length === 0
         ? null
         : input.allowedModels
+    const assignedModels = normalizeModelProxyRouteModels(input.models, 'models')
     const assignedUpstreamHeaders = input.upstreamHeaders === undefined
       ? undefined
       : input.upstreamHeaders === null || Object.keys(input.upstreamHeaders).length === 0
@@ -4261,6 +4262,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const mergeFirstRouteAssignment = (route: (typeof previousRoutes)[number]) => {
       const {
         allowedModels: previousAllowedModels,
+        models: previousModels,
         upstreamHeaders: previousUpstreamHeaders,
         apiProtocols: previousApiProtocols,
         authMode: previousAuthMode,
@@ -4274,6 +4276,9 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(assignedAllowedModels === undefined
           ? previousAllowedModels === undefined ? {} : { allowedModels: previousAllowedModels }
           : assignedAllowedModels === null ? {} : { allowedModels: assignedAllowedModels }),
+        ...(assignedModels === undefined
+          ? previousModels === undefined ? {} : { models: previousModels }
+          : assignedModels === null ? {} : { models: assignedModels }),
         ...(assignedApiProtocols === undefined
           ? previousApiProtocols === undefined ? {} : { apiProtocols: previousApiProtocols }
           : assignedApiProtocols === null ? {} : { apiProtocols: assignedApiProtocols }),

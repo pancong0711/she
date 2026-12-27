@@ -18,6 +18,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@she/credential-store": "workspace:*"
+    "@she/credential-store": "workspace:*",
+    "@she/protocol": "workspace:*"
   }
 }

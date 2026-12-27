@@ -962,18 +962,41 @@ env_key = "OPENAI_API_KEY"
     expect(await readFile(path, 'utf8')).toBe(original)
   })
 
-  it('rejects an explicit non-Responses protocol for Codex without writing config files', async () => {
+  it('accepts a Chat-only route for Codex because the host proxy adapts Responses to Chat', async () => {
     const root = await home()
     const result = await configureAgentForModelProxy({
       homeRoot: root,
       agentKind: 'codex-acp',
       endpoint: 'http://proxy/v1',
       routes: [{
-        id: 'openai-main',
-        provider: 'openai',
+        id: 'aliyun-main',
+        provider: 'aliyun',
         endpoint: 'http://proxy/v1',
-        allowedModels: ['gpt-a'],
+        allowedModels: ['qwen4-max', 'MiniMax/minimax-m4'],
         apiProtocols: ['openai-chat'],
+      }],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'codex' })
+    const config = await readFile(join(root, '.codex', 'config.toml'), 'utf8')
+    expect(config).toContain('wire_api = "responses"')
+    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as {
+      models: Array<{ slug: string }>
+    }
+    expect(catalog.models.map(model => model.slug)).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
+  })
+
+  it('still rejects a protocol combination with no available host adapter for Codex', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex-acp',
+      endpoint: 'http://proxy/v1',
+      routes: [{
+        id: 'anthropic-main',
+        provider: 'anthropic',
+        endpoint: 'http://proxy/v1',
+        allowedModels: ['claude-sonnet'],
+        apiProtocols: ['anthropic-messages'],
       }],
     })
     expect(result).toMatchObject({ status: 'failed', agentKind: 'codex' })

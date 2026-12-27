@@ -87,7 +87,7 @@ export const MODEL_PROXY_INTERFACE_OPTIONS: readonly ModelProxyInterfaceOption[]
   {
     id: 'openai-responses',
     label: 'OpenAI Responses（Codex）',
-    detail: 'Codex 必需的 Responses API；Base URL 通常与 Chat 共用，但上游必须支持 /responses',
+    detail: 'Codex 客户端使用 Responses API；宿主代理可将 Chat-only 路由适配为 /responses，原生 Responses 路由则直通',
     protocol: 'openai-responses',
     defaultAuthMode: 'bearer',
   },

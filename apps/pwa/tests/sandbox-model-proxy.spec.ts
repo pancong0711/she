@@ -157,6 +157,48 @@ describe('sandbox model-proxy helpers', () => {
     })).not.toThrow()
   })
 
+  it('allows Codex to use Chat-only routes through host proxy adaptation', () => {
+    const aliyun = credential('aliyun-main', {
+      provider: 'aliyun',
+      modelRoute: {
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiProtocols: ['openai-chat'],
+        models: [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
+        allowedModels: ['qwen4-max', 'MiniMax/minimax-m4'],
+      },
+    })
+    expect(() => buildCreateModelProxySpec({
+      credentials: [aliyun],
+      legacyCredentialId: '',
+      hostCredentials: [aliyun],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'codex-acp', protocols: ['openai-responses'], maxRoutes: 1 },
+    })).not.toThrow()
+
+    const anthropic = credential('anthropic-main', {
+      provider: 'anthropic',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        models: [{ id: 'claude-sonnet' }],
+        allowedModels: ['claude-sonnet'],
+      },
+    })
+    expect(() => buildCreateModelProxySpec({
+      credentials: [anthropic],
+      legacyCredentialId: '',
+      hostCredentials: [anthropic],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'codex-acp', protocols: ['openai-responses'], maxRoutes: 1 },
+    })).toThrow(/OpenAI Responses/)
+  })
+
   it('maps explicit Anthropic and Z.AI aliases without misclassifying zhipu OpenAI routes', () => {
     expect(upstreamPresetForProvider('anthropic')?.id).toBe('anthropic')
     expect(upstreamPresetForProvider('qianwen')?.id).toBe('qianwen-anthropic')

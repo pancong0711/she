@@ -92,20 +92,39 @@ describe('model-proxy upstream header validation', () => {
       },
     })).toThrow(/requires upstream protocol anthropic-messages/)
 
+    // Codex speaks Responses, but the host proxy adapts Chat-only routes to it.
     expect(() => assertModelProxySpec({
       ...baseSpec,
       agentId: 'codex-acp',
       modelProxy: {
-        provider: 'openai',
-        credentialId: 'openai-main',
-        upstreamBaseUrl: 'https://api.openai.com/v1',
+        provider: 'aliyun',
+        credentialId: 'aliyun-main',
+        upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
         routes: [{
-          id: 'openai-main',
-          provider: 'openai',
-          credentialId: 'openai-main',
-          upstreamBaseUrl: 'https://api.openai.com/v1',
+          id: 'aliyun-main',
+          provider: 'aliyun',
+          credentialId: 'aliyun-main',
+          upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
           apiProtocols: ['openai-chat'],
-          allowedModels: ['gpt-a'],
+          allowedModels: ['MiniMax/minimax-m4'],
+        }],
+      },
+    })).not.toThrow()
+
+    expect(() => assertModelProxySpec({
+      ...baseSpec,
+      agentId: 'codex-acp',
+      modelProxy: {
+        provider: 'anthropic',
+        credentialId: 'anthropic-main',
+        upstreamBaseUrl: 'https://api.anthropic.com',
+        routes: [{
+          id: 'anthropic-main',
+          provider: 'anthropic',
+          credentialId: 'anthropic-main',
+          upstreamBaseUrl: 'https://api.anthropic.com',
+          apiProtocols: ['anthropic-messages'],
+          allowedModels: ['claude-sonnet'],
         }],
       },
     })).toThrow(/requires upstream protocol openai-responses/)
@@ -125,6 +144,50 @@ describe('model-proxy upstream header validation', () => {
         }],
       },
     })).not.toThrow()
+  })
+
+  it('keeps other sandbox agents on their own required protocol without Codex adaptation leakage', () => {
+    const baseSpec = {
+      name: 'sbx-opencode',
+      role: 'worker' as const,
+      agentId: 'opencode',
+      image: 'she-opencode:test',
+      networkMode: 'model-proxy' as const,
+      allowedCallers: ['main'],
+    }
+    expect(() => assertModelProxySpec({
+      ...baseSpec,
+      modelProxy: {
+        provider: 'aliyun',
+        credentialId: 'aliyun-main',
+        upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        routes: [{
+          id: 'aliyun-main',
+          provider: 'aliyun',
+          credentialId: 'aliyun-main',
+          upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          apiProtocols: ['openai-chat'],
+          allowedModels: ['qwen4-max'],
+        }],
+      },
+    })).not.toThrow()
+
+    expect(() => assertModelProxySpec({
+      ...baseSpec,
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        routes: [{
+          id: 'openai-main',
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          apiProtocols: ['openai-responses'],
+          allowedModels: ['gpt-a'],
+        }],
+      },
+    })).toThrow(/requires upstream protocol openai-chat/)
   })
 
   it('rejects duplicate protocols and preserves route protocol/auth metadata', () => {

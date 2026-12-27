@@ -357,6 +357,24 @@ function modelEntriesFromPayload(payload) {
   return result
 }
 
+/**
+ * Preserve the user's explicit model allowlist across catalog refreshes.
+ *
+ * If the previous allowlist covered every previously discovered model, the
+ * user had effectively selected "all known models"; newly discovered models
+ * are then included automatically. A partial allowlist is intentionally kept
+ * narrow and only pruned to IDs that still exist upstream.
+ */
+export function mergeAllowedModelsAfterRefresh(previousModels, previousAllowedModels, discoveredModels) {
+  const nextIds = new Set(discoveredModels.map(model => model.id))
+  if (previousAllowedModels === undefined) return undefined
+  const oldIds = (previousModels ?? []).map(model => model.id)
+  const previousAllowed = new Set(previousAllowedModels)
+  const selectedAllPreviouslyKnown = oldIds.length > 0 && oldIds.every(id => previousAllowed.has(id))
+  if (selectedAllPreviouslyKnown) return discoveredModels.map(model => model.id)
+  return previousAllowedModels.filter(id => nextIds.has(id))
+}
+
 export async function refreshCredentialModels(root, id, fetchImpl = fetch) {
   const credential = await readCredentialFile(root, id)
   const route = credential.modelRoute
@@ -397,11 +415,12 @@ export async function refreshCredentialModels(root, id, fetchImpl = fetch) {
       ...(previous?.efforts === undefined ? {} : { efforts: previous.efforts }),
     }
   })
+  const allowedModels = mergeAllowedModelsAfterRefresh(route.models, route.allowedModels, models)
   return await updateCredentialMetadata(root, id, {
     modelRoute: {
       ...route,
       models,
-      ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels.filter(model => models.some(item => item.id === model)) }),
+      ...(allowedModels === undefined ? {} : { allowedModels }),
     },
   })
 }

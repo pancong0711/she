@@ -409,7 +409,11 @@ function modelRouteInput(): HostCredentialModelRoute {
   }
 }
 
-async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): Promise<{ readonly synced: number; readonly errors: readonly string[] }> {
+async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): Promise<{
+  readonly synced: number
+  readonly errors: readonly string[]
+  readonly notes: readonly string[]
+}> {
   const sandboxByName = new Map(sandboxes.value.map(sandbox => [sandbox.name, sandbox]))
   const assigned = capabilities.value.filter(capability => {
     const sandbox = sandboxByName.get(capability.sandboxName)
@@ -419,17 +423,24 @@ async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): P
     return capability.credentialId === credential.id && !hasMultipleProviderRoutes(sandbox?.modelProxy?.routes)
   })
   const errors: string[] = []
+  const notes: string[] = []
   let synced = 0
   for (const capability of assigned) {
     try {
-      await assignSandboxModelProxyCredential(capability.sandboxName, providerRouteAssignment(credential))
+      const assignedSandbox = await assignSandboxModelProxyCredential(capability.sandboxName, providerRouteAssignment(credential))
       synced += 1
+      const agentConfig = assignedSandbox.modelProxy?.agentConfig
+      if (agentConfig?.status === 'failed') {
+        errors.push(`${capability.sandboxName}: agent config failed${agentConfig.detail === undefined ? '' : `: ${agentConfig.detail}`}`)
+      } else if (agentConfig !== undefined && agentConfig.status !== 'configured' && agentConfig.status !== 'merged') {
+        notes.push(`${capability.sandboxName}: agent config ${agentConfig.status}${agentConfig.detail === undefined ? '' : ` (${agentConfig.detail})`}`)
+      }
     } catch (cause) {
       errors.push(`${capability.sandboxName}: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
   }
   if (synced > 0) await refresh()
-  return { synced, errors }
+  return { synced, errors, notes }
 }
 
 async function saveModelRoute(credential: HostCredentialMetadata): Promise<boolean> {
@@ -441,10 +452,11 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<boole
     credentials.value = await updateHostCredential(credential.id, { modelRoute: modelRouteInput() })
     const saved = credentials.value.credentials.find(item => item.id === credential.id)
     const sync = saved === undefined
-      ? { synced: 0, errors: [] as readonly string[] }
+      ? { synced: 0, errors: [] as readonly string[], notes: [] as readonly string[] }
       : await syncAssignedProviderRoutes(saved)
     message.value = `Provider Route “${credential.id}” 的模型目录已保存`
       + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox 的 capability。` : '。')
+      + (sync.notes.length > 0 ? ` 注意：${sync.notes.join('；')}` : '')
     if (sync.errors.length > 0) {
       error.value = `Provider Route 已保存，但以下 sandbox 同步失败：${sync.errors.join('；')}`
     }
@@ -479,10 +491,16 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
       modelRouteDraft.value = modelRouteDraftFor(next.credential)
     }
     const sync = next.credential === undefined
-      ? { synced: 0, errors: [] as readonly string[] }
+      ? { synced: 0, errors: [] as readonly string[], notes: [] as readonly string[] }
       : await syncAssignedProviderRoutes(next.credential)
-    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型`
+    const discoveredCount = next.credential?.modelRoute?.models?.length ?? 0
+    const allowedCount = next.credential?.modelRoute?.allowedModels?.length ?? 0
+    const selectionNote = allowedCount > 0 && allowedCount < discoveredCount
+      ? `（当前允许列表选中 ${String(allowedCount)} 个，其余 ${String(discoveredCount - allowedCount)} 个需手动勾选）`
+      : ''
+    message.value = `已从上游刷新 ${String(discoveredCount)} 个模型${selectionNote}`
       + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox。` : '。')
+      + (sync.notes.length > 0 ? ` 注意：${sync.notes.join('；')}` : '')
     if (sync.errors.length > 0) {
       error.value = `模型已刷新，但以下 sandbox 同步失败：${sync.errors.join('；')}`
     }
@@ -827,11 +845,11 @@ onMounted(() => {
           接口类型用于先筛选 Base URL 预设并推荐默认认证方式；实际保存的是下方可多选的接口协议。
           选择 Base URL 预设会自动带出 Base URL、协议与认证头方式。Provider 只是可读来源标签，可重复，不决定上游协议；
           Credential ID 才是唯一主键，重复 ID 会被拒绝。若 Base URL 为空，填写已知 Provider 后会自动匹配当前接口可用的预设。
-          Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
+          Claude Code 需要 Anthropic Messages；Codex 客户端使用 OpenAI Responses（Chat-only 上游会由宿主代理自动适配）；其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
         </p>
         <p class="muted small-note">
           OpenAI Chat 与 OpenAI Responses 通常共用同一个 Base URL（例如 OpenCode Go 的 <code>.../openai/v1</code>），
-          区别在请求路径：Chat 走 <code>/chat/completions</code>，Codex Responses 走 <code>/responses</code>，因此网关必须支持对应协议。
+          区别在请求路径：Chat 走 <code>/chat/completions</code>，Codex Responses 走 <code>/responses</code>。宿主代理当前支持把 Codex 的 Responses 请求适配到声明为 Chat-only 的 Route（覆盖 OpenAI Chat 的请求/响应与流式事件）。
           Anthropic Messages 的 Base URL 填到 <code>/anthropic</code> 即可（Claude Code 会再追加 <code>/v1/messages</code>），
           不要填完整的 <code>/v1/messages</code>。手动输入的 Base URL 可点“保存为预设”留在本机默认列表，自定义预设可用 <code>×</code> 删除。
         </p>

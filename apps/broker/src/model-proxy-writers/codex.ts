@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import { readConfigText, writeConfigText } from './config-io.js'
-import { apiProtocolsAllowRequirement } from '../model-proxy-protocol.js'
+import { agentModelProxyProtocolsAllow } from '../model-proxy-protocol.js'
 import { CODEX_MODEL_BASE_INSTRUCTIONS } from './codex-model-template.js'
 import type { ModelProxyWriterContext, ResolvedAgentModelRoute } from './types.js'
 
@@ -225,12 +225,12 @@ export async function configureCodex(context: ModelProxyWriterContext): Promise<
     }
   }
   const route = context.routes[0]!
-  if (!apiProtocolsAllowRequirement(route.apiProtocols, ['openai-responses'])) {
+  if (!agentModelProxyProtocolsAllow('codex', route.apiProtocols)) {
     return {
       status: 'failed',
       agentKind: 'codex',
       path,
-      detail: `Codex requires an OpenAI Responses route; route "${route.id}" declares ${(route.apiProtocols ?? []).join(', ')}; existing config was not modified`,
+      detail: `Codex requires OpenAI Responses or a Chat Completions route the host proxy can adapt; route "${route.id}" declares ${(route.apiProtocols ?? []).join(', ')}; existing config was not modified`,
     }
   }
   let merged: MergedCodexConfig
