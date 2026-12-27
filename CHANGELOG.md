@@ -1,3 +1,37 @@
+## 0.8.72-dev.1 (2026-12-27)
+
+**Codex Responses→Chat 协议适配、模型刷新 allowlist 与 Provider Route 元数据同步**
+
+### Added
+
+- 新增共享协议策略 `@she/protocol/model-proxy`：统一定义协议适配方向，当前支持 `openai-responses -> openai-chat`，并提供 `modelProxyRouteSupportsClientProtocol` / `modelProxyRouteSupportsAnyClientProtocol` 供 Broker 与 PWA 共用。
+- 新增模块化宿主协议适配层 `packages/model-proxy/src/protocols/`：
+  - `openai-responses-chat/request.ts` 将 Codex 的 Responses 请求转换为 Chat Completions 请求，覆盖 `instructions`、消息/输入项、工具、namespace 工具、历史 `function_call` / `function_call_output`、`tool_choice`、`max_output_tokens`、结构化输出与 reasoning effort，并丢弃严格网关不接受的 Responses 专属字段。
+  - `openai-responses-chat/response.ts` 将 Chat JSON/SSE 响应转换为 Responses JSON/SSE，覆盖文本增量、function call 参数增量、namespace 还原、完成/失败事件与 usage。
+  - `registry.ts` 仅在 Route 不原生支持客户端协议时选择适配器；原生 Responses Route 继续字节级直通，历史无 `apiProtocols` 的 Route 保持原有透传兼容行为。
+- 新增 `openai-chat-normalizer.ts`，从 model-proxy 主入口拆出 Chat 兼容归一化逻辑，并补充 Aliyun/DashScope 严格模式移除 `reasoning_effort`。
+
+### Fixed
+
+- 修复 Codex 使用仅声明 `openai-chat` 的 Provider Route（例如 Aliyun DashScope 预设）时被兼容检查和 writer 拒绝的问题；Broker/PWA 现统一复用共享适配策略，Codex 可经宿主代理调用 Chat-only 路由，无法适配的协议仍 fail-closed。
+- 修复 `refreshCredentialModels` 不会把新发现模型纳入 allowlist 的问题：此前已全选全部已知模型时，刷新后自动纳入新发现模型；此前只显式选择部分模型时，继续保持窄范围并仅清理已下线 ID。
+- 修复沙箱 Route 分配未同步模型展示/effort 元数据的问题：`SandboxModelProxyAssignmentRequest` 新增 `models`，PWA 透传 credential route 模型元数据，Broker 统一校验并在重新分配时合并或清空首条 Route 的 `models`。
+- 改进 Model Access 同步反馈：刷新后提示未勾选模型数量；同步已分配 sandbox 时显式展示 writer 的 `failed` 错误以及 `preserved` / `skipped` / `unsupported` 注意事项。
+
+### Tests
+
+- 新增 Responses→Chat 请求/响应/SSE 适配、工具与 namespace 还原、usage 统计、原生 Responses 直通与共享协议策略测试。
+- 新增模型刷新 allowlist 归并、Route models 元数据校验与分配合并、Broker/PWA 协议兼容与同步状态测试。
+
+### Compatibility
+
+- 不修改 SQLite schema、Gateway API、Companion API 或 Agent Runtime Protocol。
+- 当前仅实现 `openai-responses -> openai-chat` 单向适配；不新增 Chat→Responses 或 Anthropic↔OpenAI 转换。Claude Code 仍要求 `anthropic-messages`。
+- OpenCode / dsh / Qwen / Kimi / MCode / Pi 继续使用 `openai-chat`，现有常用预设已声明同类协议，不需要协议适配改造。
+- 历史无 `apiProtocols` 的旧 Route 保持原 passthrough 行为；在 Model Access 重新保存或刷新后写入预设协议元数据，随后启用协议适配。
+- 未执行真实上游 API 与真实 Codex 客户端 E2E；需在具备真实凭据的环境继续验证 Aliyun DashScope 等 Chat-only 网关的 Responses 适配链路。
+- core `0.4.69-dev.1` 随 dev 通道统一版本号并包含本次模型代理协议与元数据修复。
+
 ## 0.8.71-dev.1 (2026-12-26)
 
 **Nightly Docker E2E Qoder 镜像构建修复与 runtime smoke 加固**
