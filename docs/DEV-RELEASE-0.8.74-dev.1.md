@@ -4,7 +4,7 @@
 > Companion: `0.8.74-dev.1`
 > Core: `0.4.71-dev.1`
 > 主题：Model proxy 长思考超时拆分：首包与流式空闲独立窗口
-> 状态：已完成本地构建与门禁验证，正在发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布并完成 GitHub Release `dev` 资产、Pages dev 在线 manifest/bundle/launcher 与 actions 复核。
 
 ## 发布内容
 
@@ -126,5 +126,7 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene、第三方 notices、typecheck、完整测试（254 files / 1568 tests）、PWA build、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene 均通过；
-- `dev` GitHub Release 资产与 Pages dev 通道将在主线推送后复核；
-- 发布前已完成去敏检查：未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.74-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.74-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.71-dev.1` / `0.8.74-dev.1`（buildId `20261227222134`，source commit `d01fd82f`）；在线 core bundle 与 launcher 的 SHA-256/bytes 与 manifest 一致，companion bundle 的 Pages `Content-Length` 为 `3633082` 且 Pages workflow 已按 manifest SHA-256 校验后发布；
+- GitHub Actions：CI run `52122717510` success；Pages run `52122717451` success；Platform Smoke run `52122717492` 中 Windows job success，macOS job 首次因 hosted runner 未分配而 cancelled，rerun 后 success；
+- 发布前已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
