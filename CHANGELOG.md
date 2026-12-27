@@ -1,3 +1,27 @@
+## 0.8.73-dev.1 (2026-12-27)
+
+**Codex slash 模型发现修复与 dsh ACP 模型路由默认值修复**
+
+### Fixed
+
+- 修复 Codex ACP 裸模型 ID 被按第一个 `/` 拆分的问题：`MiniMax/minimax-m4` 此前被解析为 provider `MiniMax` + model `minimax-m4`，随后因无法与 Provider Route allowlist 精确对账而被隐藏。新增共享 `parseAcpPlainModelValue`，Codex 与 Claude Code ACP profile 改用裸 ID 解析，完整保留带 `/`、`#` 的模型 ID。
+- 修复 dsh ACP 在无显式 SHE 模型时回退到 `deepseek-official` 并触发 `model proxy route is not configured` 的问题：Broker dsh writer 在 `acp` profile patch 中同步管理 `acp.config.provider/model`，指向 `she-proxy` 的首个允许模型；保留用户自定义 ACP 设置与非 SHE provider，退出 model-proxy 时清理。
+- 修复 `CommunicationDeliveryWorker` 丢失已解析 Agent 模型的问题：mailbox 新建或复用运行时 session 时，将 `model` 透传到 `createSession` 与 `prompt`，避免忽略 Agent 模型选择。
+- 修复 sandbox 通用环境变量 fallback 指向 sidecar 根路径的问题：`SHE_MODEL_PROXY_BASE_URL`、`OPENAI_BASE_URL`、`DEEPSEEK_BASE_URL` 改为首个 Route 的完整 `/__she/routes/<id>/...` endpoint，避免命中 `model proxy route is not configured`。
+
+### Tests
+
+- 新增 Codex 与 Claude Code ACP 裸 slash 模型 ID 解析与选择回归测试。
+- 新增 dsh `acp` 插件默认模型写入、用户 ACP 设置保留、非 SHE provider 保留与退出清理测试。
+- 新增 `CommunicationDeliveryWorker` 模型透传测试与 Broker sandbox env endpoint 回归测试。
+
+### Compatibility
+
+- 不修改 SQLite schema、Gateway API、Companion API 或 Agent Runtime Protocol。
+- Codex 解析修复位于 `codex-acp-sidecar.mjs`，打包在 Codex worker 镜像内；已有 Codex sandbox 需重建 worker 镜像并用新镜像重建 sandbox，普通 restart 不会替换镜像。
+- dsh 修复主要由 Broker writer 与 control-plane 完成；已有 dsh sandbox 需在 Model Access 重新保存/分配 Route 触发 writer 重写配置并新建 session，或直接重建 sandbox。
+- 当前 dev 版本：Companion `0.8.73-dev.1` / Core `0.4.70-dev.1`。
+
 ## 0.8.72-dev.1 (2026-12-27)
 
 **Codex Responses→Chat 协议适配、模型刷新 allowlist 与 Provider Route 元数据同步**
