@@ -135,7 +135,9 @@ describe('standalone runtime-worker build helper', () => {
     expect(dockerfile).toContain('ENV SHE_CODEX_SIDECAR_PORT=4107')
     expect(dockerfile).toContain('ENV SHE_CODEX_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).toContain('ENV NO_BROWSER=1')
+    expect(dockerfile).toContain('ENV INITIAL_AGENT_MODE=agent-full-access')
     expect(launcher).toContain('NO_BROWSER')
+    expect(launcher).toContain('INITIAL_AGENT_MODE:-agent-full-access')
     expect(launcher).toContain('exec node /opt/she/codex-acp/codex-acp-sidecar.mjs')
   })
 

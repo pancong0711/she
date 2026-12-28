@@ -479,13 +479,22 @@ start command: she-codex-sidecar-start
   `call_id`。
 - 已存在的 Codex sandbox 需要重新应用 model-proxy 配置（重写 catalog）或重建后才会拿到新的
   `base_instructions`；宿主侧适配器修复即时生效，无需重建 sandbox。
-- `review_model` 指向 Route 首个模型，使 Codex 默认 `agent` 模式的自动审批 guardian 不再请求
-  provider 不存在的内置 `gpt-5.6-luna`。后台线程标题生成仍可能尝试内置
+- `review_model` 指向 Route 首个模型，使 Codex 若切回 `agent` 模式，其自动审批 guardian 不再
+  请求 provider 不存在的内置 `gpt-5.6-luna`。后台线程标题生成仍可能尝试内置
   `gpt-5.6-luna`，失败不影响主 prompt（已用 404 探针验证）。
 - SHE 不注入自造 `agentPreset` 或 no-subagent recipe。sidecar 默认 `NO_BROWSER=1`，登录态需
   预置 `~/.codex/auth.json` 或使用 API key / model-proxy。
 - 默认 `SHE_CODEX_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行；真实 Docker E2E 覆盖
   prompt、Team MCP、cancel、restart-resume 与并发。
+- **外部沙箱模式**：Codex 自带 Linux 内部沙箱（`read-only` / `workspace-write`，以及默认
+  `agent` 模式）会调用其包内 bundled `bwrap`。SHE Codex worker 运行在 rootless Docker 容器
+  内，容器层已通过只读 rootfs、`--cap-drop ALL`、`no-new-privileges`、受限挂载与网络模式
+  提供外部隔离，且容器内不允许再创建嵌套 user namespace；因此
+  `she-codex-sidecar-start` 默认设置 `INITIAL_AGENT_MODE=agent-full-access`（环境变量可显式
+  覆盖），避免 `exec_command` 以 `bwrap: No permissions to create a new namespace` 失败。
+  该默认值不改变 SHE 容器级边界；若需要 Codex 内部写入限制，应在支持嵌套 user namespace
+  的宿主上显式覆盖，或等待后续 Landlock/外部 sandbox 适配。已有 sandbox 需重建 worker
+  镜像/容器后生效。
 
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
