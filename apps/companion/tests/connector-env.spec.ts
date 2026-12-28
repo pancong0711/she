@@ -87,6 +87,8 @@ describe('PWA-managed connector env', () => {
       appSecret: 'super-secret-value',
       domain: 'feishu',
       requireMention: true,
+      progressMode: 'compact',
+      workerTaskDisplay: 'visible',
       allowedOpenIds: ['ou_test'],
       allowedChatIds: [],
       socketPath: '/run/user/1000/she/control.sock',
@@ -106,9 +108,13 @@ describe('PWA-managed connector env', () => {
       appIdConfigured: true,
       appSecretConfigured: true,
       allowedOpenIds: 'ou_test',
+      progressMode: 'compact',
+      workerTaskDisplay: 'visible',
       sheControlSocketConfigured: true,
     })
     expect(content).toContain('FEISHU4DSH_TASK_STATE_DIR=')
+    expect(content).toContain('FEISHU4DSH_PROGRESS_MODE=compact')
+    expect(content).toContain('FEISHU4DSH_WORKER_TASK_DISPLAY=visible')
     expect(JSON.stringify(summary)).not.toContain('super-secret-value')
   })
 
@@ -123,6 +129,8 @@ describe('PWA-managed connector env', () => {
       clientId: 'ding-client-id',
       clientSecret: 'ding-client-secret',
       robotCode: 'ding-robot',
+      progressMode: 'compact',
+      workerTaskDisplay: 'visible',
       requireMention: false,
       allowedSenderIds: 'staff-1,staff-2',
       allowedConversationIds: 'cid-1',
@@ -144,6 +152,8 @@ describe('PWA-managed connector env', () => {
       clientIdConfigured: true,
       clientSecretConfigured: true,
       robotCodeConfigured: true,
+      progressMode: 'compact',
+      workerTaskDisplay: 'visible',
       requireMention: false,
       allowedSenderIds: 'staff-1,staff-2',
       allowedConversationIds: 'cid-1',
@@ -154,6 +164,46 @@ describe('PWA-managed connector env', () => {
     expect(content).toContain('DINGTALK_SHE_CURSOR_FILE=')
     expect(content).toContain('DINGTALK4DSH_TASK_STATE_DIR=')
     expect(content).toContain('DINGTALK_HEALTH_PORT=9190')
+    expect(content).toContain('DINGTALK4DSH_PROGRESS_MODE=compact')
+    expect(content).toContain('DINGTALK4DSH_WORKER_TASK_DISPLAY=visible')
+  })
+
+  it('defaults progress and worker display modes and rejects invalid values at generation time', () => {
+    const dingtalk = {
+      channel: 'dingtalk',
+      connectorId: 'dingtalk-owner',
+      healthPort: 9190,
+      clientId: 'ding-client-id',
+      clientSecret: 'ding-client-secret',
+    }
+    const feishu = {
+      channel: 'feishu',
+      connectorId: 'feishu-owner',
+      healthPort: 9090,
+      appId: 'cli_test',
+      appSecret: 'app-secret',
+    }
+    const dingtalkContent = serializeConnectorEnv(dingtalk)
+    expect(dingtalkContent).toContain('DINGTALK4DSH_PROGRESS_MODE=collapse')
+    expect(dingtalkContent).toContain('DINGTALK4DSH_WORKER_TASK_DISPLAY=summary-only')
+    expect(serializeConnectorEnv({ ...dingtalk, progressMode: 'verbose' })).toContain('DINGTALK4DSH_PROGRESS_MODE=verbose')
+    expect(serializeConnectorEnv({ ...dingtalk, workerTaskDisplay: 'visible' })).toContain('DINGTALK4DSH_WORKER_TASK_DISPLAY=visible')
+    expect(() => serializeConnectorEnv({ ...dingtalk, progressMode: 'streaming' })).toThrow(/collapse, compact or verbose/)
+    expect(() => serializeConnectorEnv({ ...dingtalk, workerTaskDisplay: 'all' })).toThrow(/summary-only or visible/)
+
+    const feishuContent = serializeConnectorEnv(feishu)
+    expect(feishuContent).toContain('FEISHU4DSH_PROGRESS_MODE=collapse')
+    expect(feishuContent).toContain('FEISHU4DSH_WORKER_TASK_DISPLAY=summary-only')
+    expect(() => serializeConnectorEnv({ ...feishu, progressMode: 'streaming' })).toThrow(/collapse, compact or verbose/)
+    expect(() => serializeConnectorEnv({ ...feishu, workerTaskDisplay: 'all' })).toThrow(/summary-only or visible/)
+  })
+
+  it('reads legacy env files without progress settings using the safe defaults', async () => {
+    const envRoot = await tempRoot()
+    const path = join(envRoot, '20261203-feishu-owner.env')
+    await writeFile(path, 'FEISHU_APP_ID=cli_test\nFEISHU_APP_SECRET=secret\n', { mode: 0o600 })
+    const summary = await readManagedConnectorEnv(path, envRoot)
+    expect(summary).toMatchObject({ progressMode: 'collapse', workerTaskDisplay: 'summary-only' })
   })
 
   it('rejects env writes outside the managed config directory', async () => {

@@ -470,6 +470,8 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
       (existing.path ?? '') !== row.envFile.trim()
       || (existing.clientId ?? '') !== row.clientId.trim()
       || (existing.robotCode ?? '') !== row.robotCode.trim()
+      || (existing.progressMode ?? 'collapse') !== row.progressMode
+      || (existing.workerTaskDisplay ?? 'summary-only') !== row.workerTaskDisplay
       || (existing.requireMention ?? true) !== row.requireMention
       || (existing.allowedSenderIds ?? '') !== row.allowedSenderIds.trim()
       || (existing.allowedConversationIds ?? '') !== row.allowedConversationIds.trim()
@@ -490,6 +492,8 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
       robotCode: row.robotCode.trim(),
       instanceLabel: row.label.trim() || row.id,
       requireMention: row.requireMention,
+      progressMode: row.progressMode,
+      workerTaskDisplay: row.workerTaskDisplay,
       allowedSenderIds: row.allowedSenderIds,
       allowedConversationIds: row.allowedConversationIds,
     })
@@ -504,6 +508,8 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
     (existing.path ?? '') !== row.envFile.trim()
     || (existing.appId ?? '') !== row.appId.trim()
     || (existing.domain ?? 'feishu') !== row.domain
+    || (existing.progressMode ?? 'collapse') !== row.progressMode
+    || (existing.workerTaskDisplay ?? 'summary-only') !== row.workerTaskDisplay
     || (existing.requireMention ?? true) !== row.requireMention
     || (existing.allowedOpenIds ?? '') !== row.allowedOpenIds.trim()
     || (existing.allowedChatIds ?? '') !== row.allowedChatIds.trim()
@@ -523,6 +529,8 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
     appSecret: row.appSecret,
     domain: row.domain,
     requireMention: row.requireMention,
+    progressMode: row.progressMode,
+    workerTaskDisplay: row.workerTaskDisplay,
     allowedOpenIds: row.allowedOpenIds,
     allowedChatIds: row.allowedChatIds,
   })
@@ -864,6 +872,23 @@ onBeforeUnmount(() => {
                 <input v-model="connector.robotCode" autocomplete="off" spellcheck="false" placeholder="钉钉机器人 Robot Code" />
               </label>
             </template>
+            <label>
+              Agent 过程进度模式
+              <select v-model="connector.progressMode">
+                <option value="collapse">collapse（默认，压缩过程输出）</option>
+                <option value="compact">compact</option>
+                <option value="verbose">verbose（逐事件调试）</option>
+              </select>
+              <small class="muted small-note">写入 FEISHU4DSH_PROGRESS_MODE 或 DINGTALK4DSH_PROGRESS_MODE；不影响 Worker 独立最终结果。</small>
+            </label>
+            <label>
+              Worker 独立结果展示
+              <select v-model="connector.workerTaskDisplay">
+                <option value="summary-only">summary-only（默认，仅汇总）</option>
+                <option value="visible">visible（Worker 最终正文/文件独立发送）</option>
+              </select>
+              <small class="muted small-note">写入 FEISHU4DSH_WORKER_TASK_DISPLAY 或 DINGTALK4DSH_WORKER_TASK_DISPLAY；需 feishu4dsh 0.30.2+。</small>
+            </label>
           </div>
 
           <details class="connector-advanced">

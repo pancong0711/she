@@ -75,6 +75,41 @@ function pinnedAsset(input) {
  * validate against their own immutable package set instead of the latest pin.
  */
 export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
+  '0.30.2': Object.freeze({
+    version: '0.30.2',
+    tag: 'connector-v0.30.2',
+    sheClientVersion: '0.1.6',
+    sheProtocolVersion: '0.1.4',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.30.2',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.30.2.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.30.2/feishu4dsh-0.30.2.tgz`,
+        sha256: '26a4c3e79f45339824ba7986c30fa00863a015a81c2f6cabb4d47b43daa176e0',
+      }),
+      pinnedAsset({
+        version: '0.30.2',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.6.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.6-packages.1/she-client-0.1.6.tgz`,
+        sha256: 'ece643b6367fb1ed06f02cc218854ff1ef4e5b54eedd5a6aaeb56c4720e51cec',
+      }),
+      pinnedAsset({
+        version: '0.30.2',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.4.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.6-packages.1/she-protocol-0.1.4.tgz`,
+        sha256: '6456df3b787dca58f83e7aaec8d03913ea7944615cfcee4dcde72fe87bcd6f40',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
   '0.30.1': Object.freeze({
     version: '0.30.1',
     tag: 'connector-v0.30.1',
@@ -357,7 +392,7 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
-export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.30.1'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.30.2'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 export const SHE_CONNECTOR_CLIENT_VERSION = FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION].sheClientVersion
 export const SHE_CONNECTOR_PROTOCOL_VERSION = FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION].sheProtocolVersion

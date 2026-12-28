@@ -132,12 +132,17 @@ export async function* subscribeGatewayEvents(
 
 
 
+export type TaskProgressMode = 'collapse' | 'compact' | 'verbose'
+export type WorkerTaskDisplay = 'summary-only' | 'visible'
+
 export interface FeishuConnectorEnvInput {
   readonly channel: 'feishu'
   readonly appId: string
   readonly appSecret: string
   readonly domain?: 'feishu' | 'lark'
   readonly requireMention?: boolean
+  readonly progressMode?: TaskProgressMode
+  readonly workerTaskDisplay?: WorkerTaskDisplay
   readonly allowedOpenIds?: string
   readonly allowedChatIds?: string
 }
@@ -149,6 +154,8 @@ export interface DingTalkConnectorEnvInput {
   readonly robotCode?: string
   readonly instanceLabel?: string
   readonly requireMention?: boolean
+  readonly progressMode?: TaskProgressMode
+  readonly workerTaskDisplay?: WorkerTaskDisplay
   readonly allowedSenderIds?: string
   readonly allowedConversationIds?: string
 }
@@ -179,6 +186,8 @@ export interface ConnectorEnvStatus {
   readonly robotCodeConfigured?: boolean
   readonly allowedSenderIds?: string
   readonly allowedConversationIds?: string
+  readonly progressMode?: TaskProgressMode
+  readonly workerTaskDisplay?: WorkerTaskDisplay
   readonly requireMention?: boolean
   readonly sheControlSocketConfigured?: boolean
   readonly sheTokenFileConfigured?: boolean

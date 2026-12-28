@@ -11,6 +11,8 @@ export const FEISHU_CONNECTOR_BASE_PORT = 9090
 export const DINGTALK_CONNECTOR_BASE_PORT = 9190
 export const FEISHU_CONNECTOR_CAPABILITIES = Object.freeze(['text.inbound', 'text.outbound', 'card.outbound'])
 export const DINGTALK_CONNECTOR_CAPABILITIES = Object.freeze(['text.inbound', 'text.outbound', 'markdown.outbound'])
+export const TASK_PROGRESS_MODES = Object.freeze(['collapse', 'compact', 'verbose'])
+export const WORKER_TASK_DISPLAY_MODES = Object.freeze(['summary-only', 'visible'])
 
 const SECRET_KEYS = new Set(['FEISHU_APP_SECRET', 'DINGTALK_CLIENT_SECRET'])
 
@@ -224,9 +226,37 @@ export function normalizeFeishuConnectorInput(input) {
     appSecret,
     domain,
     requireMention: input?.requireMention !== false,
+    progressMode: normalizeTaskProgressMode(input?.progressMode),
+    workerTaskDisplay: normalizeWorkerTaskDisplay(input?.workerTaskDisplay),
     allowedOpenIds,
     allowedChatIds,
   }
+}
+
+function normalizeTaskProgressMode(value) {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return 'collapse'
+  if (!TASK_PROGRESS_MODES.includes(raw)) {
+    throw new Error('progress mode must be collapse, compact or verbose')
+  }
+  return raw
+}
+
+function normalizeWorkerTaskDisplay(value) {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return 'summary-only'
+  if (!WORKER_TASK_DISPLAY_MODES.includes(raw)) {
+    throw new Error('worker task display must be summary-only or visible')
+  }
+  return raw
+}
+
+function readTaskProgressMode(value) {
+  return TASK_PROGRESS_MODES.includes(value) ? value : 'collapse'
+}
+
+function readWorkerTaskDisplay(value) {
+  return WORKER_TASK_DISPLAY_MODES.includes(value) ? value : 'summary-only'
 }
 
 export function normalizeDingTalkConnectorInput(input) {
@@ -237,6 +267,8 @@ export function normalizeDingTalkConnectorInput(input) {
   if (clientSecret === '') throw new Error('DingTalk Client Secret is required')
   if (clientSecret.length > 2_048) throw new Error('DingTalk Client Secret is too long')
   const robotCode = optionalEnvValue(input?.robotCode, 'DingTalk Robot Code', 300)
+  const progressMode = normalizeTaskProgressMode(input?.progressMode)
+  const workerTaskDisplay = normalizeWorkerTaskDisplay(input?.workerTaskDisplay)
   const allowedSenderIds = String(input?.allowedSenderIds ?? '').split(',').map(item => item.trim()).filter(Boolean)
   const allowedConversationIds = String(input?.allowedConversationIds ?? '').split(',').map(item => item.trim()).filter(Boolean)
   for (const id of allowedSenderIds) envValue(id, 'allowed DingTalk sender id', 300)
@@ -245,6 +277,8 @@ export function normalizeDingTalkConnectorInput(input) {
     clientId,
     clientSecret,
     ...(robotCode === undefined ? {} : { robotCode }),
+    progressMode,
+    workerTaskDisplay,
     requireMention: input?.requireMention !== false,
     allowedSenderIds,
     allowedConversationIds,
@@ -266,6 +300,8 @@ export function serializeFeishuConnectorEnv(input) {
     `FEISHU_APP_SECRET=${envValue(config.appSecret, 'FEISHU_APP_SECRET', 2_048)}`,
     `FEISHU_DOMAIN=${config.domain}`,
     `FEISHU_REQUIRE_MENTION=${config.requireMention ? '1' : '0'}`,
+    `FEISHU4DSH_PROGRESS_MODE=${config.progressMode}`,
+    `FEISHU4DSH_WORKER_TASK_DISPLAY=${config.workerTaskDisplay}`,
   ]
   if (config.allowedOpenIds.length > 0) lines.push(`FEISHU_ALLOWED_OPEN_IDS=${config.allowedOpenIds.join(',')}`)
   if (config.allowedChatIds.length > 0) lines.push(`FEISHU_ALLOWED_CHAT_IDS=${config.allowedChatIds.join(',')}`)
@@ -290,6 +326,8 @@ export function serializeDingTalkConnectorEnv(input) {
     `DINGTALK_CLIENT_ID=${envValue(config.clientId, 'DINGTALK_CLIENT_ID', 300)}`,
     `DINGTALK_CLIENT_SECRET=${envValue(config.clientSecret, 'DINGTALK_CLIENT_SECRET', 2_048)}`,
     `DINGTALK_REQUIRE_MENTION=${config.requireMention ? '1' : '0'}`,
+    `DINGTALK4DSH_PROGRESS_MODE=${config.progressMode}`,
+    `DINGTALK4DSH_WORKER_TASK_DISPLAY=${config.workerTaskDisplay}`,
   ]
   if (instanceLabel !== undefined) lines.push(`DINGTALK_INSTANCE_LABEL=${instanceLabel}`)
   if (config.robotCode !== undefined) lines.push(`DINGTALK_ROBOT_CODE=${envValue(config.robotCode, 'DINGTALK_ROBOT_CODE', 300)}`)
@@ -356,6 +394,8 @@ export async function readManagedConnectorEnv(path, envRoot) {
       clientSecretConfigured,
       robotCode: env.DINGTALK_ROBOT_CODE ?? '',
       robotCodeConfigured: typeof env.DINGTALK_ROBOT_CODE === 'string' && env.DINGTALK_ROBOT_CODE !== '',
+      progressMode: readTaskProgressMode(env.DINGTALK4DSH_PROGRESS_MODE),
+      workerTaskDisplay: readWorkerTaskDisplay(env.DINGTALK4DSH_WORKER_TASK_DISPLAY),
       requireMention: env.DINGTALK_REQUIRE_MENTION !== '0',
       allowedSenderIds: env.DINGTALK_ALLOWED_SENDER_IDS ?? '',
       allowedConversationIds: env.DINGTALK_ALLOWED_CONVERSATION_IDS ?? '',
@@ -373,6 +413,8 @@ export async function readManagedConnectorEnv(path, envRoot) {
     appSecretConfigured,
     domain: env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu',
     requireMention: env.FEISHU_REQUIRE_MENTION !== '0',
+    progressMode: readTaskProgressMode(env.FEISHU4DSH_PROGRESS_MODE),
+    workerTaskDisplay: readWorkerTaskDisplay(env.FEISHU4DSH_WORKER_TASK_DISPLAY),
     allowedOpenIds: env.FEISHU_ALLOWED_OPEN_IDS ?? '',
     allowedChatIds: env.FEISHU_ALLOWED_CHAT_IDS ?? '',
     credentialsConfigured: appIdConfigured && appSecretConfigured,

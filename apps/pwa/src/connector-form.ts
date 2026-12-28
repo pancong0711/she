@@ -4,6 +4,8 @@ import type {
   ConnectorEnvStatus,
   ConnectorInstanceView,
   ConnectorRegistryView,
+  TaskProgressMode,
+  WorkerTaskDisplay,
 } from './api'
 import type { ConnectorChannel, ConnectorSetupDefaults } from './connector-setup'
 
@@ -43,6 +45,8 @@ export interface EditableConnector {
   clientId: string
   clientSecret: string
   robotCode: string
+  progressMode: TaskProgressMode
+  workerTaskDisplay: WorkerTaskDisplay
   allowedSenderIds: string
   allowedConversationIds: string
   /** Fields shared by both channels. */
@@ -88,6 +92,8 @@ export function editableFromView(connector: ConnectorInstanceView, env: Connecto
     clientId: env?.clientIdConfigured === true ? (env.clientId ?? '') : '',
     clientSecret: '',
     robotCode: env?.robotCode ?? '',
+    progressMode: env?.progressMode ?? 'collapse',
+    workerTaskDisplay: env?.workerTaskDisplay ?? 'summary-only',
     allowedSenderIds: env?.allowedSenderIds ?? '',
     allowedConversationIds: env?.allowedConversationIds ?? '',
     requireMention: env?.requireMention ?? true,
@@ -106,6 +112,8 @@ export function withEnvStatus(row: EditableConnector, env: ConnectorEnvStatus | 
       ...row,
       clientId: env.clientIdConfigured === true ? (env.clientId ?? '') : row.clientId,
       robotCode: env.robotCode ?? row.robotCode,
+      progressMode: env.progressMode ?? row.progressMode,
+      workerTaskDisplay: env.workerTaskDisplay ?? row.workerTaskDisplay,
       allowedSenderIds: env.allowedSenderIds ?? row.allowedSenderIds,
       allowedConversationIds: env.allowedConversationIds ?? row.allowedConversationIds,
       requireMention: env.requireMention ?? row.requireMention,
@@ -119,6 +127,8 @@ export function withEnvStatus(row: EditableConnector, env: ConnectorEnvStatus | 
     domain: env.domain ?? 'feishu',
     allowedOpenIds: env.allowedOpenIds ?? row.allowedOpenIds,
     allowedChatIds: env.allowedChatIds ?? row.allowedChatIds,
+    progressMode: env.progressMode ?? row.progressMode,
+    workerTaskDisplay: env.workerTaskDisplay ?? row.workerTaskDisplay,
     requireMention: env.requireMention ?? row.requireMention,
     envConfigured: env.credentialsConfigured === true,
     envSecretConfigured: env.appSecretConfigured === true,
@@ -154,6 +164,8 @@ export function defaultConnectorDraft(channel: ConnectorChannel, defaults: Conne
     clientId: '',
     clientSecret: '',
     robotCode: '',
+    progressMode: 'collapse',
+    workerTaskDisplay: 'summary-only',
     allowedSenderIds: '',
     allowedConversationIds: '',
     requireMention: true,
