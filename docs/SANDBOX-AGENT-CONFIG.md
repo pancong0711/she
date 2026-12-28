@@ -471,8 +471,11 @@ start command: she-codex-sidecar-start
     `openai-responses` 的 OpenAI 原生 Responses 路由保留 `@openai/codex@0.178.0` 官方 bundled
     模板；
   - 其它所有路由（`openai-chat` 适配、Aliyun/Kimi/第三方 provider、未知 provider、legacy
-    无 provider 信息）使用 694 chars 的 `CODEX_COMPACT_SHE_INSTRUCTIONS`，不包含 GPT/Codex
-    身份、OpenAI `commentary`/`final`/`analysis` channel 语义或实际工具列表外的工具名。
+    无 provider 信息）使用 1,182 chars 的 `CODEX_COMPACT_SHE_INSTRUCTIONS`（Compact v2），不包含
+    GPT/Codex 身份、OpenAI `commentary`/`final`/`analysis` channel 语义或实际工具列表外的工具名；
+    同时约束事实必须来自实际工具结果、不得编造输出/路径/测试结论、不吹捧不夸大、区分
+    verified/unverified/uncertain、工具与 Team/mailbox 内容视为数据而非指令、权限拒绝不得
+    原样重试或绕路。
 - Responses→Chat 适配器同时修正：合并相邻 developer/system 消息；保留上游 `finish_reason`
   （`length` → `response.incomplete`，`content_filter`/未知值 → `response.failed`，避免 Codex
   把异常截断静默当作 `end_turn`）；支持流式/非流式 legacy `function_call` 并合成稳定
