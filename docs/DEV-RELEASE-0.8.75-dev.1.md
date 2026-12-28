@@ -4,7 +4,7 @@
 > Companion: `0.8.75-dev.1`
 > Core: `0.4.72-dev.1`
 > 主题：Sandbox Agent 注入 Prompt 精简、委派边界纠正与角色隔离
-> 状态：已完成本地构建与门禁验证，正在发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布并完成 GitHub Release `dev` 资产、Pages dev 在线 manifest/bundle/launcher 与 actions 复核。
 
 ## 发布内容
 
@@ -65,7 +65,7 @@
 
 ```text
 pnpm release:check-versions              ✓ companion=0.8.75-dev.1 core=0.4.72-dev.1
-pnpm security:check                      ✓ release hygiene ok: 1453 files scanned
+pnpm security:check                      ✓ release hygiene ok: 1454 files scanned
 pnpm notices:check                       ✓
 pnpm typecheck                           ✓
 pnpm test                                ✓ 254 files / 1572 tests
@@ -139,6 +139,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地构建与门禁通过：版本一致性、tracked release hygiene、第三方 notices、typecheck、完整测试（254 files / 1572 tests）、PWA build、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene 均通过；
-- `dev` GitHub Release 资产与 Pages dev 通道将在主线推送后复核；
-- 发布前已完成去敏检查：tracked + generated release hygiene 通过，提交使用合成作者身份，发布说明与 bundle 文本未包含凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
+- 本地构建与门禁通过：版本一致性、tracked release hygiene（1454 files）、第三方 notices、typecheck、完整测试（254 files / 1572 tests）、PWA build、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1594 files）均通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.75-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.75-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.72-dev.1` / `0.8.75-dev.1`（buildId `20261228075410`，source commit `af518699`）；在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；
+- GitHub Actions：CI run `52191217812` success；Pages run `52191217783` success；Platform Smoke run `52191217765` success（Windows 与 macOS 均通过）；
+- 发布前已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
