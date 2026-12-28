@@ -1,3 +1,26 @@
+## 0.8.81-dev.1 (2026-12-28)
+
+**Team 任务 Prompt 恢复 Coordinator/Worker 共享区协作闭环**
+
+### Fixed
+
+- `buildTaskTeamPromptContext` 恢复四步协作闭环提示，避免精简后模型漏掉把任务需求落到共享区、误用消息工具或由 Worker 手发完成通知：
+  - Coordinator：在自己的 task dir 写 `brief.md` + inputs；调用 `team_delegate_task(workerAgentId, title, briefPath/inputPaths; omit resultPath)` 创建子任务并激活 Worker；随后以 `team_wait_for_task`（有界）等待，子任务运行中不得结束 turn；
+  - Worker：从 Coordinator 共享区读取 brief/inputs，在自身共享区 task dir 写 `result.md` 与 `result/`；
+  - 完成回执由宿主自动生成 `task.report` 投递到 Coordinator mailbox；Coordinator 不得用 `team_send_message` 重复结果，Worker 不再发送完成 mail；
+  - `team_send_message` 仅用于短指针、缺文件或决策，不用于新建委派或完成回执。
+- 保持精简预算：4 成员 fixture 下 Coordinator Team context 1,243 chars（≤1,250）、Worker 649 chars（≤650）、Worker combined 817 chars（≤850）。
+
+### Tests
+
+- 更新 `apps/control-plane/tests/team-prompt-context.spec.ts`：新增共享区委派与自动 `task.report` 闭环断言，校验 Worker 不出现 `team_delegate_task`。
+- 全量门禁：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（255 files / 1595 tests）。
+
+### Compatibility
+
+- 仅调整 SHE 注入的 Team context 文案；不修改 Team MCP schema、Team tool 权限、Task/Gateway/Companion API、SQLite schema 或 `task.report` 宿主机制。
+- 当前 dev 版本：Companion `0.8.81-dev.1` / Core `0.4.78-dev.1`。
+
 ## 0.8.80-dev.1 (2026-12-28)
 
 **Codex Compact Prompt v2：证据 Grounding、反吹捧与权限拒绝约束**
