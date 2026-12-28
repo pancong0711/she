@@ -1,3 +1,24 @@
+## 0.8.79-dev.1 (2026-12-28)
+
+**Codex ACP 外部沙箱模式适配（内置 bwrap 冲突修复）**
+
+### Changed
+
+- Codex ACP worker 镜像与 `she-codex-sidecar-start` launcher 默认设置 `INITIAL_AGENT_MODE=agent-full-access`（支持同名环境变量显式覆盖），避免 Codex 在 SHE 的 rootless/cap-drop 容器内调用 bundled `bwrap` 创建嵌套 user namespace 并以 `bwrap: No permissions to create a new namespace` 失败；SHE 容器继续作为外部 OS 隔离边界（只读 rootfs、cap-drop ALL、no-new-privileges、受限挂载与网络模式）。
+- Codex recipe notes 与 `docs/SANDBOX-AGENT-CONFIG.md` / `docs/AGENT-RUNTIME-RECIPES.md` 补充外部沙箱模式说明；新增修复记录 `docs/20261228-修复-Codex沙箱内置bwrap与SHE容器冲突.md`。
+- 不修改 DSH（其 Linux runner 按 `bwrap -> landlock` 探测并已使用 Landlock fallback），不放宽容器 AppArmor/seccomp/capability，不在 bwrap 失败时回退到宿主非沙箱执行。
+
+### Tests
+
+- 新增 runtime-worker Dockerfile/launcher 与 recipe 契约断言，验证 `ENV INITIAL_AGENT_MODE=agent-full-access` 和 launcher 默认值/覆盖语义。
+- 在 `she-codex-acp-worker:0.1.0` 等价安全参数容器内复现：Codex 默认 `agent` 模式 `exec_command` 因 bundled bwrap 失败；设置 `INITIAL_AGENT_MODE=agent-full-access` 后同一命令成功。
+
+### Compatibility
+
+- 需重新构建 `she-codex-acp-worker:0.1.0` 并重建已有 Codex sandbox 后生效；仅刷新 model-proxy 配置不会重建容器。
+- `INITIAL_AGENT_MODE` 只控制 ACP 新会话初始模式；人工或协议切回 `read-only`/`workspace-write` 仍会调用 Codex 内部 bwrap，可能在 rootless/cap-drop 容器内失败。
+- 当前 dev 版本：Companion `0.8.79-dev.1` / Core `0.4.76-dev.1`。
+
 ## 0.8.78-dev.1 (2026-12-28)
 
 **Codex 非 OpenAI 路由 Prompt 适配与 SHE 注入提示词精简**
