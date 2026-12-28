@@ -1,3 +1,26 @@
+## 0.8.76-dev.1 (2026-12-28)
+
+**feishu4dsh 0.30.2 协同接入与飞书/钉钉进度展示托管配置**
+
+### Changed
+
+- `feishu4dsh` connector pin 推进到已审核的 `0.30.2`（`connector-v0.30.2`）：新增 connector 资产 SHA-256 pin，保留 `0.30.1` 等旧 pinned release；`@she/client 0.1.6` / `@she/protocol 0.1.4` 依赖保持不变。
+- Companion 生成飞书/钉钉 Connector 0600 env 文件时写入并校验 `FEISHU4DSH_PROGRESS_MODE` / `DINGTALK4DSH_PROGRESS_MODE`（`collapse|compact|verbose`，默认 `collapse`）与 `FEISHU4DSH_WORKER_TASK_DISPLAY` / `DINGTALK4DSH_WORKER_TASK_DISPLAY`（`summary-only|visible`，默认 `summary-only`）；非法值在生成阶段失败，旧 env 文件缺少配置时回退安全默认值。
+- PWA Connector 表单为飞书和钉钉提供“Agent 过程进度模式”和“Worker 独立结果展示”托管配置，保存时写入对应环境变量并纳入非 Secret 变更检测；不进入 Connector Registry，不涉及 Secret 回显。
+- `scripts/pwa-layout-mock-api.mjs` 同步 connector `0.30.2` 状态与 env 字段。
+
+### Tests
+
+- `apps/companion/tests/feishu4dsh-connector-release.spec.ts` 覆盖 0.30.2 资产 SHA、旧 pinned release 保留、最新版本判定和 upstream 状态。
+- `apps/companion/tests/connector-env.spec.ts` 覆盖双渠道 env 写入、默认值、非法值拒绝和旧 env 回退。
+- `apps/pwa/tests/connector-form.spec.ts` 覆盖双渠道状态回填与安全默认值。
+
+### Compatibility
+
+- 不修改 Team MCP schema、控制面 API、SQLite schema、Gateway 协议或 Companion API。
+- feishu4dsh 0.30.2 继续使用 SHE packages `v0.1.6-packages.1`；新增的进程摘要、Worker 展示策略和稳定卡片目标恢复由 connector 侧执行。
+- 当前 dev 版本：Companion `0.8.76-dev.1` / Core `0.4.73-dev.1`。
+
 ## 0.8.75-dev.1 (2026-12-27)
 
 **Sandbox Agent 注入 Prompt 精简与委派边界纠正**
