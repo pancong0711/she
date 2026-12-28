@@ -65,6 +65,140 @@ describe('she CLI', () => {
       data: [{ id: 'topic-1', title: 'CLI topic' }],
     })
   })
+  it('manages Topic.tags and clears conversation Topic labels through the CLI', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-tags-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'control.sock')
+    const baseTopic = {
+      id: 'topic-1',
+      title: 'Paper Project',
+      status: 'active' as const,
+      tags: ['research'],
+      counts: { agents: 0, sessions: 0, tasks: 0, runningTasks: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+      lastActiveAt: 1,
+    }
+    let route: import('@she/protocol').ConversationRouteView = {
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      workspaceId: 'ws-1',
+      activeAgentId: 'agent-1',
+      activeAgentSessionId: 'session-1',
+      selectedBy: { kind: 'user', id: 'seed' },
+      updatedAt: 1,
+    }
+    const topicUpdates: Array<Record<string, unknown>> = []
+    const routeUpdates: Array<Record<string, unknown>> = []
+    const createdTopics: Array<Record<string, unknown>> = []
+    const server = new ControlPlaneServer({
+      socketPath,
+      serverVersion: 'test',
+      handlers: {
+        async command() { throw new Error('not used') },
+        async message() { throw new Error('not used') },
+        async interaction() { throw new Error('not used') },
+        async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+      },
+      topics: {
+        async listTopics() { return [baseTopic] },
+        async getTopic(id: string) {
+          return id === baseTopic.id ? { ...baseTopic, bindings: [], sessions: [], tasks: [] } : undefined
+        },
+        async listBindings() { return [] },
+        async listSessions() { return [] },
+        async createTopic(input: Record<string, unknown>) {
+          createdTopics.push(input)
+          return { ...baseTopic, id: 'topic-created', title: String(input.title), tags: input.tags, bindings: [], sessions: [], tasks: [] }
+        },
+        async updateTopic(id: string, input: Record<string, unknown>) {
+          topicUpdates.push({ id, ...input })
+          return { ...baseTopic, id, ...input, bindings: [], sessions: [], tasks: [] }
+        },
+        async archiveTopic(id: string) { return { ...baseTopic, id, status: 'archived' as const, bindings: [], sessions: [], tasks: [] } },
+        async createBinding() { throw new Error('not used') },
+        async unbind() { throw new Error('not used') },
+        async createSession() { throw new Error('not used') },
+        async resumeSession() { throw new Error('not used') },
+        async closeSession() { throw new Error('not used') },
+      },
+      conversationRoutes: {
+        async getConversationRoute() { return route },
+        async putConversationRoute(_connectorId, _conversationKey, input) {
+          routeUpdates.push({ ...input })
+          const { topicId: _oldTopic, ...rest } = route
+          route = input.topicId === null
+            ? rest
+            : input.topicId === undefined
+              ? route
+              : { ...route, topicId: input.topicId }
+          return route
+        },
+      },
+      eventStore: new InMemoryEventStore(),
+    })
+    await server.start()
+    cleanup.push(() => server.close())
+
+    const filtered = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'tag', 'list', '--query', 'research',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(filtered.stdout)).toMatchObject({
+      ok: true,
+      command: 'tag.list',
+      data: [{ id: 'topic-1', title: 'Paper Project', tags: ['research'] }],
+    })
+
+    const used = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'tag', 'use', 'Paper Project', '--conversation', 'chat-1',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(used.stdout)).toMatchObject({ ok: true, command: 'tag.use', data: { topicId: 'topic-1' } })
+    expect(routeUpdates[0]).toMatchObject({
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      agentSessionId: 'session-1',
+      topicId: 'topic-1',
+    })
+
+    const cleared = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'tag', 'clear', '--conversation', 'chat-1',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ ok: true, command: 'tag.clear' })
+    expect(routeUpdates[1]).toMatchObject({
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      agentSessionId: 'session-1',
+      topicId: null,
+    })
+
+    const added = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'topic', 'update', 'topic-1', '--tag-add', 'writing,ops',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(added.stdout)).toMatchObject({ ok: true, command: 'topic.update' })
+    expect(topicUpdates[0]).toMatchObject({ id: 'topic-1', tags: ['research', 'writing', 'ops'] })
+
+    const clearedTags = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'topic', 'update', 'topic-1', '--tags', '',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(clearedTags.stdout)).toMatchObject({ ok: true, command: 'topic.update' })
+    expect(topicUpdates[1]).toMatchObject({ id: 'topic-1', tags: [] })
+
+    const created = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'tag', 'new', 'Inbox', '--tags', 'alpha,beta', '--use', '--conversation', 'chat-1',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(created.stdout)).toMatchObject({
+      ok: true,
+      command: 'tag.new',
+      data: { topic: { id: 'topic-created', title: 'Inbox' }, route: { topicId: 'topic-created' } },
+    })
+    expect(createdTopics[0]).toMatchObject({ title: 'Inbox', tags: ['alpha', 'beta'] })
+  })
+
   it('creates a topic with versioned JSON output', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-cli-create-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

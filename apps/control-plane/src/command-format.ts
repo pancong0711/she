@@ -98,9 +98,15 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     topLevelCommands: ['/tag'],
     commands: [
       { usage: '/tag', description: '查看当前会话的 Topic 标签（仅归类，不改变执行/权限）' },
-      { usage: '/tag <topic-id>', description: '将当前会话标记到指定 Topic 标签' },
-      { usage: '/tag clear', description: '清除当前会话的 Topic 标签，使用隐藏未归类占位' },
-      { usage: '/tag list', description: '列出可选的用户可见 Topic 标签' },
+      { usage: '/tag <topic-id|标题>', description: '将当前会话标记到指定 Topic 标签（`/tag use` 的兼容写法）' },
+      { usage: '/tag use <topic-id|标题>', description: '按 Topic ID 或精确标题选择当前会话的 Topic 标签' },
+      { usage: '/tag set <topic-id>', description: '按 Topic ID 设置当前会话的 Topic 标签' },
+      { usage: '/tag clear', description: '清除当前会话的 Topic 标签（写 NULL，不改变 Workspace/Agent/Session）' },
+      { usage: '/tag list [关键字]', description: '列出或按标题/ID/tags 过滤可选 Topic 标签，并显示 topic.tags' },
+      { usage: '/tag new <标题> [--tags a,b]', description: '新建 Topic 并绑定到当前会话（owner）' },
+      { usage: '/tag rename <topic-id|current> <新标题>', description: '修改 Topic 标题（owner）' },
+      { usage: '/tag archive <topic-id|current>', description: '归档 Topic（owner）' },
+      { usage: '/tag restore <topic-id|current>', description: '恢复已归档 Topic（owner）' },
     ],
   },
   {

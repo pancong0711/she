@@ -368,6 +368,10 @@ function modelEntriesFromPayload(payload) {
 export function mergeAllowedModelsAfterRefresh(previousModels, previousAllowedModels, discoveredModels) {
   const nextIds = new Set(discoveredModels.map(model => model.id))
   if (previousAllowedModels === undefined) return undefined
+  // An empty allowlist is the existing UI's "do not enable an allowlist"
+  // state. Do not let Array.every() treat it as "all previously known models
+  // selected", which would unexpectedly turn a refresh into a full allowlist.
+  if (previousAllowedModels.length === 0) return []
   const oldIds = (previousModels ?? []).map(model => model.id)
   const previousAllowed = new Set(previousAllowedModels)
   const selectedAllPreviouslyKnown = oldIds.length > 0 && oldIds.every(id => previousAllowed.has(id))

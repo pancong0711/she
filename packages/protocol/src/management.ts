@@ -120,7 +120,11 @@ export interface ConversationRouteView {
 
 /** Explicit user/system route change for one external conversation. */
 export interface PutConversationRouteRequest {
-  readonly topicId?: string
+  /**
+   * Omit to preserve the existing Topic label; send `null` to explicitly clear
+   * it. Topic is only an optional label and never changes Workspace scope.
+   */
+  readonly topicId?: string | null
   readonly workspaceId?: string
   readonly agentId: string
   /** When omitted or null, the route points at the Agent without a session. */

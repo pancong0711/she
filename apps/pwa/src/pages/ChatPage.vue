@@ -24,6 +24,7 @@ import {
   cancelTaskRequest,
   clearSessionHistory,
   createManagedWorkspace,
+  createTopic,
   loadAgentDiagnostics,
   loadAgentRegistry,
   loadAgentSessions,
@@ -39,6 +40,7 @@ import {
 } from '../api'
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance, terminalEnvelopeForTaskEvent as terminalEnvelopeForTaskEventFields } from '../chat'
 import { chatSubmitTarget, resolveChatScope } from '../chat-scope'
+import { filterTopicsByQuery, topicOptionLabel } from '../topic-labels'
 import { sessionStyle, type ChatMessage } from '../chat-message'
 import ChatMessageItem from '../components/ChatMessageItem.vue'
 import { formatBytes, relativeTime } from '../format'
@@ -72,6 +74,18 @@ const workspaces = ref<readonly WorkspaceView[]>([])
 const topics = ref<readonly TopicSummaryView[]>([])
 const activeWorkspaceId = ref(props.initialWorkspaceId ?? '')
 const tagTopicId = ref(props.initialTopicId ?? '')
+const topicFilter = ref('')
+const topicCreateOpen = ref(false)
+const topicCreateTitle = ref('')
+const topicCreateBusy = ref(false)
+const topicCreateError = ref('')
+const topicOptions = computed(() => {
+  const filtered = filterTopicsByQuery(topics.value, topicFilter.value)
+  const selectedId = tagTopicId.value
+  if (selectedId === '' || filtered.some(topic => topic.id === selectedId)) return filtered
+  const selected = topics.value.find(topic => topic.id === selectedId)
+  return selected === undefined ? filtered : [selected, ...filtered]
+})
 const workspaceLoading = ref(true)
 const workspaceError = ref('')
 const workspaceCreateOpen = ref(false)
@@ -437,6 +451,30 @@ async function changeTag(): Promise<void> {
     artifacts.value = []
     taskId.value = null
     await loadSessions()
+  }
+}
+
+async function createTopicInline(): Promise<void> {
+  if (topicCreateBusy.value) return
+  const title = topicCreateTitle.value.trim()
+  if (title === '') {
+    topicCreateError.value = 'Topic 标题不能为空。'
+    return
+  }
+  topicCreateBusy.value = true
+  topicCreateError.value = ''
+  try {
+    const created = await createTopic({ title })
+    topics.value = await loadTopics()
+    tagTopicId.value = created.id
+    topicFilter.value = ''
+    topicCreateOpen.value = false
+    topicCreateTitle.value = ''
+    await changeTag()
+  } catch (cause) {
+    topicCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    topicCreateBusy.value = false
   }
 }
 
@@ -1024,12 +1062,17 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <label>Topic 标签（可选归类）
-            <select v-model="tagTopicId" @change="changeTag">
-              <option value="">无标签（迁移期隐藏未归类占位）</option>
-              <option v-for="topic in topics" :key="topic.id" :value="topic.id">
-                {{ topic.title }} · {{ topic.id }}{{ topic.status !== 'active' ? ` · ${topic.status}` : '' }}
-              </option>
-            </select>
+            <span class="topic-picker-row">
+              <select v-model="tagTopicId" :disabled="workspaceLoading" @change="changeTag">
+                <option value="">无标签（未归类占位）</option>
+                <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">
+                  {{ topicOptionLabel(topic) }}
+                </option>
+              </select>
+              <button type="button" class="secondary" :disabled="workspaceLoading" @click="topicCreateOpen = !topicCreateOpen">
+                {{ topicCreateOpen ? '收起' : '＋ 新建' }}
+              </button>
+            </span>
           </label>
           <div class="chat-scope-actions">
             <button class="secondary" :disabled="workspaceCreateBusy" @click="workspaceCreateOpen = !workspaceCreateOpen">
@@ -1040,6 +1083,20 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <div v-if="topics.length > 4" class="chat-topic-filter">
+          <input v-model="topicFilter" placeholder="筛选 Topic（标题 / ID / tags）" aria-label="筛选 Topic" />
+          <span class="muted small-note">显示 {{ topicOptions.length }} / {{ topics.length }} 个 Topic</span>
+        </div>
+        <div v-if="topicCreateOpen" class="chat-scope-create">
+          <label>新 Topic 标题
+            <input v-model="topicCreateTitle" maxlength="120" placeholder="例如：论文调研" @keyup.enter="createTopicInline" />
+          </label>
+          <button class="primary" :disabled="topicCreateBusy || topicCreateTitle.trim() === ''" @click="createTopicInline">
+            {{ topicCreateBusy ? '创建中…' : '创建并设为标签' }}
+          </button>
+          <button class="secondary" :disabled="topicCreateBusy" @click="topicCreateOpen = false">取消</button>
+        </div>
+        <p v-if="topicCreateError" class="error-text">{{ topicCreateError }}</p>
         <div v-if="workspaceCreateOpen" class="chat-scope-create">
           <label>新 Workspace 名称
             <input v-model="workspaceCreateName" maxlength="120" placeholder="例如：my-web-project" @keyup.enter="createWorkspaceAction" />
@@ -1223,5 +1280,9 @@ onBeforeUnmount(() => {
 .chat-scope-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chat-scope-create { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: end; }
 .chat-scope-create input { width: 100%; }
+.topic-picker-row { display: flex; gap: 6px; align-items: center; }
+.topic-picker-row select { flex: 1 1 auto; min-width: 0; }
+.chat-topic-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.chat-topic-filter input { flex: 1 1 220px; max-width: 420px; }
 @media (max-width: 720px) { .chat-scope-create { grid-template-columns: 1fr; } }
 </style>

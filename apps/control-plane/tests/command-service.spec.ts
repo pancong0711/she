@@ -1439,6 +1439,95 @@ describe('SheCommandService', () => {
     expect(calls).toEqual(['show', 'set:topic-label-1', 'clear', 'list'])
   })
 
+  it('supports filtered /tag list and owner-gated create/rename/archive/use flows', async () => {
+    const calls: string[] = []
+    const label = { topicId: 'topic-label-1', title: 'Label One', status: 'active', tags: ['research', 'writing'] }
+    const { service } = createService(undefined, {
+      topicTags: {
+        show: async () => label,
+        set: async (_command, topicId) => {
+          calls.push(`set:${topicId}`)
+          return label
+        },
+        clear: async () => {
+          calls.push('clear')
+          return {}
+        },
+        list: async (_command, query) => {
+          calls.push(`list:${query ?? ''}`)
+          return [label, { topicId: 'topic-label-2', title: 'Label Two', status: 'paused' }]
+        },
+        resolve: async (_command, ref) => {
+          calls.push(`resolve:${ref}`)
+          return ref.toLowerCase() === 'label one' ? label : {}
+        },
+        create: async (_command, input) => {
+          calls.push(`create:${input.title}:${(input.tags ?? []).join(',')}`)
+          return { topicId: 'topic-created', title: input.title, status: 'active' }
+        },
+        rename: async (_command, ref, title) => {
+          calls.push(`rename:${ref}:${title}`)
+          return { ...label, title }
+        },
+        archive: async (_command, ref) => {
+          calls.push(`archive:${ref}`)
+          return { ...label, status: 'archived' }
+        },
+        restore: async (_command, ref) => {
+          calls.push(`restore:${ref}`)
+          return { ...label, status: 'active' }
+        },
+      },
+    })
+
+    const listed = await service.command(createCommand('/tag list research'))
+    expect(listed.accepted).toBe(true)
+    const card = listed.commandResult?.renderIntents[0]
+    if (card?.kind !== 'card') throw new Error('tag list card expected')
+    expect(JSON.stringify(card)).toContain('topic.tags: research, writing')
+    expect(calls).toContain('list:research')
+
+    const used = await service.command(createCommand('/tag use Label One'))
+    expect(used.accepted).toBe(true)
+    expect(calls).toContain('resolve:Label One')
+    expect(calls).toContain('set:topic-label-1')
+
+    const created = await service.command(createCommand('/tag new Paper Project --tags research,writing'))
+    expect(created.accepted).toBe(true)
+    expect(JSON.stringify(created.commandResult)).toContain('topic-created')
+
+    const renamed = await service.command(createCommand('/tag rename current Renamed Topic'))
+    expect(renamed.accepted).toBe(true)
+    expect(calls).toContain('rename:current:Renamed Topic')
+
+    const archived = await service.command(createCommand('/tag archive current'))
+    expect(archived.accepted).toBe(true)
+    const restored = await service.command(createCommand('/tag restore current'))
+    expect(restored.accepted).toBe(true)
+    expect(calls).toContain('archive:current')
+    expect(calls).toContain('restore:current')
+    expect(calls).toContain('create:Paper Project:research,writing')
+  })
+
+  it('rejects owner-only /tag mutations for an external user principal', async () => {
+    const { service } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        workspaceId: 'workspace-1',
+        access: { kind: 'user', principalId: 'user-1', connectorId: 'connector-user' },
+      }),
+      topicTags: {
+        show: async () => ({}),
+        set: async () => ({}),
+        clear: async () => ({}),
+        create: async () => ({ topicId: 'topic-created', title: 'Created' }),
+      },
+    })
+    const denied = await service.command(createCommand('/tag new Created'))
+    expect(denied.accepted).toBe(false)
+    expect(denied.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
+    expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
+  })
+
   it('routes /submit through the shared task submitter so it can reuse a session', async () => {
     const seen: Array<{ agentId?: string; request: string; sessionMode?: string }> = []
     const { service } = createService(undefined, {

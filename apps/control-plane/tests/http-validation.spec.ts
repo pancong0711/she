@@ -18,5 +18,9 @@ describe('HTTP scope validation', () => {
     expect(isCreateSessionRequest({ agentId: 'agent-1', workspaceId: 42 })).toBe(false)
     expect(isPutConversationRouteRequest({ agentId: 'agent-1', workspaceId: 'ws-1' })).toBe(true)
     expect(isPutConversationRouteRequest({ agentId: 'agent-1', workspaceId: 42 })).toBe(false)
+    // Topic labels have explicit clear semantics (`null`), distinct from omit.
+    expect(isPutConversationRouteRequest({ agentId: 'agent-1', topicId: null })).toBe(true)
+    expect(isPutConversationRouteRequest({ agentId: 'agent-1', topicId: 'topic-1' })).toBe(true)
+    expect(isPutConversationRouteRequest({ agentId: 'agent-1', topicId: 42 })).toBe(false)
   })
 })

@@ -1977,11 +1977,21 @@ async function main(): Promise<void> {
   }
 
   const topicTagViewOf = (
-    topic: { readonly id: string; readonly title: string; readonly status: string } | undefined,
+    topic: {
+      readonly id: string
+      readonly title: string
+      readonly status: string
+      readonly tags?: readonly string[]
+    } | undefined,
   ): import('./command-service.js').GatewayTopicTagView =>
     topic === undefined || topic.id === 'topic-system-unfiled'
       ? {}
-      : { topicId: topic.id, title: topic.title, status: topic.status }
+      : {
+          topicId: topic.id,
+          title: topic.title,
+          status: topic.status,
+          ...(topic.tags === undefined || topic.tags.length === 0 ? {} : { tags: [...topic.tags] }),
+        }
 
   const topicTagContext = async (command: GatewayCommandInvocation) => {
     const connectorId = command.connectorId?.trim() || undefined
@@ -1991,6 +2001,38 @@ async function main(): Promise<void> {
     const conversationKey = boundConversationKey ?? command.conversation.id
     const route = await conversationRouteService.get(connectorId, conversationKey)
     return { connectorId, bound, boundWorkspaceId, conversationKey, route }
+  }
+
+  const resolveTopicForTag = async (
+    command: GatewayCommandInvocation,
+    ref: string,
+  ): Promise<import('@she/core').Topic> => {
+    const trimmed = ref.trim()
+    if (trimmed === '') throw new TopicManagementError('invalid_request', 'Topic reference must not be empty')
+    if (trimmed.toLowerCase() === 'current') {
+      const { route } = await topicTagContext(command)
+      if (route?.topicId === undefined) {
+        throw new TopicManagementError('not_found', '当前会话没有 Topic 标签。')
+      }
+      const topic = await store.topics.get(route.topicId)
+      if (topic === undefined || topic.id === 'topic-system-unfiled') {
+        throw new TopicManagementError('not_found', `topic not found: ${route.topicId}`)
+      }
+      return topic
+    }
+    const byId = await store.topics.get(trimmed)
+    if (byId !== undefined && byId.id !== 'topic-system-unfiled') return byId
+    const wanted = trimmed.toLowerCase()
+    const matches = (await store.topics.listAll())
+      .filter(topic => topic.id !== 'topic-system-unfiled' && topic.title.trim().toLowerCase() === wanted)
+    if (matches.length === 0) throw new TopicManagementError('not_found', `topic not found: ${trimmed}`)
+    if (matches.length > 1) {
+      throw new TopicManagementError(
+        'conflict',
+        `Topic 标题不唯一：${matches.map(topic => `${topic.id}（${topic.title}）`).join('、')}；请使用 topic-id。`,
+      )
+    }
+    return matches[0]!
   }
 
   const rememberTopicTag = async (command: GatewayCommandInvocation, topicId?: string): Promise<void> => {
@@ -2029,24 +2071,54 @@ async function main(): Promise<void> {
       set: async (command, topicId) => {
         const trimmed = topicId.trim()
         if (trimmed === '') throw new TopicManagementError('invalid_request', 'topicId must not be empty')
-        const topic = await store.topics.get(trimmed)
-        if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${trimmed}`)
-        if (topic.id === 'topic-system-unfiled') {
-          throw new TopicManagementError('invalid_request', 'topic-system-unfiled is a hidden placeholder; use /tag clear')
-        }
+        const topic = await resolveTopicForTag(command, trimmed)
         await rememberTopicTag(command, topic.id)
         return topicTagViewOf(topic)
       },
       clear: async command => {
-        // Clearing a Topic label now writes NULL instead of the legacy hidden
+        // Clearing a Topic label writes NULL instead of the legacy hidden
         // placeholder Topic. Workspace/Agent/Session remain unchanged.
         await rememberTopicTag(command)
         return {}
       },
-      list: async () => (await store.topics.listAll())
-        .filter(topic => topic.id !== 'topic-system-unfiled')
-        .sort((left, right) => right.updatedAt - left.updatedAt)
-        .map(topicTagViewOf),
+      list: async (_command, query) => {
+        const needle = query?.trim().toLowerCase()
+        return (await store.topics.listAll())
+          .filter(topic => topic.id !== 'topic-system-unfiled')
+          .filter(topic => needle === undefined || needle === '' || [
+            topic.id,
+            topic.title,
+            topic.status,
+            ...(topic.tags ?? []),
+          ].some(value => value.toLowerCase().includes(needle)))
+          .sort((left, right) => right.updatedAt - left.updatedAt)
+          .map(topicTagViewOf)
+      },
+      resolve: async (command, ref) => topicTagViewOf(await resolveTopicForTag(command, ref)),
+      create: async (command, input) => {
+        const { route, bound } = await topicTagContext(command)
+        if ((route?.activeAgentId ?? bound?.agentId?.trim() ?? '') === '') {
+          throw new TopicManagementError('conflict', '当前会话还没有入口 Agent；请先发送一条消息或使用 /session new 建立会话。')
+        }
+        const topic = await topicManagement.createTopic({
+          title: input.title,
+          ...(input.tags === undefined || input.tags.length === 0 ? {} : { tags: input.tags }),
+        })
+        await rememberTopicTag(command, topic.id)
+        return topicTagViewOf(topic)
+      },
+      rename: async (command, ref, title) => {
+        const topic = await resolveTopicForTag(command, ref)
+        return topicTagViewOf(await topicManagement.updateTopic(topic.id, { title }))
+      },
+      archive: async (command, ref) => {
+        const topic = await resolveTopicForTag(command, ref)
+        return topicTagViewOf(await topicManagement.archiveTopic(topic.id))
+      },
+      restore: async (command, ref) => {
+        const topic = await resolveTopicForTag(command, ref)
+        return topicTagViewOf(await topicManagement.updateTopic(topic.id, { status: 'active' }))
+      },
     },
     approvals: {
       list: async (command, access) => {

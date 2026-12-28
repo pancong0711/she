@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TopicDetailView, TopicSummaryView } from '../api'
 import {
   archiveTopic,
@@ -17,6 +17,7 @@ import {
   updateTopic,
 } from '../api'
 import { relativeTime } from '../format'
+import { addTopicTags, filterTopicsByQuery, removeTopicTag } from '../topic-labels'
 
 const props = defineProps<{
   readonly initialTopicId?: string
@@ -44,16 +45,20 @@ const createDraft = ref({
   title: '',
   description: '',
   defaultAgentId: 'opencode',
-  tags: '',
+  tags: [] as string[],
 })
+const createTagInput = ref('')
 const editBusy = ref(false)
 const editError = ref('')
 const editDraft = ref({
   title: '',
   description: '',
   defaultAgentId: '',
-  tags: '',
+  tags: [] as string[],
 })
+const editTagInput = ref('')
+const topicSearch = ref('')
+const filteredTopics = computed(() => filterTopicsByQuery(topics.value, topicSearch.value))
 const bindingDraft = ref({ conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' })
 const bindingBusy = ref(false)
 const bindingError = ref('')
@@ -80,8 +85,9 @@ function applyEditDraft(topic: TopicDetailView): void {
     title: topic.title,
     description: topic.description ?? '',
     defaultAgentId: topic.defaultAgentId ?? '',
-    tags: topic.tags?.join(', ') ?? '',
+    tags: [...(topic.tags ?? [])],
   }
+  editTagInput.value = ''
   bindingDraft.value = { conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' }
   sessionDraft.value = {
     agentId: topic.defaultAgentId ?? 'opencode',
@@ -140,14 +146,15 @@ async function createTopicAction(): Promise<void> {
       title,
       ...(createDraft.value.description.trim() === '' ? {} : { description: createDraft.value.description.trim() }),
       ...(createDraft.value.defaultAgentId.trim() === '' ? {} : { defaultAgentId: createDraft.value.defaultAgentId.trim() }),
-      ...(createDraft.value.tags.trim() === '' ? {} : { tags: createDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
+      ...(createDraft.value.tags.length === 0 ? {} : { tags: [...createDraft.value.tags] }),
     })
     selected.value = created
     applyEditDraft(created)
     emit('openTopic', created.id)
     mutationMessage.value = `已创建 Topic ${created.id}。`
     createOpen.value = false
-    createDraft.value = { title: '', description: '', defaultAgentId: 'opencode', tags: '' }
+    createDraft.value = { title: '', description: '', defaultAgentId: 'opencode', tags: [] }
+    createTagInput.value = ''
     await refreshList()
   } catch (cause) {
     createError.value = cause instanceof Error ? cause.message : String(cause)
@@ -170,7 +177,7 @@ async function saveDetails(): Promise<void> {
       title,
       description: editDraft.value.description.trim() === '' ? null : editDraft.value.description.trim(),
       defaultAgentId: editDraft.value.defaultAgentId.trim() === '' ? null : editDraft.value.defaultAgentId.trim(),
-      tags: editDraft.value.tags.trim() === '' ? null : editDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+      tags: editDraft.value.tags.length === 0 ? null : [...editDraft.value.tags],
     })
     applyEditDraft(selected.value)
     await refreshList()
@@ -180,6 +187,26 @@ async function saveDetails(): Promise<void> {
   } finally {
     editBusy.value = false
   }
+}
+
+function addCreateTag(): void {
+  const next = addTopicTags(createDraft.value.tags, createTagInput.value)
+  createDraft.value.tags = [...next]
+  createTagInput.value = ''
+}
+
+function removeCreateTag(tag: string): void {
+  createDraft.value.tags = [...removeTopicTag(createDraft.value.tags, tag)]
+}
+
+function addEditTag(): void {
+  const next = addTopicTags(editDraft.value.tags, editTagInput.value)
+  editDraft.value.tags = [...next]
+  editTagInput.value = ''
+}
+
+function removeEditTag(tag: string): void {
+  editDraft.value.tags = [...removeTopicTag(editDraft.value.tags, tag)]
 }
 
 async function setStatus(status: 'active' | 'paused' | 'archived'): Promise<void> {
@@ -346,8 +373,8 @@ watch(() => props.initialTopicId, topicId => {
     <template v-else>
       <div class="section-head">
         <div>
-          <h2>Topics / 项目</h2>
-          <p class="muted">Topic 是项目容器。这里可创建/编辑 Topic、绑定 conversation、创建/恢复/关闭 AgentSession，并查看 tasks。</p>
+          <h2>Topics / 归类标签</h2>
+          <p class="muted">Topic 是可选归类标签；Workspace 才是项目/文件范围。这里可创建/编辑 Topic、管理 <code>Topic.tags</code>、绑定 conversation、创建/恢复/关闭 AgentSession，并查看 tasks。</p>
         </div>
         <div class="job-actions">
           <button class="primary" @click="createOpen = !createOpen">{{ createOpen ? '收起新建表单' : '新建 Topic' }}</button>
@@ -362,10 +389,21 @@ watch(() => props.initialTopicId, topicId => {
         <div class="settings-grid">
           <label>标题<input v-model="createDraft.title" placeholder="例如：论文项目" /></label>
           <label>默认 Agent<input v-model="createDraft.defaultAgentId" placeholder="opencode" /></label>
-          <label>标签（逗号分隔）<input v-model="createDraft.tags" placeholder="research, writing" /></label>
+          <label>标签（Topic.tags）
+            <span v-if="createDraft.tags.length > 0" class="tag-chips">
+              <span v-for="tag in createDraft.tags" :key="tag" class="tag-chip">
+                {{ tag }}
+                <button type="button" aria-label="移除标签" @click="removeCreateTag(tag)">×</button>
+              </span>
+            </span>
+            <span class="tag-input-row">
+              <input v-model="createTagInput" placeholder="输入标签，回车添加" @keydown.enter.prevent="addCreateTag" />
+              <button type="button" class="secondary" @click="addCreateTag">添加</button>
+            </span>
+          </label>
           <label>描述<input v-model="createDraft.description" placeholder="项目目标、范围或备注" /></label>
         </div>
-        <p class="muted small-note">Topic 只是可选归类标签；执行串行、Workspace 写锁与并发由 Workspace / AgentSession / Team 硬范围决定。</p>
+        <p class="muted small-note">Topic 只是可选归类标签；Workspace 才是项目/文件硬范围。上方的 Topic.tags 仅作为 Topic 的二级元数据，不会限制或拆分执行。</p>
         <p v-if="createError" class="error-text">{{ createError }}</p>
         <div class="job-actions">
           <button class="primary" :disabled="createBusy" @click="createTopicAction">{{ createBusy ? '创建中…' : '创建 Topic' }}</button>
@@ -373,16 +411,29 @@ watch(() => props.initialTopicId, topicId => {
         </div>
       </div>
 
+      <div v-if="topics.length > 0" class="topic-list-toolbar">
+        <input v-model="topicSearch" placeholder="搜索 Topic 标题 / ID / 标签" aria-label="搜索 Topic" />
+        <span class="muted small-note">显示 {{ filteredTopics.length }} / {{ topics.length }} 个 Topic</span>
+      </div>
       <p v-if="topics.length === 0 && !createOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
+      <div v-else-if="topics.length > 0 && filteredTopics.length === 0" class="muted">
+        没有匹配的 Topic。<button class="secondary" type="button" @click="topicSearch = ''">清除搜索</button>
+      </div>
       <div v-else-if="topics.length > 0" class="support-table-wrap">
         <table class="support-table">
-        <thead><tr><th>Topic</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
+        <thead><tr><th>Topic</th><th>标签</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
         <tbody>
-          <tr v-for="topic in topics" :key="topic.id">
+          <tr v-for="topic in filteredTopics" :key="topic.id">
             <td>
               <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
               <br /><small>{{ topic.id }} · {{ topic.status }}</small>
               <div class="job-actions"><button class="secondary" @click="$emit('openChat', topic.id)">在 Chat 中继续</button></div>
+            </td>
+            <td>
+              <span v-if="topic.tags && topic.tags.length > 0" class="tag-chips">
+                <span v-for="tag in topic.tags" :key="tag" class="tag-chip">{{ tag }}</span>
+              </span>
+              <span v-else class="muted">—</span>
             </td>
             <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
             <td>{{ topic.counts.tasks }} total · {{ topic.counts.runningTasks }} running</td>
@@ -414,7 +465,18 @@ watch(() => props.initialTopicId, topicId => {
           <div class="settings-grid">
             <label>标题<input v-model="editDraft.title" /></label>
             <label>默认 Agent<input v-model="editDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
-            <label>标签（逗号分隔）<input v-model="editDraft.tags" /></label>
+            <label>标签（Topic.tags）
+              <span v-if="editDraft.tags.length > 0" class="tag-chips">
+                <span v-for="tag in editDraft.tags" :key="tag" class="tag-chip">
+                  {{ tag }}
+                  <button type="button" aria-label="移除标签" @click="removeEditTag(tag)">×</button>
+                </span>
+              </span>
+              <span class="tag-input-row">
+                <input v-model="editTagInput" placeholder="输入标签，回车添加；全部移除后保存即清空" @keydown.enter.prevent="addEditTag" />
+                <button type="button" class="secondary" @click="addEditTag">添加</button>
+              </span>
+            </label>
             <label>描述<input v-model="editDraft.description" /></label>
           </div>
           <p v-if="editError" class="error-text">{{ editError }}</p>
@@ -500,3 +562,13 @@ watch(() => props.initialTopicId, topicId => {
     </template>
   </section>
 </template>
+
+<style scoped>
+.topic-list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.topic-list-toolbar input { flex: 1 1 220px; max-width: 420px; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border, #334155); border-radius: 999px; background: #0f172a; color: var(--text, #e2e8f0); font-size: 12px; line-height: 1.4; }
+.tag-chip button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 1px; font: inherit; line-height: 1; }
+.tag-input-row { display: flex; gap: 6px; align-items: center; }
+.tag-input-row input { flex: 1 1 auto; min-width: 0; }
+</style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { ModelProxyApiProtocol, ModelProxyAuthMode } from '@she/protocol'
 import type {
   HostCredentialMetadata,
@@ -34,6 +34,15 @@ import {
 } from '../model-proxy-presets'
 import { MODEL_PROXY_AUTH_MODE_OPTIONS, MODEL_PROXY_PROTOCOL_OPTIONS, modelCatalogRefreshHint } from '../model-proxy-protocols'
 import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
+import {
+  MODEL_PREFIX_ALL,
+  clampModelPage,
+  filterModelCatalog,
+  modelPrefixOptions as modelPrefixOptionsFor,
+  selectFilteredModelIds,
+  unselectFilteredModelIds,
+  type ModelSelectionFilter,
+} from '../model-catalog-filter'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
@@ -113,6 +122,11 @@ const modelRouteDraft = ref<ModelRouteDraft>({
   models: [],
   allowedModels: [],
 })
+const MODEL_PAGE_SIZE = 200
+const modelSearch = ref('')
+const modelSelectionFilter = ref<ModelSelectionFilter>('all')
+const modelPrefix = ref(MODEL_PREFIX_ALL)
+const modelPage = ref(1)
 
 const allUpstreamPresets = computed<readonly ModelProxyUpstreamPreset[]>(() => [
   ...MODEL_PROXY_UPSTREAM_OPTIONS,
@@ -125,6 +139,34 @@ const modelRouteSelectedPreset = computed(() => upstreamPresetById(modelRouteDra
 const draftBaseUrlPlaceholder = computed(() => modelProxyBaseUrlPlaceholder(draft.value.interfaceType))
 const modelRouteBaseUrlPlaceholder = computed(() => modelProxyBaseUrlPlaceholder(modelRouteDraft.value.interfaceType))
 const modelRouteRefreshHint = computed(() => modelCatalogRefreshHint(modelRouteDraft.value.apiProtocols))
+const modelPrefixChoices = computed(() => modelPrefixOptionsFor(modelRouteDraft.value.models))
+const filteredModels = computed(() => filterModelCatalog(
+  modelRouteDraft.value.models,
+  {
+    query: modelSearch.value,
+    selection: modelSelectionFilter.value,
+    prefix: modelPrefix.value,
+  },
+  modelRouteDraft.value.allowedModels,
+))
+const filteredSelectedCount = computed(() => filteredModels.value
+  .filter(model => modelRouteDraft.value.allowedModels.includes(model.id)).length)
+const modelPageCount = computed(() => Math.max(1, Math.ceil(filteredModels.value.length / MODEL_PAGE_SIZE)))
+const modelPageSafe = computed(() => clampModelPage(modelPage.value, modelPageCount.value))
+const pagedModels = computed(() => {
+  const start = (modelPageSafe.value - 1) * MODEL_PAGE_SIZE
+  return filteredModels.value.slice(start, start + MODEL_PAGE_SIZE)
+})
+const hasActiveModelFilters = computed(() => modelSearch.value.trim() !== ''
+  || modelSelectionFilter.value !== 'all'
+  || modelPrefix.value !== MODEL_PREFIX_ALL)
+
+watch([modelSearch, modelSelectionFilter, modelPrefix], () => {
+  modelPage.value = 1
+})
+watch(modelPageCount, count => {
+  if (modelPage.value > count) modelPage.value = count
+})
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
 const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capability => [capability.sandboxName, capability])))
@@ -375,6 +417,7 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
   const preset = upstreamPresetForUrl(credential.modelRoute?.baseUrl ?? '', allUpstreamPresets.value)
     ?? upstreamPresetForProvider(credential.provider, allUpstreamPresets.value)
   modelRouteDraft.value = modelRouteDraftFor(credential)
+  resetModelFilters()
   if (isOpenCodeGoBaseUrl(preset?.url ?? '') || isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
   manualModelId.value = ''
   error.value = ''
@@ -489,6 +532,11 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
     credentials.value = next
     if (next.credential !== undefined) {
       modelRouteDraft.value = modelRouteDraftFor(next.credential)
+      const availablePrefixes = new Set(modelPrefixChoices.value.map(option => option.prefix))
+      if (modelPrefix.value !== MODEL_PREFIX_ALL && !availablePrefixes.has(modelPrefix.value)) {
+        modelPrefix.value = MODEL_PREFIX_ALL
+      }
+      modelPage.value = clampModelPage(modelPage.value, modelPageCount.value)
     }
     const sync = next.credential === undefined
       ? { synced: 0, errors: [] as readonly string[], notes: [] as readonly string[] }
@@ -515,6 +563,31 @@ function toggleAllowedModel(id: string): void {
   modelRouteDraft.value.allowedModels = modelRouteDraft.value.allowedModels.includes(id)
     ? modelRouteDraft.value.allowedModels.filter(item => item !== id)
     : [...modelRouteDraft.value.allowedModels, id]
+}
+
+function resetModelFilters(): void {
+  modelSearch.value = ''
+  modelSelectionFilter.value = 'all'
+  modelPrefix.value = MODEL_PREFIX_ALL
+  modelPage.value = 1
+}
+
+function clearModelFilters(): void {
+  resetModelFilters()
+}
+
+function selectFilteredModels(): void {
+  modelRouteDraft.value.allowedModels = [...selectFilteredModelIds(
+    modelRouteDraft.value.allowedModels,
+    filteredModels.value,
+  )]
+}
+
+function unselectFilteredModels(): void {
+  modelRouteDraft.value.allowedModels = [...unselectFilteredModelIds(
+    modelRouteDraft.value.allowedModels,
+    filteredModels.value,
+  )]
 }
 
 function selectAllModels(): void {
@@ -964,8 +1037,8 @@ onMounted(() => {
                 <button class="secondary" type="button" :disabled="modelRouteRefreshing !== ''" @click="refreshModelCatalog(credential)">
                   {{ modelRouteRefreshing === credential.id ? '刷新中…' : '从上游刷新模型' }}
                 </button>
-                <button class="secondary" type="button" @click="selectAllModels">全选</button>
-                <button class="secondary" type="button" @click="clearAllowedModels">清空选择</button>
+                <button class="secondary" type="button" @click="selectAllModels">全选（全部）</button>
+                <button class="secondary" type="button" @click="clearAllowedModels">清空选择（不启用 allowlist）</button>
                 <button class="primary" type="button" :disabled="modelRouteSaving !== ''" @click="saveModelRoute(credential)">
                   {{ modelRouteSaving === credential.id ? '保存中…' : '保存模型设置' }}
                 </button>
@@ -974,11 +1047,46 @@ onMounted(() => {
                 共 {{ modelRouteDraft.models.length }} 个模型；勾选 {{ modelRouteDraft.allowedModels.length }} 个。
                 未勾选任何模型时表示不启用 model allowlist（由上游决定）。Effort 用逗号分隔，例如 <code>low,medium,high</code>。
               </p>
+              <div v-if="modelRouteDraft.models.length > 0" class="model-filter-bar">
+                <div class="model-filter-row">
+                  <input
+                    v-model="modelSearch"
+                    type="search"
+                    class="model-filter-search"
+                    placeholder="搜索模型 ID 或名称（空格分隔多关键字）"
+                    aria-label="搜索模型"
+                  />
+                  <div class="model-filter-segmented" role="group" aria-label="按选择状态筛选">
+                    <button type="button" class="secondary" :class="{ active: modelSelectionFilter === 'all' }" @click="modelSelectionFilter = 'all'">全部</button>
+                    <button type="button" class="secondary" :class="{ active: modelSelectionFilter === 'selected' }" @click="modelSelectionFilter = 'selected'">已选</button>
+                    <button type="button" class="secondary" :class="{ active: modelSelectionFilter === 'unselected' }" @click="modelSelectionFilter = 'unselected'">未选</button>
+                  </div>
+                  <select v-model="modelPrefix" aria-label="按模型前缀筛选">
+                    <option :value="MODEL_PREFIX_ALL">全部前缀</option>
+                    <option v-for="option in modelPrefixChoices" :key="option.prefix" :value="option.prefix">
+                      {{ option.prefix }}（{{ option.count }}）
+                    </option>
+                  </select>
+                </div>
+                <div class="model-filter-row">
+                  <span class="muted small-note">显示 {{ filteredModels.length }} / {{ modelRouteDraft.models.length }} 个；其中已选 {{ filteredSelectedCount }} 个</span>
+                  <button class="secondary" type="button" :disabled="filteredModels.length === 0" @click="selectFilteredModels">勾选当前筛选（{{ filteredModels.length }}）</button>
+                  <button class="secondary" type="button" :disabled="filteredModels.length === 0 || filteredSelectedCount === 0" @click="unselectFilteredModels">取消当前筛选（{{ filteredModels.length }}）</button>
+                  <button v-if="hasActiveModelFilters" class="secondary" type="button" @click="clearModelFilters">清除筛选</button>
+                </div>
+                <p v-if="modelRouteDraft.allowedModels.length === 0" class="muted small-note model-allowlist-note">
+                  当前未启用 allowlist（等同允许全部）；勾选任意模型后会创建允许列表。
+                </p>
+              </div>
               <div v-if="modelRouteDraft.models.length === 0" class="muted small-note">
                 还没有模型。先填写 Base URL 和请求头并点击“从上游刷新模型”，或手动填写模型 ID。
               </div>
+              <div v-else-if="filteredModels.length === 0" class="muted small-note model-filter-empty">
+                没有匹配的模型。
+                <button class="secondary" type="button" @click="clearModelFilters">清除筛选</button>
+              </div>
               <div v-else class="model-catalog-list">
-                <label v-for="model in modelRouteDraft.models" :key="model.id" class="model-catalog-row">
+                <label v-for="model in pagedModels" :key="model.id" class="model-catalog-row">
                   <input type="checkbox" :checked="modelRouteDraft.allowedModels.includes(model.id)" @change="toggleAllowedModel(model.id)" />
                   <code>{{ model.id }}</code>
                   <span v-if="model.name" class="muted small-note">{{ model.name }}</span>
@@ -988,6 +1096,11 @@ onMounted(() => {
                     @change="updateModelEfforts(model.id, ($event.target as HTMLInputElement).value)"
                   />
                 </label>
+              </div>
+              <div v-if="modelPageCount > 1" class="model-pagination">
+                <button class="secondary" type="button" :disabled="modelPageSafe <= 1" @click="modelPage = modelPageSafe - 1">上一页</button>
+                <span class="muted small-note">第 {{ modelPageSafe }} / {{ modelPageCount }} 页（每页 {{ MODEL_PAGE_SIZE }} 个）</span>
+                <button class="secondary" type="button" :disabled="modelPageSafe >= modelPageCount" @click="modelPage = modelPageSafe + 1">下一页</button>
               </div>
             </div>
           </div>
@@ -1091,6 +1204,15 @@ onMounted(() => {
 .proxy-performance-note p { line-height: 1.65; }
 .model-route-panel { display: grid; gap: 0.8rem; margin-top: 0.75rem; padding: 0.9rem; border: 1px solid var(--border, #2b3340); border-radius: 12px; background: rgba(2, 6, 23, .38); min-width: 0; }
 .model-route-panel > label, .model-route-panel > div { display: grid; gap: 0.35rem; min-width: 0; }
+.model-filter-bar { display: grid; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--border, #2b3340); border-radius: 8px; background: rgba(15, 23, 42, .35); }
+.model-filter-row { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.model-filter-row > input, .model-filter-row > select { flex: 1 1 180px; min-width: 0; }
+.model-filter-search { flex: 2 1 260px; }
+.model-filter-segmented { display: inline-flex; gap: 0.25rem; }
+.model-filter-segmented button.active { border-color: var(--accent, #60a5fa); background: rgba(96, 165, 250, .18); color: var(--text, #e2e8f0); }
+.model-allowlist-note { margin: 0; }
+.model-filter-empty { display: flex; align-items: center; gap: 0.5rem; }
+.model-pagination { display: flex; align-items: center; justify-content: center; gap: 0.6rem; }
 .model-catalog-list { display: grid; gap: 0.4rem; max-height: 360px; overflow: auto; padding-right: 2px; }
 .model-catalog-row { display: grid; grid-template-columns: auto minmax(120px, 1.3fr) minmax(0, 1fr) minmax(150px, .8fr); gap: 0.5rem; align-items: center; min-width: 0; padding: 0.45rem 0.55rem; border: 1px solid var(--border, #2b3340); border-radius: 8px; background: rgba(2, 6, 23, .35); }
 .model-catalog-row code { min-width: 0; overflow-wrap: anywhere; }

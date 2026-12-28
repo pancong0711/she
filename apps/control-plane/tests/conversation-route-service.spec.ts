@@ -178,6 +178,27 @@ describe('ConversationRouteService', () => {
     expect((await routes.get(undefined, 'chat-1'))?.topicId).toBeUndefined()
   })
 
+  it('clears a Topic label via switch while preserving Workspace, Agent and active Session', async () => {
+    const { service, routes } = await harness()
+    await service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
+    })
+    const preserved = await service.switch(undefined, 'chat-1', { agentId: 'agent-a' })
+    expect(preserved.topicId).toBe('topic-1')
+    expect(preserved.activeAgentSessionId).toBe('session-a')
+
+    const cleared = await service.switch(undefined, 'chat-1', { agentId: 'agent-a', topicId: null })
+    expect(cleared.topicId).toBeUndefined()
+    expect(cleared).toMatchObject({
+      workspaceId: 'workspace-legacy-topic-1',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-a',
+    })
+    expect((await routes.get(undefined, 'chat-1'))?.topicId).toBeUndefined()
+  })
+
   it('rejects sessions that belong to another Agent', async () => {
     const { service } = await harness()
     await expect(service.switch(undefined, 'chat-1', {

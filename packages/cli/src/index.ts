@@ -38,6 +38,11 @@ interface CliOptions {
   readonly externalSessionId?: string
   readonly policy?: string
   readonly tags?: string
+  readonly tagAdd?: string
+  readonly tagRemove?: string
+  readonly tagClear?: boolean
+  readonly query?: string
+  readonly use?: boolean
   readonly bindingId?: string
   readonly prompt?: string
   readonly session?: string
@@ -137,6 +142,11 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     externalSessionId?: string
     policy?: string
     tags?: string
+    tagAdd?: string
+    tagRemove?: string
+    tagClear?: boolean
+    query?: string
+    use?: boolean
     bindingId?: string
     prompt?: string
     session?: string
@@ -184,6 +194,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     }
     if (arg === '--json') { options.json = true; continue }
     if (arg === '--clear') { options.clear = true; continue }
+    if (arg === '--tag-clear') { options.tagClear = true; continue }
+    if (arg === '--use') { options.use = true; continue }
     if (arg === '--socket') { options.socket = value(); continue }
     if (arg === '--broker-socket') { options.brokerSocket = value(); continue }
     if (arg === '--token') { options.token = value(); continue }
@@ -211,6 +223,9 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--external-session-id') { options.externalSessionId = value(); continue }
     if (arg === '--policy') { options.policy = value(); continue }
     if (arg === '--tags') { options.tags = value(); continue }
+    if (arg === '--tag-add') { options.tagAdd = value(); continue }
+    if (arg === '--tag-remove') { options.tagRemove = value(); continue }
+    if (arg === '--query') { options.query = value(); continue }
     if (arg === '--binding-id') { options.bindingId = value(); continue }
     if (arg === '--prompt') { options.prompt = value(); continue }
     if (arg === '--session') { options.session = value(); continue }
@@ -262,9 +277,9 @@ function output(options: CliOptions, command: string, data: unknown, meta: Recor
 
 function printHumanTopics(topics: readonly TopicSummaryView[]): string {
   if (topics.length === 0) return 'No topics.'
-  const lines = ['ID\tSTATUS\tAGENTS\tSESSIONS\tTASKS\tTITLE']
+  const lines = ['ID\tSTATUS\tTAGS\tAGENTS\tSESSIONS\tTASKS\tTITLE']
   for (const topic of topics) {
-    lines.push(`${topic.id}\t${topic.status}\t${topic.counts.agents}\t${topic.counts.sessions}\t${topic.counts.tasks}\t${topic.title}`)
+    lines.push(`${topic.id}\t${topic.status}\t${(topic.tags ?? []).join(',')}\t${topic.counts.agents}\t${topic.counts.sessions}\t${topic.counts.tasks}\t${topic.title}`)
   }
   return lines.join('\n')
 }
@@ -372,10 +387,77 @@ function parseRisk(value: string | undefined): 'read-only' | 'workspace-write' |
   throw new SheClientError('invalid_request', `invalid risk: ${value}`)
 }
 
+function splitTagList(value: string): readonly string[] {
+  return [...new Set(value.split(',').map(tag => tag.trim()).filter(tag => tag !== ''))]
+}
+
+/**
+ * `undefined` means "flag absent". A present flag with an empty value (`--tags ""`)
+ * intentionally yields `[]`, which clears Topic.tags on update.
+ */
 function parseTags(value: string | undefined): readonly string[] | undefined {
-  if (value === undefined) return undefined
-  const tags = value.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
-  return tags.length === 0 ? undefined : tags
+  return value === undefined ? undefined : splitTagList(value)
+}
+
+function requireConversationOption(options: CliOptions, commandName: string): string {
+  const conversationKey = options.conversation?.trim() ?? ''
+  if (conversationKey === '') {
+    throw new SheClientError('invalid_request', `${commandName} requires --conversation <conversation-key>`)
+  }
+  return conversationKey
+}
+
+async function resolveCliTopic(
+  client: SheClient,
+  ref: string,
+): Promise<{ readonly id: string; readonly title: string }> {
+  const trimmed = ref.trim()
+  if (trimmed === '') throw new SheClientError('invalid_request', 'Topic reference must not be empty')
+  try {
+    const byId = await client.topic(trimmed)
+    if (byId.id !== 'topic-system-unfiled') return byId
+  } catch (error) {
+    if (!(error instanceof SheClientError) || error.code !== 'not_found') throw error
+  }
+  const wanted = trimmed.toLowerCase()
+  const matches = (await client.topics())
+    .filter(topic => topic.id !== 'topic-system-unfiled' && topic.title.trim().toLowerCase() === wanted)
+  if (matches.length === 0) throw new SheClientError('not_found', `topic not found: ${trimmed}`)
+  if (matches.length > 1) {
+    throw new SheClientError(
+      'conflict',
+      `Topic 标题不唯一：${matches.map(topic => `${topic.id}（${topic.title}）`).join('、')}；请使用 topic-id`,
+    )
+  }
+  const match = matches[0]!
+  return { id: match.id, title: match.title }
+}
+
+async function setCliConversationTopic(
+  client: SheClient,
+  connectorId: string | undefined,
+  conversationKey: string,
+  topicId: string | null,
+): Promise<import('@she/protocol').ConversationRouteView> {
+  let route: import('@she/protocol').ConversationRouteView
+  try {
+    route = await client.conversationRoute(connectorId, conversationKey)
+  } catch (error) {
+    if (error instanceof SheClientError && error.code === 'not_found') {
+      throw new SheClientError(
+        'not_found',
+        '该会话还没有路由；请先发送一条消息，或使用 conversation route set <conversation-key> --agent <agent-id> 建立路由。',
+      )
+    }
+    throw error
+  }
+  return await client.putConversationRoute(connectorId, conversationKey, {
+    agentId: route.activeAgentId,
+    ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
+    ...(route.activeAgentSessionId === undefined ? {} : { agentSessionId: route.activeAgentSessionId }),
+    topicId,
+    selectedBy: { kind: 'user', id: 'cli' },
+  })
 }
 
 function printHumanSandboxes(sandboxes: readonly SandboxView[]): string {
@@ -483,6 +565,11 @@ function helpText(): string {
     '  store integrity|stats|backup|topic-migration-dry-run',
     '  workspace list|get|create|update|migration-shadow',
     '  topic list|get|create|update|archive|pause|resume|bind|unbind|bindings',
+    '  topic update <id> [--tags a,b | --tag-add a,b | --tag-remove a,b | --tag-clear]',
+    '  tag list [关键字] [--query <text>]',
+    '  tag current|use|clear --conversation <conversation-key> [--connector <id>]',
+    '  tag new <title> [--tags a,b] [--use --conversation <key>]',
+    '  tag rename <topic-id|title> <new-title>',
     '  session list|create|resume|close',
     '  agent list|status|health|diagnostics|enable|disable|model',
     '  schedule list|get|create|update|pause|resume|run-now|runs',
@@ -494,6 +581,7 @@ function helpText(): string {
     '',
     'Notes:',
     '  - PWA and CLI are separate clients of the same control-plane services.',
+    '  - Topic is an optional conversation label; Workspace is the hard scope. --tags "" clears Topic.tags.',
     '  - Connector owner/user identity is configured in the Gateway Connector card, not in CLI.',
     '  - Team-scoped authorizations are managed in the PWA Team card or /v1 grant APIs.',
   ].join('\n')
@@ -641,18 +729,38 @@ async function main(): Promise<void> {
         title: options.title.trim(),
         ...(options.description === undefined ? {} : { description: options.description }),
         ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
-        ...(tags === undefined ? {} : { tags }),
+        ...(tags === undefined || tags.length === 0 ? {} : { tags }),
       })
       output(options, 'topic.create', topic)
       return
     }
     if (args[0] === 'topic' && (args[1] === 'update' || args[1] === 'edit') && args[2] !== undefined) {
-      const tags = parseTags(options.tags)
+      const tagModes = [
+        options.tags !== undefined,
+        options.tagAdd !== undefined,
+        options.tagRemove !== undefined,
+        options.tagClear === true,
+      ].filter(Boolean).length
+      if (tagModes > 1) {
+        throw new SheClientError('invalid_request', 'topic update accepts only one of --tags, --tag-add, --tag-remove or --tag-clear')
+      }
+      let tagsPatch: readonly string[] | undefined
+      if (options.tags !== undefined) {
+        tagsPatch = parseTags(options.tags)
+      } else if (options.tagClear === true) {
+        tagsPatch = []
+      } else if (options.tagAdd !== undefined || options.tagRemove !== undefined) {
+        const current = await client.topic(args[2])
+        const next = new Set(current.tags ?? [])
+        for (const tag of parseTags(options.tagAdd) ?? []) next.add(tag)
+        for (const tag of parseTags(options.tagRemove) ?? []) next.delete(tag)
+        tagsPatch = [...next]
+      }
       const patch = {
         ...(options.title === undefined ? {} : { title: options.title }),
         ...(options.description === undefined ? {} : { description: options.description }),
         ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
-        ...(tags === undefined ? {} : { tags }),
+        ...(tagsPatch === undefined ? {} : { tags: tagsPatch }),
       }
       if (Object.keys(patch).length === 0) throw new SheClientError('invalid_request', 'topic update requires at least one field flag')
       output(options, 'topic.update', await client.updateTopic(args[2], patch))
@@ -691,6 +799,82 @@ async function main(): Promise<void> {
         bindingId = binding.id
       }
       output(options, 'topic.unbind', await client.unbindConversation(bindingId))
+      return
+    }
+    if (args[0] === 'tag' && args[1] === 'list') {
+      const query = (options.query ?? args.slice(2).join(' ')).trim().toLowerCase()
+      const topics = await client.topics()
+      const filtered = query === ''
+        ? topics
+        : topics.filter(topic => [
+            topic.id,
+            topic.title,
+            topic.status,
+            ...(topic.tags ?? []),
+          ].some(value => value.toLowerCase().includes(query)))
+      output(options, 'tag.list', options.json ? filtered : printHumanTopics(filtered))
+      return
+    }
+    if (args[0] === 'tag' && (args[1] === 'current' || args[1] === 'show')) {
+      const conversationKey = requireConversationOption(options, 'tag current')
+      const route = await client.conversationRoute(options.connector, conversationKey)
+      if (options.json) {
+        output(options, 'tag.current', route)
+        return
+      }
+      let topicTitle: string | undefined
+      if (route.topicId !== undefined) {
+        topicTitle = await client.topic(route.topicId).then(topic => topic.title).catch(() => undefined)
+      }
+      const label = route.topicId === undefined
+        ? '无（未归类占位）'
+        : `${route.topicId}${topicTitle === undefined ? '' : ` · ${topicTitle}`}`
+      output(options, 'tag.current', `当前会话 Topic 标签：${label}`)
+      return
+    }
+    if (args[0] === 'tag' && (args[1] === 'use' || args[1] === 'set') && args[2] !== undefined) {
+      const conversationKey = requireConversationOption(options, 'tag use')
+      const topic = await resolveCliTopic(client, args.slice(2).join(' '))
+      const route = await setCliConversationTopic(client, options.connector, conversationKey, topic.id)
+      output(
+        options,
+        'tag.use',
+        options.json ? route : `已将当前会话 Topic 标签设为 ${topic.id}（${topic.title}）；仅影响后续任务归类。`,
+      )
+      return
+    }
+    if (args[0] === 'tag' && args[1] === 'clear') {
+      const conversationKey = requireConversationOption(options, 'tag clear')
+      const route = await setCliConversationTopic(client, options.connector, conversationKey, null)
+      output(
+        options,
+        'tag.clear',
+        options.json ? route : '已清除当前会话的 Topic 标签（写 NULL）；不改变 Workspace/Agent/Session。',
+      )
+      return
+    }
+    if (args[0] === 'tag' && args[1] === 'new') {
+      const title = args.slice(2).join(' ').trim()
+      if (title === '') throw new SheClientError('invalid_request', 'tag new requires <title>')
+      const tags = parseTags(options.tags)
+      const topic = await client.createTopic({
+        title,
+        ...(tags === undefined || tags.length === 0 ? {} : { tags }),
+      })
+      if (options.use === true) {
+        const conversationKey = requireConversationOption(options, 'tag new --use')
+        const route = await setCliConversationTopic(client, options.connector, conversationKey, topic.id)
+        output(options, 'tag.new', options.json ? { topic, route } : `已新建并绑定 Topic 标签 ${topic.id}（${topic.title}）。`)
+        return
+      }
+      output(options, 'tag.new', topic)
+      return
+    }
+    if (args[0] === 'tag' && args[1] === 'rename' && args[2] !== undefined) {
+      const title = args.slice(3).join(' ').trim()
+      if (title === '') throw new SheClientError('invalid_request', 'tag rename requires <topic-id> <new-title>')
+      const topic = await resolveCliTopic(client, args[2])
+      output(options, 'tag.rename', await client.updateTopic(topic.id, { title }))
       return
     }
     if (args[0] === 'conversation' && args[1] === 'route' && args[2] !== undefined && args[3] !== 'set') {

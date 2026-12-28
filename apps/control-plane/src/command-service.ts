@@ -161,6 +161,13 @@ export interface GatewayTopicTagView {
   readonly topicId?: string
   readonly title?: string
   readonly status?: string
+  /** Optional topic metadata (`Topic.tags`), distinct from the conversation label. */
+  readonly tags?: readonly string[]
+}
+
+export interface GatewayTopicTagCreateInput {
+  readonly title: string
+  readonly tags?: readonly string[]
 }
 
 /** Optional Topic label management for the active gateway conversation. */
@@ -168,7 +175,16 @@ export interface GatewayTopicTagCommands {
   show(command: GatewayCommandInvocation): Promise<GatewayTopicTagView>
   set(command: GatewayCommandInvocation, topicId: string): Promise<GatewayTopicTagView>
   clear(command: GatewayCommandInvocation): Promise<GatewayTopicTagView>
-  list?(command: GatewayCommandInvocation): Promise<readonly GatewayTopicTagView[]>
+  list?(command: GatewayCommandInvocation, query?: string): Promise<readonly GatewayTopicTagView[]>
+  /** Resolve a user-supplied Topic ID or exact title. */
+  resolve?(command: GatewayCommandInvocation, ref: string): Promise<GatewayTopicTagView>
+  /** Create a Topic and bind it as the current conversation label. */
+  create?(command: GatewayCommandInvocation, input: GatewayTopicTagCreateInput): Promise<GatewayTopicTagView>
+  /** Rename a Topic by ID, title, or `current` (the conversation label). */
+  rename?(command: GatewayCommandInvocation, ref: string, title: string): Promise<GatewayTopicTagView>
+  /** Archive/restore a Topic by ID, title, or `current`. */
+  archive?(command: GatewayCommandInvocation, ref: string): Promise<GatewayTopicTagView>
+  restore?(command: GatewayCommandInvocation, ref: string): Promise<GatewayTopicTagView>
 }
 
 export interface GatewayAgentAliasView {
@@ -446,6 +462,34 @@ const RESERVED_AGENT_ALIASES = new Set([
   'submit', 'tag', 'tags', 'update',
 ])
 
+function parseTopicTagDelimitedTags(value: string): readonly string[] {
+  return [...new Set(value.split(',').map(tag => tag.trim()).filter(tag => tag !== ''))]
+}
+
+/** Parse `/tag new <title> [--tags a,b]` while preserving spaces in the title. */
+function parseTopicTagNewArgs(raw: string): GatewayTopicTagCreateInput | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  const marker = /(?:^|\s)--tags(?:\s+|=)([\s\S]*)$/i.exec(trimmed)
+  const title = (marker === null ? trimmed : trimmed.slice(0, marker.index)).trim()
+  if (title === '') return undefined
+  const tags = marker === null ? undefined : parseTopicTagDelimitedTags(marker[1] ?? '')
+  return {
+    title,
+    ...(tags === undefined || tags.length === 0 ? {} : { tags }),
+  }
+}
+
+/** Parse `/tag rename <topic-id|current> <new title>`. */
+function parseTopicTagRenameArgs(raw: string): { readonly ref: string; readonly title: string } | undefined {
+  const match = /^(\S+)\s+(.+)$/.exec(raw.trim())
+  if (match === null) return undefined
+  const ref = match[1]?.trim() ?? ''
+  const title = match[2]?.trim() ?? ''
+  if (ref === '' || title === '') return undefined
+  return { ref, title }
+}
+
 interface PendingModelInteraction {
   /**
    * `card-pick-agent` is the multi-step card wizard used by channels whose
@@ -650,7 +694,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('session resume ')) return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
     if (args.startsWith('session ')) return this.invalid(command.requestId, renderId, '/session [list|new|use <session-id>|resume <session-id>]')
     if (args === 'tag' || args.startsWith('tag ')) {
-      return await this.topicTagCommand(command, renderId, args === 'tag' ? '' : args.slice('tag '.length).trim())
+      return await this.topicTagCommand(
+        command,
+        renderId,
+        args === 'tag' ? '' : args.slice('tag '.length).trim(),
+        access,
+      )
     }
     if (args === 'model' || args.startsWith('model ')) {
       if (access?.kind === 'user') {
@@ -1040,6 +1089,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     command: GatewayCommandInvocation,
     renderId: string,
     body: string,
+    access?: GatewayAccessContext,
   ): Promise<GatewayCommandResult> {
     if (this.deps.topicTags === undefined) {
       return {
@@ -1050,24 +1100,44 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const raw = body.trim()
     const normalized = raw.toLowerCase()
+    const topicTags = this.deps.topicTags
     try {
-      if (normalized === 'list' || normalized === 'ls') {
-        if (this.deps.topicTags.list === undefined) {
+      if (normalized === 'list' || normalized === 'ls' || normalized.startsWith('list ') || normalized.startsWith('ls ')) {
+        if (topicTags.list === undefined) {
           return this.error(command.requestId, renderId, 'unavailable', 'Topic 标签列表不可用。')
         }
-        const tags = await this.deps.topicTags.list(command)
+        const prefixLength = normalized.startsWith('list') ? 'list'.length : 'ls'.length
+        const query = raw.slice(prefixLength).trim()
+        const tags = await topicTags.list(command, query === '' ? undefined : query)
         if (tags.length === 0) {
           return {
             accepted: true,
             requestId: command.requestId,
-            commandResult: { renderIntents: [textRender(renderId, '当前没有可用的用户 Topic 标签。可先发送普通消息或使用 `/session new` 建立会话，再到 Topics 页创建标签。')] },
+            commandResult: {
+              renderIntents: [textRender(
+                renderId,
+                query === ''
+                  ? '当前没有可用的用户 Topic 标签。owner 可发送 `/tag new <标题>` 创建，或先在 Topics 页创建标签。'
+                  : `没有匹配“${query}”的 Topic 标签。可发送 \`/tag list\` 查看全部。`,
+              )],
+            },
           }
         }
-        const blocks: CardBlock[] = tags.slice(0, 100).map(tag => ({
-          type: 'text',
-          text: `\`${tag.topicId ?? '-'}\`${tag.title === undefined ? '' : ` · ${tag.title}`}${tag.status === undefined ? '' : ` · ${tag.status}`}`,
-          format: 'markdown',
-        }))
+        const blocks: CardBlock[] = tags.slice(0, 100).map(tag => {
+          const topicTagsText = tag.tags === undefined || tag.tags.length === 0 ? '' : ` · topic.tags: ${tag.tags.join(', ')}`
+          return {
+            type: 'text',
+            text: `\`${tag.topicId ?? '-'}\`${tag.title === undefined ? '' : ` · ${tag.title}`}${tag.status === undefined ? '' : ` · ${tag.status}`}${topicTagsText}`,
+            format: 'markdown',
+          }
+        })
+        if (tags.length > 100) {
+          blocks.push({
+            type: 'text',
+            text: `仅显示前 100 条（共 ${String(tags.length)} 条）。请使用 \`/tag list <关键字>\` 过滤。`,
+            format: 'markdown',
+          })
+        }
         return {
           accepted: true,
           requestId: command.requestId,
@@ -1086,39 +1156,117 @@ export class SheCommandService implements ControlPlaneHandlers {
         }
       }
       if (normalized === 'clear' || normalized === 'none' || normalized === 'off' || normalized === 'reset') {
-        await this.deps.topicTags.clear(command)
+        await topicTags.clear(command)
         return {
           accepted: true,
           requestId: command.requestId,
-          commandResult: { renderIntents: [textRender(renderId, '已清除当前会话的 Topic 标签；后续任务使用未归类占位，不创建用户可见 Topic。')] },
+          commandResult: { renderIntents: [textRender(renderId, '已清除当前会话的 Topic 标签（写 NULL）；后续任务使用未归类占位，不创建用户可见 Topic。')] },
         }
       }
-      if (raw === '') {
-        const view = await this.deps.topicTags.show(command)
-        const label = view.topicId === undefined
-          ? '无（未归类占位）'
-          : `\`${view.topicId}\`${view.title === undefined ? '' : ` · ${view.title}`}${view.status === undefined ? '' : ` · ${view.status}`}`
+      if (normalized === 'new' || normalized.startsWith('new ')) {
+        const denied = this.ownerMutationDenied(command, access, 'Topic 标签')
+        if (denied !== undefined) return this.error(command.requestId, renderId, 'forbidden', denied)
+        if (topicTags.create === undefined) {
+          return this.error(command.requestId, renderId, 'unavailable', '新建 Topic 标签尚未配置。')
+        }
+        const parsed = parseTopicTagNewArgs(raw.slice(3).trim())
+        if (parsed === undefined) return this.invalid(command.requestId, renderId, '/tag new <标题> [--tags a,b]')
+        const created = await topicTags.create(command, parsed)
         return {
           accepted: true,
           requestId: command.requestId,
           commandResult: {
             renderIntents: [textRender(
               renderId,
-              `当前 Topic 标签：${label}。Topic 仅作归类标签，不限制 Workspace/Session/队列/权限。\n用法：\`/tag <topic-id>\` | \`/tag clear\` | \`/tag list\``,
+              `已新建 Topic 标签 \`${created.topicId ?? '-'}\`${created.title === undefined ? '' : `（${created.title}）`}并绑定到当前会话。仅影响后续任务归类，不改变 Workspace/Session/权限。`,
             )],
           },
         }
       }
-      const topicId = normalized.startsWith('set ') ? raw.slice(4).trim() : raw
-      if (topicId === '') return this.invalid(command.requestId, renderId, '/tag [<topic-id>|clear|list]')
-      const view = await this.deps.topicTags.set(command, topicId)
+      if (normalized === 'rename' || normalized.startsWith('rename ')) {
+        const denied = this.ownerMutationDenied(command, access, 'Topic 标签')
+        if (denied !== undefined) return this.error(command.requestId, renderId, 'forbidden', denied)
+        if (topicTags.rename === undefined) {
+          return this.error(command.requestId, renderId, 'unavailable', '重命名 Topic 标签尚未配置。')
+        }
+        const target = parseTopicTagRenameArgs(raw.slice('rename'.length).trim())
+        if (target === undefined) return this.invalid(command.requestId, renderId, '/tag rename <topic-id|current> <新标题>')
+        const renamed = await topicTags.rename(command, target.ref, target.title)
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `已将 Topic 标签 \`${renamed.topicId ?? target.ref}\` 重命名为“${renamed.title ?? target.title}”。`,
+            )],
+          },
+        }
+      }
+      if (normalized === 'archive' || normalized.startsWith('archive ') || normalized === 'restore' || normalized.startsWith('restore ')) {
+        const restoring = normalized === 'restore' || normalized.startsWith('restore ')
+        const subject = 'Topic 标签'
+        const denied = this.ownerMutationDenied(command, access, subject)
+        if (denied !== undefined) return this.error(command.requestId, renderId, 'forbidden', denied)
+        const handler = restoring ? topicTags.restore : topicTags.archive
+        if (handler === undefined) {
+          return this.error(command.requestId, renderId, 'unavailable', `${restoring ? '恢复' : '归档'} Topic 标签尚未配置。`)
+        }
+        const ref = raw.slice(restoring ? 'restore'.length : 'archive'.length).trim()
+        if (ref === '') return this.invalid(command.requestId, renderId, restoring ? '/tag restore <topic-id|current>' : '/tag archive <topic-id|current>')
+        const updated = await handler.call(topicTags, command, ref)
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `已将 Topic 标签 \`${updated.topicId ?? ref}\`${updated.title === undefined ? '' : `（${updated.title}）`}${restoring ? '恢复为 active' : '归档'}。`,
+            )],
+          },
+        }
+      }
+      if (normalized === 'use' || normalized === 'set' || normalized.startsWith('use ') || normalized.startsWith('set ')) {
+        const prefixLength = normalized.startsWith('use') ? 'use'.length : 'set'.length
+        const ref = raw.slice(prefixLength).trim()
+        if (ref === '') return this.invalid(command.requestId, renderId, '/tag use <topic-id|标题>')
+        const view = await this.setTopicTagRef(command, ref)
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `已将当前会话 Topic 标签设为 \`${view.topicId ?? ref}\`${view.title === undefined ? '' : `（${view.title}）`}。仅影响后续任务归类，不改变 Workspace/Session/权限。`,
+            )],
+          },
+        }
+      }
+      if (raw === '') {
+        const view = await topicTags.show(command)
+        const label = view.topicId === undefined
+          ? '无（未归类占位）'
+          : `\`${view.topicId}\`${view.title === undefined ? '' : ` · ${view.title}`}${view.status === undefined ? '' : ` · ${view.status}`}${view.tags === undefined || view.tags.length === 0 ? '' : ` · topic.tags: ${view.tags.join(', ')}`}`
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `当前 Topic 标签：${label}。Topic 仅作归类标签，不限制 Workspace/Session/队列/权限。\n用法：\`/tag <topic-id|标题>\` | \`/tag list [关键字]\` | \`/tag new <标题>\` | \`/tag clear\``,
+            )],
+          },
+        }
+      }
+      // Backwards-compatible bare `/tag <topic-id>` (or title) form.
+      const view = await this.setTopicTagRef(command, raw)
       return {
         accepted: true,
         requestId: command.requestId,
         commandResult: {
           renderIntents: [textRender(
             renderId,
-            `已将当前会话 Topic 标签设为 \`${view.topicId ?? topicId}\`${view.title === undefined ? '' : `（${view.title}）`}。仅影响后续任务归类，不改变 Workspace/Session/权限。`,
+            `已将当前会话 Topic 标签设为 \`${view.topicId ?? raw}\`${view.title === undefined ? '' : `（${view.title}）`}。仅影响后续任务归类，不改变 Workspace/Session/权限。`,
           )],
         },
       }
@@ -1127,6 +1275,24 @@ export class SheCommandService implements ControlPlaneHandlers {
         return this.error(command.requestId, renderId, error.code, error.message)
       }
       throw error
+    }
+  }
+
+  private async setTopicTagRef(
+    command: GatewayCommandInvocation,
+    ref: string,
+  ): Promise<GatewayTopicTagView> {
+    const topicTags = this.deps.topicTags
+    if (topicTags === undefined) throw new TopicManagementError('unavailable', 'Topic 标签管理未配置')
+    const resolved = topicTags.resolve === undefined
+      ? undefined
+      : await topicTags.resolve(command, ref)
+    const topicId = resolved?.topicId ?? ref
+    const assigned = await topicTags.set(command, topicId)
+    return {
+      ...resolved,
+      ...assigned,
+      ...(assigned.topicId === undefined && resolved?.topicId !== undefined ? { topicId: resolved.topicId } : {}),
     }
   }
 
@@ -1588,11 +1754,15 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private ownerMutationDenied(command: GatewayCommandInvocation, access: GatewayAccessContext | undefined): string | undefined {
-    if (command.actor.kind !== 'user') return '只有 owner 用户可以管理 Agent 别名。'
-    if (access?.kind === 'user') return '普通 user 不能管理 Agent 别名；请联系 owner。'
+  private ownerMutationDenied(
+    command: GatewayCommandInvocation,
+    access: GatewayAccessContext | undefined,
+    subject = 'Agent 别名',
+  ): string | undefined {
+    if (command.actor.kind !== 'user') return `只有 owner 用户可以管理${subject}。`
+    if (access?.kind === 'user') return `普通 user 不能管理${subject}；请联系 owner。`
     const connectorId = command.connectorId?.trim() ?? ''
-    if (connectorId !== '' && access?.kind !== 'owner') return '只有 Connector owner 可以管理 Agent 别名。'
+    if (connectorId !== '' && access?.kind !== 'owner') return `只有 Connector owner 可以管理${subject}。`
     return undefined
   }
 

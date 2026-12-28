@@ -100,7 +100,11 @@ export class ConversationRouteService {
     const previous = await this.deps.routes.get(connectorId, key)
     // Preserve an explicit label, then the existing route label. A route may
     // have no Topic label at all; ConversationBinding no longer seeds labels.
-    const topicId = input.topicId?.trim() || previous?.topicId
+    // `null` is the explicit clear signal; undefined/empty keeps compatibility
+    // with older clients that omitted the field or sent an empty string.
+    const topicId = input.topicId === null
+      ? undefined
+      : (input.topicId?.trim() || previous?.topicId)
     if (topicId !== undefined) {
       const topic = await this.deps.topics.get(topicId)
       if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
@@ -117,11 +121,15 @@ export class ConversationRouteService {
       || previous?.workspaceId
       || (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
     const requestedSessionId = input.agentSessionId === null ? undefined : input.agentSessionId?.trim() || undefined
+    // Topic is only a label. Once a route has a hard Workspace scope, changing
+    // or clearing that label must not drop the active AgentSession. Without a
+    // Workspace, keep the legacy Topic-equality fallback.
+    const sameSessionScope = previous !== undefined
+      && previous.activeAgentId === agentId
+      && previous.workspaceId === workspaceId
+      && (workspaceId !== undefined || previous.topicId === topicId)
     const sessionId = requestedSessionId
-      ?? (previous !== undefined && previous.activeAgentId === agentId
-        && previous.topicId === topicId && previous.workspaceId === workspaceId
-        ? previous.activeAgentSessionId
-        : undefined)
+      ?? (sameSessionScope ? previous.activeAgentSessionId : undefined)
     if (sessionId !== undefined) {
       const session = await this.deps.sessions.get(sessionId)
       if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)

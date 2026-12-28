@@ -131,6 +131,13 @@ describe('companion credential store', () => {
       ['qwen4-max', 'removed-model'],
       [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
     )).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
+
+    // An empty array means "no allowlist", not "select all newly discovered".
+    expect(mergeAllowedModelsAfterRefresh(
+      [{ id: 'qwen4-max' }],
+      [],
+      [{ id: 'qwen4-max' }, { id: 'MiniMax/minimax-m4' }],
+    )).toEqual([])
   })
 
 

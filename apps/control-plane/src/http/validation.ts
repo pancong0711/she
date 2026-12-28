@@ -103,7 +103,7 @@ function isAgentModelRef(value: unknown): boolean {
 
 export function isPutConversationRouteRequest(value: unknown): value is import('@she/protocol').PutConversationRouteRequest {
   if (!isRecord(value) || typeof value.agentId !== 'string') return false
-  return (value.topicId === undefined || typeof value.topicId === 'string')
+  return (value.topicId === undefined || value.topicId === null || typeof value.topicId === 'string')
     && (value.workspaceId === undefined || (typeof value.workspaceId === 'string' && value.workspaceId.trim() !== ''))
     && (value.agentSessionId === undefined || value.agentSessionId === null || typeof value.agentSessionId === 'string')
     && (value.selectedBy === undefined || (
