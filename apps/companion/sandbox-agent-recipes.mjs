@@ -470,6 +470,7 @@ export const SANDBOX_AGENT_RECIPES = [
       'Team MCP 通过 session/new / session/resume 的 HTTP mcpServers 注入 she_team；Codex 以 mcp__she_team namespace 暴露 team_context，调用仍按 session token 路由到 SHE 宿主。',
       'model-proxy 模式写入 ~/.codex/config.toml 的 [model_providers.she-proxy]（wire_api="responses"、env_key="SHE_MODEL_PROXY_API_KEY"）以及 model / review_model，并生成 ~/.codex/she-model-catalog.json 暴露全部 allowedModels；SHE 可列出并切换 Codex 模型，真实 provider key 留在宿主。',
       'Codex 模型目录使用官方 @openai/codex base instructions 模板与 route model metadata（名称/effort）；SHE 不注入自造 agentPreset 或 minimal 策略。上游可原生支持 Responses，或声明 openai-chat 由宿主代理将 Codex Responses 请求适配为 Chat。',
+      'SHE 容器本身已是外部安全边界（只读 rootfs、cap-drop ALL、no-new-privileges、受限挂载与网络）；Codex 自带 Linux 内部沙箱依赖 bundled bwrap，在 rootless/cap-drop 容器内无法创建嵌套 user namespace，因此 launcher 默认设置 INITIAL_AGENT_MODE=agent-full-access（可显式覆盖 INITIAL_AGENT_MODE），不再叠加一层不可用的 bwrap。',
       '默认允许同一 sidecar 内 2 个不同 AgentSession 并行 prompt；可通过 SHE_CODEX_MAX_CONCURRENT_PROMPTS 调整，设为 1 回退串行。',
       '镜像包含 @openai/codex 平台二进制，体积明显大于纯 Node CLI；sidecar 默认 NO_BROWSER=1，登录态需预置 auth.json 或使用 API key/model-proxy。',
     ],

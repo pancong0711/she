@@ -66,11 +66,19 @@ export DISABLE_AUTOUPDATER="\${DISABLE_AUTOUPDATER:-1}"
 exec node /opt/she/claude-code/claude-code-sidecar.mjs
 `
 
+// Codex's Linux read-only/workspace-write sandbox invokes its bundled
+// bubblewrap. SHE runs this sidecar inside an externally sandboxed rootless
+// Docker container (read-only rootfs, cap-drop ALL, no-new-privileges, bounded
+// mounts and network mode), where nested user namespaces are not permitted.
+// Default to Codex's externally-sandboxed full-access mode so commands execute;
+// the SHE container remains the OS isolation boundary. Operators running Codex
+// on a host that supports its internal bwrap sandbox can override the variable.
 const CODEX_ACP_START_SCRIPT = `#!/bin/sh
 set -eu
 export HOME="\${HOME:-/home/agent}"
 export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
 export NO_BROWSER="\${NO_BROWSER:-1}"
+export INITIAL_AGENT_MODE="\${INITIAL_AGENT_MODE:-agent-full-access}"
 exec node /opt/she/codex-acp/codex-acp-sidecar.mjs
 `
 
@@ -387,6 +395,7 @@ export const RUNTIME_WORKER_REGISTRY = [
       'ENV SHE_CODEX_WORKSPACE=/workspace',
       'ENV SHE_CODEX_MAX_CONCURRENT_PROMPTS=2',
       'ENV NO_BROWSER=1',
+      'ENV INITIAL_AGENT_MODE=agent-full-access',
     ],
     runtimeChecks: [
       'test -f /opt/she/codex-acp/codex-acp-sidecar.mjs',

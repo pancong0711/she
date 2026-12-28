@@ -144,6 +144,8 @@ describe('sandbox agent recipes', () => {
     expect(codex?.install.command[2]).toContain('@agentclientprotocol/codex-acp@2.16.1')
     expect(codex?.notes.join(' ')).toContain('SHE_CODEX_MAX_CONCURRENT_PROMPTS')
     expect(codex?.notes.join(' ')).toContain('wire_api="responses"')
+    expect(codex?.notes.join(' ')).toContain('INITIAL_AGENT_MODE=agent-full-access')
+    expect(codex?.notes.join(' ')).toContain('bundled bwrap')
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
     expect(sandboxAgentRecipeCatalog().slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0'])
   })
