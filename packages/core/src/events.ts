@@ -178,6 +178,14 @@ export interface TaskAutoContinuationPayload extends TaskEventIdentity {
   readonly attempt: number
   /** `continued` means another prompt was sent; `exhausted` means the task is being surfaced as needs_attention. */
   readonly outcome: 'continued' | 'exhausted'
+  /** Coarse execution runtime (`sandbox` or `host`) for incident breakdowns. */
+  readonly runtime?: string
+  readonly adapterId?: string
+  readonly sandboxName?: string
+  readonly agentPreset?: string
+  readonly routeId?: string
+  readonly providerId?: string
+  readonly modelId?: string
 }
 
 export interface TaskInteractionRepliedPayload {

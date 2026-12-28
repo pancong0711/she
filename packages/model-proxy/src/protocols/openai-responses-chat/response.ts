@@ -102,6 +102,9 @@ class ChatToResponsesAccumulator {
   private createdEmitted = false
   private finished = false
   private usage: JsonObject | undefined
+  private finishReason: string | undefined
+  private generatedCallCount = 0
+  private terminalResponse: JsonObject | undefined
 
   constructor(options: ChatToResponsesTransformOptions) {
     this.toolNames = options.toolNames
@@ -117,6 +120,10 @@ class ChatToResponsesAccumulator {
     const choices = Array.isArray(chunk.choices) ? chunk.choices : []
     const choice = choices.find(item => isObject(item) && item.index === 0) ?? choices.find(isObject)
     if (!isObject(choice)) return
+    const finishReason = asString(choice.finish_reason)
+    if (finishReason !== undefined && finishReason.trim() !== '') {
+      this.finishReason = finishReason.trim()
+    }
     const delta = isObject(choice.delta) ? choice.delta : isObject(choice.message) ? choice.message : undefined
     if (delta === undefined) return
 
@@ -143,24 +150,48 @@ class ChatToResponsesAccumulator {
         }
       }
     }
+
+    // Legacy Chat Completions tool calls use a single top-level
+    // `function_call` instead of `tool_calls[]`. Reserve chat index -1 so it
+    // cannot collide with modern tool call indexes.
+    const legacyFunction = isObject(delta.function_call) ? delta.function_call : undefined
+    if (legacyFunction !== undefined) {
+      const state = this.toolState(-1)
+      const name = asString(legacyFunction.name)
+      if (name !== undefined && name !== '' && state.flatName === '') state.flatName = name
+      const argumentsDelta = asString(legacyFunction.arguments)
+      if (argumentsDelta !== undefined && argumentsDelta !== '') state.arguments += argumentsDelta
+      if (state.flatName !== '') {
+        if (!state.added) this.addToolItem(state)
+        this.flushToolArgumentsDelta(state)
+      }
+    }
   }
 
   finish(): JsonObject {
     if (!this.finished) {
       this.finished = true
+      const status = this.terminalStatus()
+      const response = this.terminalResponseObject(status, this.completedOutput())
+      this.terminalResponse = response
       if (this.sink !== undefined) {
         this.ensureCreated()
         for (const item of this.orderedItems) {
           if (item.kind === 'message') this.emitMessageDone(item)
           else this.emitToolDone(item)
         }
-        this.writeEvent('response.completed', {
-          type: 'response.completed',
-          response: this.responseObject('completed', this.completedOutput()),
+        const eventType = status === 'completed'
+          ? 'response.completed'
+          : status === 'incomplete'
+            ? 'response.incomplete'
+            : 'response.failed'
+        this.writeEvent(eventType, {
+          type: eventType,
+          response,
         })
       }
     }
-    return this.responseObject('completed', this.completedOutput())
+    return this.terminalResponse ?? this.terminalResponseObject(this.terminalStatus(), this.completedOutput())
   }
 
   /** Emit a Responses `response.failed` event when the upstream SSE reports an error. */
@@ -169,13 +200,53 @@ class ChatToResponsesAccumulator {
     this.finished = true
     this.ensureCreated()
     const message = isObject(error) ? asString(error.message) ?? JSON.stringify(error) : String(error)
+    const response = {
+      ...this.responseObject('failed', []),
+      error: { code: 'upstream_error', message },
+    }
+    this.terminalResponse = response
     this.writeEvent('response.failed', {
       type: 'response.failed',
-      response: {
-        ...this.responseObject('failed', []),
-        error: { code: 'upstream_error', message },
-      },
+      response,
     })
+  }
+
+  /**
+   * Preserve the upstream Chat `finish_reason` semantics instead of reporting
+   * every stream as completed. Codex treats `response.completed` as a normal
+   * end_turn even when its payload status is incomplete/failed.
+   */
+  private terminalStatus(): 'completed' | 'incomplete' | 'failed' {
+    const reason = this.finishReason?.trim().toLowerCase()
+    if (reason === undefined || reason === ''
+      || reason === 'stop' || reason === 'tool_calls' || reason === 'function_call') {
+      return 'completed'
+    }
+    if (reason === 'length') return 'incomplete'
+    return 'failed'
+  }
+
+  private terminalResponseObject(
+    status: 'completed' | 'incomplete' | 'failed',
+    output: readonly JsonObject[],
+  ): JsonObject {
+    const response = this.responseObject(status, output)
+    if (status === 'incomplete') {
+      return {
+        ...response,
+        incomplete_details: { reason: 'max_output_tokens' },
+      }
+    }
+    if (status === 'failed') {
+      const reason = this.finishReason?.trim().toLowerCase() ?? 'unknown'
+      return {
+        ...response,
+        error: reason === 'content_filter'
+          ? { code: 'content_filter', message: 'upstream chat completion was blocked by the upstream content filter' }
+          : { code: 'upstream_finish_reason', message: `upstream chat completion ended with finish_reason=${reason}` },
+      }
+    }
+    return response
   }
 
   private captureMetadata(chunk: JsonObject): void {
@@ -191,7 +262,7 @@ class ChatToResponsesAccumulator {
     }
   }
 
-  private responseObject(status: 'in_progress' | 'completed' | 'failed', output: readonly JsonObject[]): JsonObject {
+  private responseObject(status: 'in_progress' | 'completed' | 'incomplete' | 'failed', output: readonly JsonObject[]): JsonObject {
     const id = this.responseId ?? (this.responseId = newId('resp'))
     return {
       id,
@@ -276,9 +347,18 @@ class ChatToResponsesAccumulator {
     return state
   }
 
+  private resolvedCallId(state: ToolItemState): string {
+    if (state.callId === '') {
+      state.callId = `call_generated_${String(this.generatedCallCount)}`
+      this.generatedCallCount += 1
+    }
+    return state.callId
+  }
+
   private addToolItem(state: ToolItemState): void {
     state.identity = this.toolNames.get(state.flatName)
     state.added = true
+    const callId = this.resolvedCallId(state)
     if (this.sink === undefined) return
     this.ensureCreated()
     this.writeEvent('response.output_item.added', {
@@ -288,7 +368,7 @@ class ChatToResponsesAccumulator {
         id: state.itemId,
         type: 'function_call',
         status: 'in_progress',
-        call_id: state.callId || `call_${String(state.outputIndex)}`,
+        call_id: callId,
         name: state.identity?.name ?? state.flatName,
         arguments: '',
         ...(state.identity?.namespace === undefined ? {} : { namespace: state.identity.namespace }),
@@ -324,7 +404,7 @@ class ChatToResponsesAccumulator {
       id: item.itemId,
       type: 'function_call',
       status: 'completed',
-      call_id: item.callId || `call_${String(item.outputIndex)}`,
+      call_id: this.resolvedCallId(item),
       name: item.identity?.name ?? item.flatName,
       arguments: item.arguments,
       ...(item.identity?.namespace === undefined ? {} : { namespace: item.identity.namespace }),
@@ -395,11 +475,13 @@ function chatCompletionToChunk(chat: JsonObject): JsonObject {
           }]
         })
       : undefined
+    const legacyFunctionCall = isObject(message.function_call) ? message.function_call : undefined
     return [{
       index: nonNegativeInteger(rawChoice.index) ?? 0,
       delta: {
         ...(typeof message.content === 'string' || Array.isArray(message.content) ? { content: message.content } : {}),
         ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }),
+        ...(legacyFunctionCall === undefined ? {} : { function_call: legacyFunctionCall }),
       },
       finish_reason: rawChoice.finish_reason,
     }]

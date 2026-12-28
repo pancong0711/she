@@ -79,6 +79,27 @@ function waitEventType(status: TaskWaitStatus): 'task.waiting' | 'task.wait_reso
 const CHILD_TASK_WAIT_REF_PREFIX = 'team-wait:'
 const CHILD_TASK_WAIT_POLL_MS = 200
 
+/** Compact resume prompt for both reply waits and delegated child task.report wakes. */
+function waitResumeText(input: {
+  readonly replyFrom: string
+  readonly body: string
+  readonly childTaskId?: string
+  readonly taskReportMessageId?: string
+  readonly childTaskReport?: boolean
+}): string {
+  return [
+    '[SHE wait resolved]',
+    `replyFrom: ${input.replyFrom}`,
+    ...(input.childTaskId === undefined ? [] : [`childTaskId: ${input.childTaskId}`]),
+    ...(input.taskReportMessageId === undefined ? [] : [`taskReportMessageId: ${input.taskReportMessageId}`]),
+    input.childTaskReport === true
+      ? 'Delegated child finished (automatic task.report). Continue the task; do not repeat it with team_send_message.'
+      : 'Continue the task using this reply; do not repeat it with team_send_message.',
+    '',
+    input.body.trim(),
+  ].join('\n')
+}
+
 export class TaskWaitService {
   private readonly maxWaitingPerAgent: number
   private readonly defaultReplyTimeoutMs: number
@@ -235,14 +256,10 @@ export class TaskWaitService {
           .find(item => item.threadId === input.threadId))
     if (wait === undefined) return undefined
     const task = await this.deps.tasks.get(wait.taskId)
-    const resumeText = [
-      '[SHE task resumed after waiting for reply]',
-      `replyFrom: ${input.senderAgentId ?? 'unknown'}`,
-      'A coordination reply arrived for the request you sent earlier. Continue the task using this reply;',
-      'finish with the final result through the normal task outcome. Do not repeat it with team_send_message.',
-      '',
-      input.responseText.trim(),
-    ].join('\n')
+    const resumeText = waitResumeText({
+      replyFrom: input.senderAgentId ?? 'unknown',
+      body: input.responseText,
+    })
     const taskStatus = task?.status
     const resumeTaskTo: TaskStatus | undefined = taskStatus === 'waiting_reply'
       ? 'ready'
@@ -283,17 +300,13 @@ export class TaskWaitService {
       limit: 1,
     }))[0]
     if (wait === undefined) return undefined
-    const summary = input.summary.trim()
-    const resumeText = [
-      '[SHE task resumed after waiting for reply]',
-      `childTaskId: ${child.id}`,
-      `replyFrom: ${input.senderAgentId ?? 'worker'}`,
-      ...(input.messageId === undefined ? [] : [`taskReportMessageId: ${input.messageId}`]),
-      'The delegated child task finished and produced an automatic task.report.',
-      'Continue the parent task using this result; do not call team_send_message to repeat it.',
-      '',
-      summary,
-    ].join('\n')
+    const resumeText = waitResumeText({
+      replyFrom: input.senderAgentId ?? 'worker',
+      body: input.summary,
+      childTaskId: child.id,
+      ...(input.messageId === undefined ? {} : { taskReportMessageId: input.messageId }),
+      childTaskReport: true,
+    })
     return await this.settle(wait, {
       status: 'resolved',
       reason: 'task_report_received',

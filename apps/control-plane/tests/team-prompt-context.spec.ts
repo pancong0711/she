@@ -127,24 +127,26 @@ async function buildFourMemberContext(actorId: string): Promise<{ readonly team:
 describe('task Team prompt context', () => {
   it('gives the current Coordinator a compact member list after the delegation boundary', async () => {
     const context = await buildFor('coord', 'coord')
-    expect(context).toContain('Members (Coordinator-only; status via team_list_members)')
+    expect(context).toContain('Members (Coordinator-only)')
     expect(context).toContain('Display coord | coord | coordinator | enabled')
     expect(context).toContain('Display worker-capable | worker-capable | worker | enabled')
     expect(context).toContain('Display worker | worker | worker | enabled')
     expect(context).toContain('Shared folder: yours is /shared/agent-')
-    expect(context).toContain('/tasks/task-1/')
+    expect(context).toContain('task dir tasks/task-1/')
     expect(context).not.toContain('| shared /shared/')
-    expect(context).toContain('execution_log.md')
-    expect(context).toContain('tool_call_details.md')
+    // Tool activity and result details live in the Team tool descriptions now.
+    expect(context).not.toContain('execution_log.md')
+    expect(context).not.toContain('tool_call_details.md')
     expect(context).not.toContain('standard first-activation')
     expect(context).not.toContain('standard first path')
-    expect(context).toContain('Delegation is for work that needs another Agent')
-    expect(context).toContain('never fan out to every available Worker')
-    expect(context).toContain('"test this change" means run the project tests yourself')
-    expect(context).toContain('call team_wait_for_task with a bounded timeout')
+    expect(context).toContain('Delegation: only for genuinely independent work')
+    expect(context).toContain('never fan out to every Worker')
+    expect(context).toContain('"test this change" yourself')
+    expect(context).toContain('team_delegate_task')
+    expect(context).toContain('team_wait_for_task (bounded)')
     expect(context).toContain('do not finish while child tasks are running')
     expect(context).toContain('Never end a turn on a plan or progress message')
-    const boundaryIndex = context!.indexOf('Delegation is for work that needs another Agent')
+    const boundaryIndex = context!.indexOf('Delegation: only for genuinely independent work')
     expect(boundaryIndex).toBeGreaterThanOrEqual(0)
     expect(boundaryIndex).toBeLessThan(context!.indexOf('Delegation path:'))
     expect(boundaryIndex).toBeLessThan(context!.indexOf('Members (Coordinator-only'))
@@ -152,13 +154,14 @@ describe('task Team prompt context', () => {
 
   it('uses workspace-scoped shared-folder task paths when the task has a Workspace', async () => {
     const coordinatorContext = await buildFor('coord', 'coord', 'task-1', undefined, 'ws-1')
-    expect(coordinatorContext).toContain('/projects/ws-1/tasks/task-1/')
+    expect(coordinatorContext).toContain('task dir projects/ws-1/tasks/task-1/')
     expect(coordinatorContext).toContain('Current task: task-1')
     expect(coordinatorContext).toContain('workspace ws-1')
     expect(coordinatorContext).not.toContain('undefined')
 
     const workerContext = await buildFor('worker', 'coord', 'task-1', undefined, 'ws-1')
-    expect(workerContext).toContain('/projects/ws-1/tasks/task-1/result.md')
+    expect(workerContext).toContain('task dir: projects/ws-1/tasks/task-1/')
+    expect(workerContext).toContain('write result.md + result/ there')
     expect(workerContext).toContain('workspace ws-1')
   })
 
@@ -176,15 +179,16 @@ describe('task Team prompt context', () => {
       'coord', 'coord', 'task-1', undefined, 'ws-1', sharedWorkspaces,
     )
     expect(coordinatorContext).toContain('Shared folder: yours is /shared/shr-test-shared-01 (read-write)')
-    expect(coordinatorContext).toContain('/shared/shr-test-shared-01/projects/ws-1/tasks/task-1/')
+    expect(coordinatorContext).toContain('task dir projects/ws-1/tasks/task-1/')
     expect(coordinatorContext).not.toContain('yours is /shared/agent-')
     expect(coordinatorContext).not.toContain('| shared /shared/')
 
     const workerContext = await buildFor(
       'worker', 'coord', 'task-1', undefined, 'ws-1', sharedWorkspaces,
     )
-    expect(workerContext).toContain('Shared folder: yours is /shared/shr-worker-folder (read-write)')
-    expect(workerContext).toContain('/shared/shr-worker-folder/projects/ws-1/tasks/task-1/result.md')
+    expect(workerContext).toContain('Shared folder: /shared/shr-worker-folder (read-write)')
+    expect(workerContext).toContain('task dir: projects/ws-1/tasks/task-1/')
+    expect(workerContext).toContain('write result.md + result/ there')
     expect(workerContext).toContain('Coordinator: Display coord | coord | /shared/shr-test-shared-01')
   })
 
@@ -197,7 +201,7 @@ describe('task Team prompt context', () => {
     const workerContext = await buildFor(
       'worker', 'coord', 'task-1', undefined, undefined, sharedWorkspaces,
     )
-    expect(workerContext).toContain('Shared folder: yours is /shared/shr-readonly (read-only; rebind this Agent rw before writing)')
+    expect(workerContext).toContain('Shared folder: /shared/shr-readonly (read-only; rebind this Agent rw before writing)')
   })
 
   it('exposes member aliases to the Coordinator but not to Workers', async () => {
@@ -220,16 +224,17 @@ describe('task Team prompt context', () => {
     expect(context).not.toContain('model ')
     expect(context).not.toContain('team_delegate_task')
     expect(context).not.toContain('team_wait_for_task')
-    expect(context).not.toContain('Delegation is for work')
+    expect(context).not.toContain('Delegation')
     expect(context).not.toContain('standard first')
-    expect(context).toContain('Never end a turn on a plan or progress message')
+    expect(context).toContain('never end a turn on a plan or progress message')
+    expect(context).toContain('Final results return as task.report')
     expect(context).toContain('recipient {"kind":"coordinator"}')
     expect(context).toContain('Current task: task-1')
-    expect(context).toContain('Shared folder: yours is /shared/agent-')
+    expect(context).toContain('Shared folder: /shared/agent-')
     expect(context).toContain('result.md')
-    expect(context).toContain('execution_log.md')
-    expect(context).toContain('tool_call_details.md')
-    expect(context).toContain('tool activity')
+    expect(context).not.toContain('execution_log.md')
+    expect(context).not.toContain('tool_call_details.md')
+    expect(context).not.toContain('tool activity')
   })
 
   it('uses the explicit resultPath for a Worker when provided', async () => {
@@ -237,8 +242,8 @@ describe('task Team prompt context', () => {
       'worker', 'coord', 'task-1', undefined, 'ws-1', undefined, undefined,
       '/shared/custom-worker/projects/ws-1/tasks/task-1/out/result.md',
     )
-    expect(context).toContain('Write the complete result to /shared/custom-worker/projects/ws-1/tasks/task-1/out/result.md')
-    expect(context).toContain('artifacts under /shared/custom-worker/projects/ws-1/tasks/task-1/out/result/')
+    expect(context).toContain('result: /shared/custom-worker/projects/ws-1/tasks/task-1/out/result.md')
+    expect(context).toContain('artifacts: /shared/custom-worker/projects/ws-1/tasks/task-1/out/result/')
   })
 
   it('omits the task line for mailbox-only delivery context', async () => {
@@ -299,7 +304,8 @@ describe('task file delivery prompt context', () => {
     const context = buildTaskFileDeliveryPromptContext({ taskId: 'task-1' })
     expect(context).toContain('task_publish_artifact')
     expect(context).toContain('/outbox')
-    expect(context).toContain('never accept or invent a user, chat, or connector identifier')
+    expect(context).toContain('routing is host-owned')
+    expect(context).toContain('paths relative to /outbox')
     expect(context).not.toContain('Current task:')
     expect(context).not.toContain('team_send_message')
     expect(context).not.toContain('personal shared folder')
@@ -310,7 +316,7 @@ describe('task file delivery prompt context', () => {
   it('keeps user file delivery independent of Team shared-folder rules', () => {
     const context = buildTaskFileDeliveryPromptContext({ taskId: 'task-1', workspaceId: 'ws-1' })
     expect(context).toBeDefined()
-    expect(context!.length).toBeLessThanOrEqual(350)
+    expect(context!.length).toBeLessThanOrEqual(180)
     expect(context).not.toContain('team_delegate_task')
     expect(context).not.toContain('/shared/')
   })
@@ -354,26 +360,25 @@ describe('mailbox Team prompt context', () => {
     expect(context).toContain('[SHE mailbox team context]')
     expect(context).toContain('Team: Team A (team-a) · role coordinator · current Coordinator: Display coord | coord')
     expect(context).toContain('Shared folder: yours is /shared/shr-test-shared-01')
-    expect(context).toContain('team_delegate_task only when new delegated work is genuinely needed')
-    expect(context).toContain('team_list_members')
-    expect(context).toContain('task.report')
-    expect(context).toContain('Host records tool activity')
+    // Full membership, action and report semantics stay in team_context and tool descriptions.
+    expect(context).not.toContain('team_delegate_task')
+    expect(context).not.toContain('team_list_members')
+    expect(context).not.toContain('task.report')
+    expect(context).not.toContain('Host records tool activity')
     expect(context).not.toContain('Members (Coordinator-only')
     expect(context).not.toContain('/outbox')
-    expect(context!.length).toBeLessThanOrEqual(1_000)
+    expect(context!.length).toBeLessThanOrEqual(300)
   })
 
   it('does not tell a Worker to use Coordinator-only delegation or member tools', async () => {
     const { deps } = setup('worker')
     const context = await buildMailboxTeamPromptContext({ actorAgentId: 'worker' }, deps)
     expect(context).toContain('Team: Team A (team-a) · role worker · current Coordinator: Display coord | coord')
-    expect(context).toContain('team_escalate_to_coordinator')
-    expect(context).toContain('team_context')
     expect(context).not.toContain('team_delegate_task')
     expect(context).not.toContain('team_list_members')
     expect(context).not.toContain('Members (Coordinator-only')
     expect(context).not.toContain('/outbox')
-    expect(context!.length).toBeLessThanOrEqual(1_000)
+    expect(context!.length).toBeLessThanOrEqual(300)
   })
 })
 
@@ -382,11 +387,11 @@ describe('prompt size budgets', () => {
     const coordinator = await buildFourMemberContext('coord')
     const worker = await buildFourMemberContext('worker-1')
     const delivery = buildTaskFileDeliveryPromptContext({ taskId: 'task-1', workspaceId: 'ws-1' })
-    expect(coordinator.team.length).toBeLessThanOrEqual(2_000)
-    expect(coordinator.combined.length).toBeLessThanOrEqual(2_300)
-    expect(worker.team.length).toBeLessThanOrEqual(1_100)
-    expect(worker.combined.length).toBeLessThanOrEqual(1_500)
-    expect(delivery!.length).toBeLessThanOrEqual(350)
+    expect(coordinator.team.length).toBeLessThanOrEqual(1_250)
+    expect(coordinator.combined.length).toBeLessThanOrEqual(1_450)
+    expect(worker.team.length).toBeLessThanOrEqual(650)
+    expect(worker.combined.length).toBeLessThanOrEqual(850)
+    expect(delivery!.length).toBeLessThanOrEqual(180)
     for (const line of coordinator.team.split('\n').filter(item => item.startsWith('  - '))) {
       expect(line.length).toBeLessThanOrEqual(60)
       expect(line).not.toContain('/shared/')

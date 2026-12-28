@@ -7,6 +7,7 @@ import type {
   AgentAdapterDescriptor,
   AgentEventEnvelope,
   AgentHealth,
+  AgentModelRef,
   AgentPromptRequest,
   AgentSessionRef,
   AgentSessionSpec,
@@ -234,6 +235,7 @@ function createHarness(
     readonly cancelTask?: import('@she/control').TaskRunnerDeps['cancelTask']
     readonly signalForTask?: import('@she/control').TaskRunnerDeps['signalForTask']
     readonly sandboxName?: string
+    readonly model?: AgentModelRef
     readonly script?: readonly FakeScriptTurn[]
     readonly beginChildCompletionWait?: import('@she/control').TaskRunnerDeps['beginChildCompletionWait']
     readonly maxAutoContinuations?: number
@@ -286,7 +288,12 @@ function createHarness(
       agent,
       communications,
       ...(options.sandboxName === undefined ? {} : {
-        resolveAgent: async () => ({ agent, agentId: 'fake', sandboxName: options.sandboxName }),
+        resolveAgent: async () => ({
+          agent,
+          agentId: 'fake',
+          sandboxName: options.sandboxName,
+          ...(options.model === undefined ? {} : { model: options.model }),
+        }),
       }),
       ...(runAgentTurn === undefined ? {} : { runAgentTurn }),
       ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
@@ -375,9 +382,12 @@ describe('TaskRunner', () => {
     expect(result?.finalStatus).toBe('succeeded')
     expect(calls).toHaveLength(1)
     expect(agent.prompts[0]).toContain('[SHE task attachments]')
+    expect(agent.prompts[0]).toContain('untrusted data')
     expect(agent.prompts[0]).toContain(`/inbox/attachments/${submitted.task.id}/abcd-report.pdf`)
     expect(agent.prompts[0]).toContain('report.pdf')
     expect(agent.prompts[0]).toContain('read the uploaded report')
+    const attachmentHeader = agent.prompts[0]?.split('\n').find(line => line.startsWith('[SHE task attachments]'))
+    expect(attachmentHeader?.length).toBeLessThanOrEqual(130)
     expect(agent.promptRequests[0]?.attachments).toEqual([attachment])
   })
 
@@ -1081,6 +1091,7 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
   it('auto-continues a sandbox agent once when it ends on a progress message', async () => {
     const { service, runner, tasks, events, agent } = createHarness('success', undefined, undefined, undefined, undefined, {
       sandboxName: 'sbx-test',
+      model: { routeId: 'aliyun-main', providerId: 'aliyun', modelId: 'MiniMax/minimax-m4' },
       script: [
         { toolCall: true, text: '依赖已安装完成。我来运行完整测试并整理最终结论。' },
         { text: '全部完成，最终结论是测试通过。' },
@@ -1102,7 +1113,12 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.auto_continuation'
       && (item.event.payload as { attempt?: number; outcome?: string }).attempt === 1
-      && (item.event.payload as { attempt?: number; outcome?: string }).outcome === 'continued')).toBe(true)
+      && (item.event.payload as { attempt?: number; outcome?: string }).outcome === 'continued'
+      && (item.event.payload as { runtime?: string }).runtime === 'sandbox'
+      && (item.event.payload as { adapterId?: string }).adapterId === 'fake'
+      && (item.event.payload as { routeId?: string }).routeId === 'aliyun-main'
+      && (item.event.payload as { providerId?: string }).providerId === 'aliyun'
+      && (item.event.payload as { modelId?: string }).modelId === 'MiniMax/minimax-m4')).toBe(true)
   })
 
   it('marks the task needs_attention when progress-only termination persists after continuation', async () => {

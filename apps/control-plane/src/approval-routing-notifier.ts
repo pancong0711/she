@@ -80,7 +80,7 @@ export async function queueCoordinatorApprovalNotice(
     `risk: ${input.request.risk}`,
     `grantId: ${routing.grantId ?? '-'}`,
     `expiresAt: ${input.request.expiresAt ?? '-'}`,
-    'Use team_list_pending_approvals to inspect and team_decide_permission to approve or reject. Do not ask the Owner to approve this request while the Team ApprovalGrant remains valid.',
+    'Decide via team_decide_permission (list: team_list_pending_approvals); do not ask the Owner while the Team ApprovalGrant is valid.',
   ].join('\n')
   const message: CommunicationMessage = {
     id: deps.ids.next('communication'),

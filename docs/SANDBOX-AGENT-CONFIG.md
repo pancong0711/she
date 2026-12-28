@@ -460,12 +460,25 @@ start command: she-codex-sidecar-start
   `wire_api = "responses"`）、顶层 `model_provider` / `model` /
   `model_catalog_json = "/home/agent/.codex/she-model-catalog.json"` 与
   `review_model = 首个 allowedModel`；用户其它配置与 provider 保留。Codex 仅支持单一顶层
-  `model_provider`，多路由保持 `preserved`。上游必须兼容 OpenAI Responses API。
+  `model_provider`，多路由保持 `preserved`。上游是 OpenAI Responses 或可由宿主适配的
+  Chat Completions 路由。
 - broker 同时生成 `~/.codex/she-model-catalog.json`：每个 allowedModel 一个
   `visibility="list"` entry，`display_name` / reasoning efforts 来自 Route model metadata，
-  `base_instructions` 复用 `@openai/codex@0.178.0` 官方 bundled 模板，`model_messages=null`；
-  Codex ACP `configOptions.model` 因此可列出全部模型并由 SHE 通过
+  `model_messages=null`；Codex ACP `configOptions.model` 因此可列出全部模型并由 SHE 通过
   `session/set_config_option(model)` 切换。
+- `base_instructions` 按路由分流：
+  - 仅 provider 为 `openai` / `azure` / `azure-openai` 且 `apiProtocols` 未声明或包含
+    `openai-responses` 的 OpenAI 原生 Responses 路由保留 `@openai/codex@0.178.0` 官方 bundled
+    模板；
+  - 其它所有路由（`openai-chat` 适配、Aliyun/Kimi/第三方 provider、未知 provider、legacy
+    无 provider 信息）使用 694 chars 的 `CODEX_COMPACT_SHE_INSTRUCTIONS`，不包含 GPT/Codex
+    身份、OpenAI `commentary`/`final`/`analysis` channel 语义或实际工具列表外的工具名。
+- Responses→Chat 适配器同时修正：合并相邻 developer/system 消息；保留上游 `finish_reason`
+  （`length` → `response.incomplete`，`content_filter`/未知值 → `response.failed`，避免 Codex
+  把异常截断静默当作 `end_turn`）；支持流式/非流式 legacy `function_call` 并合成稳定
+  `call_id`。
+- 已存在的 Codex sandbox 需要重新应用 model-proxy 配置（重写 catalog）或重建后才会拿到新的
+  `base_instructions`；宿主侧适配器修复即时生效，无需重建 sandbox。
 - `review_model` 指向 Route 首个模型，使 Codex 默认 `agent` 模式的自动审批 guardian 不再请求
   provider 不存在的内置 `gpt-5.6-luna`。后台线程标题生成仍可能尝试内置
   `gpt-5.6-luna`，失败不影响主 prompt（已用 404 探针验证）。

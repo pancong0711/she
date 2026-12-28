@@ -88,6 +88,13 @@ describe('queueCoordinatorApprovalNotice', () => {
       recipient: { agentId: 'coordinator-1', sessionId: 'coordinator-session-1' },
       payload: { type: 'text' },
     })
+    const payload = rows[0]?.payload
+    expect(payload?.type).toBe('text')
+    if (payload?.type === 'text') {
+      expect(payload.text.length).toBeLessThanOrEqual(300)
+      expect(payload.text).toContain('Decide via team_decide_permission')
+      expect(payload.text).toContain('do not ask the Owner while the Team ApprovalGrant is valid')
+    }
     const second = await queueCoordinatorApprovalNotice(deps, {
       task: { id: 'task-1', topicId: 'topic-1', createdByAgentSessionId: 'coordinator-session-1' },
       approvalId: 'approval-1',

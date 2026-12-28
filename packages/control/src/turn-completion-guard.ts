@@ -82,9 +82,7 @@ export function detectProgressOnlyTurn(
 export function autoContinuationPrompt(): string {
   return [
     '[SHE host auto-continuation]',
-    'Your previous response ended with an intermediate progress or plan message instead of the final deliverable.',
-    'Continue the same task now. Do not end your turn with a plan or progress update; complete the remaining work and output the complete final result.',
-    'If the requested work is already complete, provide the complete final answer now.',
+    'Continue the task now. Do not end your turn with a plan or progress update; finish the remaining work and provide the final result, or state a concrete blocker.',
     '[/SHE host auto-continuation]',
   ].join('\n')
 }

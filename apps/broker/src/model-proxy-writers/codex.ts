@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import { readConfigText, writeConfigText } from './config-io.js'
 import { agentModelProxyProtocolsAllow } from '../model-proxy-protocol.js'
-import { CODEX_MODEL_BASE_INSTRUCTIONS } from './codex-model-template.js'
+import { CODEX_COMPACT_SHE_INSTRUCTIONS, CODEX_OPENAI_BASE_INSTRUCTIONS } from './codex-model-template.js'
 import type { ModelProxyWriterContext, ResolvedAgentModelRoute } from './types.js'
 
 /** Fixed sandbox path referenced by the managed config.toml. */
@@ -77,9 +77,31 @@ function uniqueEfforts(values: readonly string[] | undefined): readonly string[]
   return [...new Set((values ?? []).map(value => value.trim()).filter(value => value !== ''))]
 }
 
+/**
+ * Only OpenAI-native Responses routes may receive the official OpenAI base
+ * instructions. Chat-only adaptation routes and third-party providers get the
+ * compact, model-agnostic SHE template.
+ */
+function isOpenAiNativeResponsesRoute(route: ResolvedAgentModelRoute): boolean {
+  const provider = route.provider.trim().toLowerCase()
+  const isOpenAiProvider = provider === 'openai'
+    || provider === 'azure'
+    || provider === 'azure-openai'
+  const supportsNativeResponses = route.apiProtocols === undefined
+    || route.apiProtocols.includes('openai-responses')
+  return isOpenAiProvider && supportsNativeResponses
+}
+
+function codexBaseInstructionsFor(route: ResolvedAgentModelRoute): string {
+  return isOpenAiNativeResponsesRoute(route)
+    ? CODEX_OPENAI_BASE_INSTRUCTIONS
+    : CODEX_COMPACT_SHE_INSTRUCTIONS
+}
+
 /** Build Codex's model_catalog_json for every allowed model on one route. */
 export function buildCodexModelCatalogText(route: ResolvedAgentModelRoute): string {
   const metadata = new Map((route.modelMetadata ?? []).map(item => [item.id, item]))
+  const baseInstructions = codexBaseInstructionsFor(route)
   const models = route.models.map((model, index) => {
     const entry = metadata.get(model)
     const efforts = uniqueEfforts(entry?.efforts)
@@ -101,7 +123,7 @@ export function buildCodexModelCatalogText(route: ResolvedAgentModelRoute): stri
       service_tiers: [],
       availability_nux: null,
       upgrade: null,
-      base_instructions: CODEX_MODEL_BASE_INSTRUCTIONS,
+      base_instructions: baseInstructions,
       model_messages: null,
       include_skills_usage_instructions: false,
       include_plugin_usage_instructions: false,

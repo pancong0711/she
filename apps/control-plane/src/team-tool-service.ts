@@ -389,8 +389,6 @@ export class TeamToolService {
     }
     if (input.resultPath !== undefined) {
       lines.push(`result: ${input.resultPath}`)
-    } else {
-      lines.push('result: write result.md under your own shared-folder task directory (shown in Team context); report only its path.')
     }
     if (input.request !== undefined) lines.push(`note: ${input.request}`)
     if (resourceText !== undefined) lines.push('', resourceText)

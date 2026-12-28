@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanupAgentForModelProxy, configureAgentForModelProxy } from '@she/broker'
 import { mergeMcodeDelegationDisabledText } from '../src/model-proxy-writers/mcode.js'
+import { CODEX_COMPACT_SHE_INSTRUCTIONS, CODEX_OPENAI_BASE_INSTRUCTIONS } from '../src/model-proxy-writers/codex-model-template.js'
 import { parse as parseYaml } from 'yaml'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -911,7 +912,8 @@ describe('agent model proxy config writers', () => {
       model_messages: null,
       supports_reasoning_effort_updates: true,
     })
-    expect(String(catalog.models[0]?.base_instructions)).toContain('You are Codex')
+    expect(catalog.models[0]?.base_instructions).toBe(CODEX_OPENAI_BASE_INSTRUCTIONS)
+    expect(catalog.models[0]?.base_instructions).toContain('You are Codex')
     expect(catalog.models[1]).toMatchObject({ slug: 'gpt-5.4-mini', display_name: 'GPT 5.4 Mini', default_reasoning_level: 'low' })
     expect(JSON.stringify(catalog)).not.toContain('real-secret-that-must-not-leak')
   })
@@ -944,8 +946,10 @@ describe('agent model proxy config writers', () => {
     expect(text).not.toContain('opencode.ai/zen')
     expect(text).not.toContain('generativelanguage.googleapis.com')
     expect(text).not.toContain('sk-')
-    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as { models: Array<{ slug: string }> }
+    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as { models: Array<{ slug: string; base_instructions: string }> }
     expect(catalog.models.map(model => model.slug)).toEqual(['gemini-4-carbon'])
+    // Non-OpenAI provider keeps the local Responses route but must not receive the OpenAI GPT template.
+    expect(catalog.models[0]?.base_instructions).toBe(CODEX_COMPACT_SHE_INSTRUCTIONS)
   })
 
   it('merges Codex config.toml idempotently while preserving user settings and non-SHE providers', async () => {
@@ -1042,9 +1046,81 @@ env_key = "OPENAI_API_KEY"
     const config = await readFile(join(root, '.codex', 'config.toml'), 'utf8')
     expect(config).toContain('wire_api = "responses"')
     const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as {
-      models: Array<{ slug: string }>
+      models: Array<{ slug: string; base_instructions: string }>
     }
     expect(catalog.models.map(model => model.slug)).toEqual(['qwen4-max', 'MiniMax/minimax-m4'])
+    expect(catalog.models[0]?.base_instructions).toBe(CODEX_COMPACT_SHE_INSTRUCTIONS)
+  })
+
+  it('selects compact Codex instructions for non-OpenAI, Chat-only and legacy routes', async () => {
+    const cases = [
+      { provider: 'openai', apiProtocols: ['openai-chat'] as const },
+      { provider: 'aliyun', apiProtocols: ['openai-chat'] as const },
+      { provider: 'azure-openai', apiProtocols: ['openai-chat'] as const },
+      { provider: 'kimi', apiProtocols: undefined },
+    ]
+    for (const item of cases) {
+      const root = await home()
+      const result = await configureAgentForModelProxy({
+        homeRoot: root,
+        agentKind: 'codex-acp',
+        endpoint: 'http://proxy/v1',
+        routes: [{
+          id: 'main',
+          provider: item.provider,
+          endpoint: 'http://proxy/v1',
+          allowedModels: ['model-1'],
+          ...(item.apiProtocols === undefined ? {} : { apiProtocols: item.apiProtocols }),
+        }],
+      })
+      expect(result).toMatchObject({ status: 'configured', agentKind: 'codex' })
+      const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as {
+        models: Array<{ base_instructions: string }>
+      }
+      const instructions = catalog.models[0]?.base_instructions ?? ''
+      expect(instructions).toBe(CODEX_COMPACT_SHE_INSTRUCTIONS)
+      expect(instructions.length).toBeLessThanOrEqual(1_200)
+      expect(instructions).not.toContain('You are Codex, an agent based on GPT-6')
+      expect(instructions).not.toContain('`commentary` channel')
+      expect(instructions).not.toContain('`final` channel')
+      expect(instructions).not.toContain('`analysis` channel')
+      expect(instructions).not.toContain('functions.send_message_to_user_async')
+      expect(instructions).not.toContain('functions.request_user_input_async')
+      expect(instructions).not.toContain('skills.list')
+      expect(instructions).not.toContain('skills.read')
+    }
+
+    // Legacy single-route configuration has no provider metadata and must fail safe to compact.
+    const legacyRoot = await home()
+    await configureAgentForModelProxy({
+      homeRoot: legacyRoot,
+      agentKind: 'codex-acp',
+      endpoint: 'http://proxy/v1',
+      allowedModels: ['legacy-model'],
+    })
+    const legacyCatalog = JSON.parse(await readFile(join(legacyRoot, '.codex', 'she-model-catalog.json'), 'utf8')) as {
+      models: Array<{ base_instructions: string }>
+    }
+    expect(legacyCatalog.models[0]?.base_instructions).toBe(CODEX_COMPACT_SHE_INSTRUCTIONS)
+
+    // OpenAI + native Responses keeps the official template.
+    const nativeRoot = await home()
+    await configureAgentForModelProxy({
+      homeRoot: nativeRoot,
+      agentKind: 'codex-acp',
+      endpoint: 'http://proxy/v1',
+      routes: [{
+        id: 'main',
+        provider: 'openai',
+        endpoint: 'http://proxy/v1',
+        allowedModels: ['gpt-native'],
+        apiProtocols: ['openai-responses'],
+      }],
+    })
+    const nativeCatalog = JSON.parse(await readFile(join(nativeRoot, '.codex', 'she-model-catalog.json'), 'utf8')) as {
+      models: Array<{ base_instructions: string }>
+    }
+    expect(nativeCatalog.models[0]?.base_instructions).toBe(CODEX_OPENAI_BASE_INSTRUCTIONS)
   })
 
   it('still rejects a protocol combination with no available host adapter for Codex', async () => {

@@ -769,6 +769,12 @@ describe('TeamToolService', () => {
     }) as { task: { taskId: string }; resultPath: string }
     expect(minimal.resultPath).toBe(`${personalTaskDirAtMountPath(workerMount, minimal.task.taskId, undefined)}/result.md`)
     expect(minimal.task.taskId).toBeTruthy()
+    const minimalAssignment = (await communications.list({ recipientAgentId: workerA.id, limit: 20 }))
+      .find(message => message.correlation.taskId === minimal.task.taskId)
+    const minimalText = minimalAssignment?.payload.type === 'text' ? minimalAssignment.payload.text : ''
+    expect(minimalText).toContain('[SHE delegated task]')
+    // The result path is supplied by Team context instead of repeated in the delegation body.
+    expect(minimalText).not.toContain('write result.md under your own shared-folder task directory')
     await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-pointer-invalid'), {
       teamId: 'team-alpha',
       workerAgentId: workerA.id,

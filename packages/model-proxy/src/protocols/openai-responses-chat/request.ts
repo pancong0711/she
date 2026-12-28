@@ -78,6 +78,41 @@ function chatContentFromResponses(value: unknown): string | JsonObject[] | undef
   return parts
 }
 
+function systemContentParts(value: unknown): JsonObject[] {
+  if (typeof value === 'string') return [{ type: 'text', text: value }]
+  return Array.isArray(value) ? value.filter(isObject) : []
+}
+
+function mergeSystemContent(left: unknown, right: unknown): string | JsonObject[] {
+  if (typeof left === 'string' && typeof right === 'string') return `${left}\n\n${right}`
+  return [
+    ...systemContentParts(left),
+    { type: 'text', text: '\n\n' },
+    ...systemContentParts(right),
+  ]
+}
+
+/**
+ * Strict Chat Completions gateways often accept only one system message.
+ * Merge only adjacent system messages (including developer messages normalized
+ * to system above) without reordering or crossing user/assistant/tool turns.
+ */
+function mergeAdjacentSystemMessages(messages: JsonObject[]): void {
+  let write = 0
+  for (const message of messages) {
+    if (write > 0) {
+      const previous = messages[write - 1]!
+      if (previous.role === 'system' && message.role === 'system') {
+        previous.content = mergeSystemContent(previous.content, message.content)
+        continue
+      }
+    }
+    messages[write] = message
+    write += 1
+  }
+  messages.length = write
+}
+
 function outputTextFromResponses(value: unknown): string {
   if (typeof value === 'string') return value
   if (Array.isArray(value)) {
@@ -248,6 +283,8 @@ export function translateOpenAiResponsesRequestToChat(input: JsonObject): Transl
   } else if (input.input !== undefined) {
     appendInputItem(messages, input.input)
   }
+
+  mergeAdjacentSystemMessages(messages)
 
   const { tools, toolNames } = translateTools(input.tools)
   const body: JsonObject = {

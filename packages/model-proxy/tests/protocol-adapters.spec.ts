@@ -9,8 +9,12 @@ import { HostModelProxy, ModelProxyCapabilityManager } from '../src/index.js'
 import {
   mapOpenAiResponsesPathToChat,
   translateOpenAiResponsesRequestToChat,
+  type ToolNameIdentity,
 } from '../src/protocols/openai-responses-chat/request.js'
-import { translateOpenAiChatResponseToResponses } from '../src/protocols/openai-responses-chat/response.js'
+import {
+  createChatToResponsesResponseTransform,
+  translateOpenAiChatResponseToResponses,
+} from '../src/protocols/openai-responses-chat/response.js'
 import { selectModelProxyProtocolAdapter } from '../src/protocols/registry.js'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -54,6 +58,30 @@ function sseEvents(text: string): Array<Record<string, unknown>> {
 
 function writeSse(response: ServerResponse, payload: unknown): void {
   response.write(`data: ${JSON.stringify(payload)}\n\n`)
+}
+
+async function transformChatResponse(
+  input: string,
+  options: {
+    readonly requestStream?: boolean
+    readonly upstreamIsSse?: boolean
+    readonly toolNames?: ReadonlyMap<string, ToolNameIdentity>
+  } = {},
+): Promise<{ readonly text: string; readonly events: Array<Record<string, unknown>> }> {
+  const transform = createChatToResponsesResponseTransform({
+    requestStream: options.requestStream ?? true,
+    upstreamIsSse: options.upstreamIsSse ?? true,
+    toolNames: options.toolNames ?? new Map(),
+  })
+  const chunks: Buffer[] = []
+  const completed = new Promise<string>((resolve, reject) => {
+    transform.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))))
+    transform.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    transform.on('error', reject)
+  })
+  transform.end(input)
+  const text = await completed
+  return { text, events: sseEvents(text) }
 }
 
 describe('OpenAI Responses -> Chat protocol adapter', () => {
@@ -124,6 +152,216 @@ describe('OpenAI Responses -> Chat protocol adapter', () => {
     expect(translated.toolNames.get('mcp__she_team__team_context')).toEqual({
       name: 'team_context',
       namespace: 'mcp__she_team',
+    })
+  })
+
+  it('merges adjacent system and developer messages without crossing conversation turns', () => {
+    const translated = translateOpenAiResponsesRequestToChat({
+      model: 'chat-model',
+      instructions: 'Base instructions.',
+      input: [
+        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Developer one.' }] },
+        { role: 'developer', content: 'Developer two.' },
+        { type: 'message', role: 'user', content: 'Hello' },
+        { role: 'system', content: 'Late system.' },
+        { role: 'developer', content: 'Late developer.' },
+      ],
+    })
+    expect(translated.body.messages).toEqual([
+      { role: 'system', content: 'Base instructions.\n\nDeveloper one.\n\nDeveloper two.' },
+      { role: 'user', content: 'Hello' },
+      { role: 'system', content: 'Late system.\n\nLate developer.' },
+    ])
+
+    const withoutInstructions = translateOpenAiResponsesRequestToChat({
+      model: 'chat-model',
+      input: [
+        { role: 'developer', content: 'One' },
+        { role: 'developer', content: 'Two' },
+      ],
+    })
+    expect(withoutInstructions.body.messages).toEqual([
+      { role: 'system', content: 'One\n\nTwo' },
+    ])
+  })
+
+  it('maps Chat finish_reason to Responses terminal status', () => {
+    const makeChat = (finishReason?: string): Record<string, unknown> => ({
+      id: 'chatcmpl-finish',
+      object: 'chat.completion',
+      model: 'chat-model',
+      choices: [{
+        index: 0,
+        ...(finishReason === undefined ? {} : { finish_reason: finishReason }),
+        message: { role: 'assistant', content: 'partial answer' },
+      }],
+    })
+
+    for (const finishReason of ['stop', 'tool_calls', 'function_call', undefined]) {
+      const response = translateOpenAiChatResponseToResponses(
+        makeChat(finishReason),
+        new Map(),
+        'chat-model',
+      )
+      expect(response).toMatchObject({ status: 'completed' })
+      expect(response).not.toHaveProperty('incomplete_details')
+      expect(response).not.toHaveProperty('error')
+    }
+
+    const length = translateOpenAiChatResponseToResponses(makeChat('length'), new Map(), 'chat-model')
+    expect(length).toMatchObject({
+      status: 'incomplete',
+      incomplete_details: { reason: 'max_output_tokens' },
+      output: [expect.objectContaining({
+        type: 'message',
+        content: [{ type: 'output_text', text: 'partial answer', annotations: [] }],
+      })],
+    })
+
+    const filtered = translateOpenAiChatResponseToResponses(makeChat('content_filter'), new Map(), 'chat-model')
+    expect(filtered).toMatchObject({
+      status: 'failed',
+      error: { code: 'content_filter' },
+    })
+
+    const unknown = translateOpenAiChatResponseToResponses(makeChat('safety_hold'), new Map(), 'chat-model')
+    expect(unknown).toMatchObject({
+      status: 'failed',
+      error: { code: 'upstream_finish_reason' },
+    })
+  })
+
+  it('streams response.incomplete with accumulated output when upstream ends with length', async () => {
+    const chunk = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`
+    const { events } = await transformChatResponse([
+      chunk({
+        id: 'chatcmpl-length',
+        model: 'chat-model',
+        choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: null }],
+      }),
+      chunk({
+        id: 'chatcmpl-length',
+        model: 'chat-model',
+        choices: [{ index: 0, delta: {}, finish_reason: 'length' }],
+      }),
+      'data: [DONE]\n\n',
+    ].join(''))
+    expect(events.some(event => event.type === 'response.output_text.done')).toBe(true)
+    expect(events.some(event => event.type === 'response.completed')).toBe(false)
+    expect(events.at(-1)).toMatchObject({
+      type: 'response.incomplete',
+      response: {
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [expect.objectContaining({
+          type: 'message',
+          content: [{ type: 'output_text', text: 'partial', annotations: [] }],
+        })],
+      },
+    })
+  })
+
+  it('streams response.failed when upstream ends with content_filter or an unknown reason', async () => {
+    const chunk = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`
+    for (const [finishReason, code] of [['content_filter', 'content_filter'], ['mystery', 'upstream_finish_reason']] as const) {
+      const { events } = await transformChatResponse([
+        chunk({
+          id: 'chatcmpl-filter',
+          model: 'chat-model',
+          choices: [{ index: 0, delta: { content: 'blocked' }, finish_reason: null }],
+        }),
+        chunk({
+          id: 'chatcmpl-filter',
+          model: 'chat-model',
+          choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+        }),
+        'data: [DONE]\n\n',
+      ].join(''))
+      expect(events.some(event => event.type === 'response.completed')).toBe(false)
+      expect(events.at(-1)).toMatchObject({
+        type: 'response.failed',
+        response: {
+          status: 'failed',
+          error: { code },
+        },
+      })
+    }
+  })
+
+  it('translates legacy non-streaming function_call into a Responses function_call item', () => {
+    const response = translateOpenAiChatResponseToResponses({
+      id: 'chatcmpl-legacy',
+      model: 'legacy-model',
+      choices: [{
+        index: 0,
+        finish_reason: 'function_call',
+        message: {
+          role: 'assistant',
+          content: null,
+          function_call: { name: 'mcp__she_team__team_context', arguments: '{"q":"x"}' },
+        },
+      }],
+    }, new Map([['mcp__she_team__team_context', { name: 'team_context', namespace: 'mcp__she_team' }]]), 'legacy-model')
+    expect(response).toMatchObject({
+      status: 'completed',
+      output: [expect.objectContaining({
+        type: 'function_call',
+        status: 'completed',
+        call_id: expect.stringMatching(/^call_generated_\d+$/),
+        namespace: 'mcp__she_team',
+        name: 'team_context',
+        arguments: '{"q":"x"}',
+      })],
+    })
+  })
+
+  it('streams legacy delta.function_call with a generated call id and restored namespace', async () => {
+    const chunk = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`
+    const toolNames = new Map<string, ToolNameIdentity>([[
+      'mcp__she_team__team_context',
+      { name: 'team_context', namespace: 'mcp__she_team' },
+    ]])
+    const { events } = await transformChatResponse([
+      chunk({
+        id: 'chatcmpl-legacy-stream',
+        model: 'legacy-model',
+        choices: [{
+          index: 0,
+          delta: { function_call: { name: 'mcp__she_team__team_context', arguments: '{"q":' } },
+          finish_reason: null,
+        }],
+      }),
+      chunk({
+        id: 'chatcmpl-legacy-stream',
+        model: 'legacy-model',
+        choices: [{
+          index: 0,
+          delta: { function_call: { arguments: '"x"}' } },
+          finish_reason: 'function_call',
+        }],
+      }),
+      'data: [DONE]\n\n',
+    ].join(''), { toolNames })
+    const added = events.find(event => event.type === 'response.output_item.added'
+      && (event.item as Record<string, unknown>).type === 'function_call')
+    expect(added?.item).toMatchObject({
+      type: 'function_call',
+      call_id: expect.stringMatching(/^call_generated_\d+$/),
+      namespace: 'mcp__she_team',
+      name: 'team_context',
+    })
+    expect(events.filter(event => event.type === 'response.function_call_arguments.delta').map(event => event.delta).join(''))
+      .toBe('{"q":"x"}')
+    const completed = events.find(event => event.type === 'response.completed')
+    expect(completed?.response).toMatchObject({
+      status: 'completed',
+      output: [expect.objectContaining({
+        type: 'function_call',
+        call_id: expect.stringMatching(/^call_generated_\d+$/),
+        namespace: 'mcp__she_team',
+        name: 'team_context',
+        arguments: '{"q":"x"}',
+      })],
     })
   })
 
@@ -277,8 +515,7 @@ describe('OpenAI Responses -> Chat protocol adapter', () => {
       stream: true,
       max_tokens: 1024,
       messages: [
-        { role: 'system', content: 'You are Codex.' },
-        { role: 'system', content: 'hello' },
+        { role: 'system', content: 'You are Codex.\n\nhello' },
       ],
       tools: [{
         type: 'function',

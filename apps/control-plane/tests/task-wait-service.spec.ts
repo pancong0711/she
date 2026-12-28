@@ -143,8 +143,10 @@ describe('TaskWaitService', () => {
     // Ready tasks are scheduled by TaskQueue; the resumed slot is acquired at claim time.
     expect(ctx.left).toEqual([])
     const resumed = await ctx.service.resumePromptForTask(ctx.taskId)
+    expect(resumed).toContain('[SHE wait resolved]')
+    expect(resumed).toContain('replyFrom: coordinator-1')
     expect(resumed).toContain('Here is the reply')
-    expect(resumed).toContain('waiting for reply')
+    expect(resumed!.length).toBeLessThanOrEqual(320)
   })
 
   it('reports its AgentSession as occupied while a wait is active and releases it on resolution', async () => {
