@@ -1,3 +1,27 @@
+## 0.8.77-dev.1 (2026-12-28)
+
+**Sandbox Agent 进度句早停修复与 Coordinator 委派等待兜底**
+
+### Changed
+
+- `TaskRunner` 对 sandbox Agent 的 `completed` turn 增加进度句检测与有界自动续跑：当本轮已有工具调用且末条消息为未来计划句，或零工具调用但末条为多步计划句时，自动追加一条 `[SHE host auto-continuation]` prompt，默认最多 1 次（`SHE_TASK_AUTO_CONTINUATION_MAX`，允许 0–3，0 禁用）。
+- 若自动续跑后模型仍以计划/进度句结束，任务不再静默记为 `succeeded`，而是转 `needs_attention`（错误码 `agent_progress_only_turn`）；续跑与耗尽均写入 `task.auto_continuation` 审计事件。
+- Coordinator 在仍有活跃子任务时结束 turn，不再直接完成父任务：宿主注册 durable reply wait 并进入 `waiting_reply`，子任务 `task.report` 唤醒父任务恢复；新增 `TaskRepository.listActiveByParent`（内存与 SQLite）。
+- 恢复 Coordinator prompt 的 `team_wait_for_task` 有界等待指引，同步更新 `team_delegate_task` 工具描述；Coordinator/Worker Team context 明确要求不得以计划或进度消息结束 turn，并继续满足既有注入长度预算。
+
+### Tests
+
+- 新增 `packages/control/tests/turn-completion-guard.spec.ts`，覆盖中英文进度句、正常终答、问答与多步计划判定。
+- `packages/control/tests/task-runner.spec.ts` 增加 sandbox Agent 自动续跑、续跑耗尽转 `needs_attention`、非 sandbox 不续跑、活跃子任务转 `waiting_reply` 及 `task.auto_continuation` 事件断言。
+- `apps/control-plane/tests/task-wait-service.spec.ts` 增加委派子任务等待注册与 `task.report` 唤醒恢复用例。
+- `packages/store-sqlite/tests/sqlite-store.spec.ts` 增加 `listActiveByParent` 回归；prompt/Tool MCP 测试同步覆盖 `team_wait_for_task` 与长度预算。
+
+### Compatibility
+
+- 不修改 Team MCP input schema、Gateway API、Companion API 或 SQLite schema；新增 `task.auto_continuation` 为附加审计事件类型。
+- 自动续跑仅对 sandbox Agent 启用，且受默认 1 次与配置上限 3 次约束；非 sandbox Agent 与 `SHE_TASK_AUTO_CONTINUATION_MAX=0` 保持原行为。
+- 当前 dev 版本：Companion `0.8.77-dev.1` / Core `0.4.74-dev.1`。
+
 ## 0.8.76-dev.1 (2026-12-28)
 
 **feishu4dsh 0.30.2 协同接入与飞书/钉钉进度展示托管配置**
