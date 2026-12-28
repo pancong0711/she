@@ -4,7 +4,7 @@
 > Companion: `0.8.80-dev.1`
 > Core: `0.4.77-dev.1`
 > 主题：Codex Compact Prompt v2（证据 Grounding、不吹捧不夸大、不可信内容与权限拒绝约束）
-> 状态：本地构建与门禁通过，正在发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；Platform Smoke Windows success，macOS runner 在复核时仍排队。
 
 ## 发布内容
 
@@ -139,4 +139,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene（1463 files）、第三方 notices、typecheck、完整测试（255 files / 1594 tests）、PWA build、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1607 files）均通过；
 - 本地 Codex compact v2 协议探针全部通过；
-- GitHub fixed Release `dev` 资产、Pages dev 在线 manifest/bundle/launcher 与 GitHub Actions 结果待发布后复核。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.80-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.80-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.77-dev.1` / `0.8.80-dev.1`（buildId `20261228165836`，source commit `67965256`），在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；
+- 线上 core bundle 内已确认包含 Compact v2 的 `do not flatter or overstate`、`never invent outputs, paths, actions, or test results` 与 `retry a denied call unchanged` 文本；
+- GitHub Actions：发布 manifests 提交 `ce9d5651` 的 CI run `52261762101` success、Pages run `52261761826` success；Platform Smoke run `52261761871` 的 Windows job success，macOS job 在复核时仍处于 GitHub macOS runner 排队状态（非代码失败）；
+- 发布前已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
