@@ -1,3 +1,34 @@
+## 0.8.82-dev.1 (2026-12-28)
+
+**Topic 标签管理、Model Access 筛选与 feishu4dsh 0.31.1 协同接入**
+
+### Added
+
+- **Topic 标签管理（Gateway / CLI / PWA）**：
+  - `PutConversationRouteRequest.topicId` 新增 `null` 显式清空语义，省略仍保留；有 Workspace 硬范围且 Agent 不变时，仅修改/清空 Topic 标签不再清空 `activeAgentSessionId`。
+  - Gateway `/tag` 支持 `list [关键字]`、`use/set <topic-id|标题>`、`new <标题> [--tags a,b]`、`rename`、`archive`、`restore`，兼容裸 `/tag <ref>` 与 `/tag clear`；卡片/详情展示 `Topic.tags`，创建/改名/归档/恢复仅 owner。
+  - CLI 新增 `she tag list|current|use|clear|new|rename`，`tag use/clear` 先读 route 再完整保留 `activeAgentId/workspaceId/agentSessionId`；`topic update` 新增 `--tag-add`、`--tag-remove`、`--tag-clear`，`--tags ""` 可显式清空 `Topic.tags`。
+  - PWA Topics 页标签改为 chips 增删/清空，列表新增“标签”列与标题/ID/标签搜索，并统一“Topic 是可选归类标签、Workspace 是项目硬范围”的文案；Chat 页新增 Topic 内联创建、长列表过滤和 `Topic.tags` 展示。
+- **Model Access 模型目录筛选（PWA）**：
+  - 支持按模型 ID/name 多关键字搜索、全部/已选/未选筛选、前缀筛选、结果计数、无结果空态与按当前筛选批量勾选/取消；模型数超过 200 时前端分页，打开编辑器/刷新时复位并夹紧页码。
+  - `mergeAllowedModelsAfterRefresh` 修复 `allowedModels: []` 被 `every()` 空真误判为“曾全选”的问题，刷新后保持“不启用 allowlist”语义。
+- **feishu4dsh connector pin 推进到已验证的 `0.31.1`**：
+  - 新增 `connector-v0.31.1` 资产 pin（`feishu4dsh-0.31.1.tgz`、`@she/client 0.1.6`、`@she/protocol 0.1.4`，SHE packages 仍为 `v0.1.6-packages.1`），`LATEST_FEISHU4DSH_CONNECTOR_VERSION` 推进到 `0.31.1`，保留 `0.30.2` 及更早 pinned release。
+  - 0.31.1 修复钉钉通用 `card.outbound` 能力广告误报（任务进度 AI Card 仍通过 `canUpdateTaskProgress` 与 `extensions.dingtalk.card='ai-card'` 工作），避免 SHE 在钉钉启用不可点击的交互式选择器；同步更新 connector release 测试与 PWA mock。
+
+### Tests
+
+- 新增/更新回归：ConversationRoute 清空与 Session 保持、HTTP 校验、Gateway `/tag` 全流程与 owner 限制、CLI tag 与 `Topic.tags` 操作、PWA topic/model filter 纯函数、companion 空 allowlist 刷新、feishu4dsh 0.31.1 pin 与 upstream 判定。
+- 全量门禁：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`；dev release 构建、core/companion 验证与 runtime image manifest 见 `docs/DEV-RELEASE-0.8.82-dev.1.md`。
+
+### Compatibility
+
+- `PutConversationRouteRequest.topicId: null` 为加法协议变更；旧客户端省略/空串语义保持。
+- Topic 仍是可选归类标签，不参与 Workspace/权限/队列/文件可见性；不引入 `entity_tags` 表。
+- Model Access 不新增后端协议或模型能力元数据；前缀筛选仅作字符串启发式展示。
+- 钉钉实时执行过程主修复仍在 feishu4dsh connector；SHE 事件源与 `GatewayMessageResult` 协议不改。
+- 当前 dev 版本：Companion `0.8.82-dev.1` / Core `0.4.79-dev.1`。
+
 ## 0.8.81-dev.1 (2026-12-28)
 
 **Team 任务 Prompt 恢复 Coordinator/Worker 共享区协作闭环**
