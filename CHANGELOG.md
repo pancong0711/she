@@ -1,3 +1,29 @@
+## 0.8.78-dev.1 (2026-12-28)
+
+**Codex 非 OpenAI 路由 Prompt 适配与 SHE 注入提示词精简**
+
+### Changed
+
+- Codex `model_catalog_json` 的 `base_instructions` 按路由分流：仅 OpenAI 原生 Responses 路由（`openai` / `azure` / `azure-openai` 且 `apiProtocols` 未声明或包含 `openai-responses`）保留官方 bundled 模板；`openai-chat` 适配、Aliyun/Kimi/第三方 provider、未知 provider 与 legacy 路由改用 694 chars 的模型无关紧凑模板，移除 GPT-6/Codex 身份、`commentary`/`final`/`analysis` channel 语义及不存在的工具名。
+- Responses→Chat 适配器修复：相邻 system/developer 消息合并为一条；读取并映射上游 Chat `finish_reason`（`length` → `response.incomplete`，`content_filter`/未知值 → `response.failed`，避免 Codex 把截断或过滤响应静默当作 `end_turn`）；支持流式/非流式 legacy `function_call` 并在缺失时合成稳定 `call_id`。
+- 精简 SHE 自有注入文本：Team task context（Worker 1,092 → 649 chars；Coordinator 4 成员 1,921 → 1,195）、file delivery（313 → 166）、mailbox Team context（772/725 → 244/245）、auto-continuation prompt（396 → 219）、mailbox delivery provenance/batch policy、delegated task 默认 result 说明、approval 操作说明、wait resume 模板与附件 untrusted-data 首句；保留委派边界、`team_wait_for_task`、不得以计划/进度结束 turn、final result 走 `task.report`、附件内容不可信等关键语义。
+- `task.auto_continuation` 审计事件补充 `runtime` / `adapterId` / `sandboxName` / `agentPreset` / `routeId` / `providerId` / `modelId`，支持按 runtime + provider + model 统计早停与续跑。
+- DSH 未改上游 prompt、overlay、persona 与 model-proxy writer；DSH minimal 的 247 chars 短 persona 保持不变。
+
+### Tests
+
+- Codex catalog 分流、compact prompt 禁止项与 legacy/unknown 路由 fail-safe 单测。
+- Responses→Chat：system/developer 合并、`finish_reason`（`stop`/`tool_calls`/`function_call`/缺失/`length`/`content_filter`/未知）、流式与非流式 legacy `function_call` 单测。
+- SHE prompt 预算与关键语义回归：Team context、file delivery、mailbox、approval、wait resume、attachment 与 auto-continuation。
+- 本地真实 `codex-acp@2.16.1` + `HostModelProxy` mock 探针验证 compact prompt、合并 system、异常 finish_reason 显式失败与 legacy function_call 工具执行。
+
+### Compatibility
+
+- 不修改 Team MCP input schema、Gateway API、Companion API、SQLite schema 或权限/审批逻辑；`task.auto_continuation` 仅新增可选观测字段。
+- 宿主侧 Responses→Chat 适配器修复即时生效，无需重建 sandbox；已存在的 Codex sandbox 需重新应用 model-proxy 配置（重写 `~/.codex/she-model-catalog.json`）或重建后才会使用新 `base_instructions`。
+- 运行配对建议：Kimi 模型优先 Kimi Code ACP；Aliyun/Qwen 等 Chat-only 模型优先 Chat 原生 harness；Codex 优先 OpenAI Responses 原生模型或经过真实 tool-calling 验证的路由。
+- 当前 dev 版本：Companion `0.8.78-dev.1` / Core `0.4.75-dev.1`。
+
 ## 0.8.77-dev.1 (2026-12-28)
 
 **Sandbox Agent 进度句早停修复与 Coordinator 委派等待兜底**
