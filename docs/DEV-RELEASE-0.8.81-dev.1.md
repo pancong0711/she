@@ -4,7 +4,7 @@
 > Companion: `0.8.81-dev.1`
 > Core: `0.4.78-dev.1`
 > 主题：Team 任务 Prompt 恢复 Coordinator/Worker 共享区协作闭环
-> 状态：本地构建与门禁通过，正在发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；CI、Pages、Platform Smoke（Windows + macOS）均 success。
 
 ## 发布内容
 
@@ -80,7 +80,7 @@ release hygiene (tracked + generated)    ✓ 1608 files scanned
 生成物内容核对：
 
 - core bundle 内已包含本次 prompt 文案：`write brief.md + inputs there`、`SHE sends task.report to your mailbox automatically`、`read brief/inputs; write result.md + result/`、`no completion mail`；
-- companion bundle `VERSION` 为 `0.8.81-dev.1`，bundle 内 PWA 与 `/dev` manifest 均为新版本。
+- companion bundle `VERSION` 为 `0.8.81-dev.1`，PWA 构建资源包含 `COMPANION_RELEASE_VERSION=0.8.81-dev.1`。
 
 新增/更新回归覆盖：
 
@@ -145,4 +145,7 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene（1464 files）、第三方 notices、typecheck、完整测试（255 files / 1595 tests）、PWA build、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1608 files）均通过；
-- GitHub fixed Release `dev` 资产、Pages dev 在线 manifest/bundle/launcher 与 GitHub Actions 结果待发布后复核。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.81-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.81-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.78-dev.1` / `0.8.81-dev.1`（buildId `20261228205230`，source commit `226066d1`），在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；在线解压 core bundle 已确认包含本次 prompt 文案；
+- GitHub Actions：发布 manifests 提交 `b79d33a3` 的 CI run `52299288191` success（Node 22/24）、Pages run `52299288178` success、Platform Smoke run `52299288286` success（Windows + macOS）；
+- 发布前已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
