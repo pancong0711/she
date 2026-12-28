@@ -758,6 +758,13 @@ export class InMemoryTaskRepository implements TaskRepository {
       task.teamGroupId === groupId && task.createdByAgentId === creatorAgentId && task.status !== 'cancelled').length
   }
 
+  async listActiveByParent(parentTaskId: string): Promise<readonly Task[]> {
+    const active = new Set<Task['status']>(['queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job'])
+    return [...this.tasks.values()]
+      .filter(task => task.parentTaskId === parentTaskId && active.has(task.status))
+      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+  }
+
   async countNonCancelledByParent(parentTaskId: string): Promise<number> {
     return [...this.tasks.values()].filter(task => task.parentTaskId === parentTaskId && task.status !== 'cancelled').length
   }

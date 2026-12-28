@@ -355,6 +355,18 @@ export class SqliteTaskRepository implements TaskRepository {
     })
   }
 
+  async listActiveByParent(parentTaskId: string): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare(`
+        SELECT * FROM tasks
+        WHERE parent_task_id = ?
+          AND status IN ('queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job')
+        ORDER BY created_at ASC, seq ASC
+      `).all(parentTaskId) as unknown as TaskRow[]
+      return rows.map(taskOf)
+    })
+  }
+
   async countNonCancelledByParent(parentTaskId: string): Promise<number> {
     return await this.executor.read(async () => {
       const row = this.db.prepare(`

@@ -251,6 +251,8 @@ export interface TaskRepository {
   listActiveByTopic?(topicId: TopicId): Promise<readonly Task[]>
   /** First queued/active task for a TeamGroup, optionally only child tasks. */
   findActiveByTeamGroup?(groupId: AgentGroupId, options?: { readonly parentOnly?: boolean }): Promise<Task | undefined>
+  /** Queued + active child tasks for one parent task. */
+  listActiveByParent?(parentTaskId: TaskId): Promise<readonly Task[]>
   countNonCancelledByGroupCreator?(groupId: AgentGroupId, creatorAgentId: string): Promise<number>
   countNonCancelledByParent?(parentTaskId: TaskId): Promise<number>
   /** Topic-scoped when a label is present; global fallback when omitted. */

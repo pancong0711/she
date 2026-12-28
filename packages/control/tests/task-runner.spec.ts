@@ -40,6 +40,11 @@ class FixedClock {
 
 type FakeBehavior = 'success' | 'throw' | 'error-event' | 'runtime-restarted' | 'no-turn-end' | 'input-required' | 'permission-request' | 'stall'
 
+interface FakeScriptTurn {
+  readonly text?: string
+  readonly toolCall?: boolean
+}
+
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
     adapterId: 'fake',
@@ -59,6 +64,7 @@ class FakeAgent implements AgentAdapter {
   constructor(
     private readonly clock: FixedClock,
     private readonly behavior: FakeBehavior,
+    private readonly script?: readonly FakeScriptTurn[],
   ) {}
 
   async health(): Promise<AgentHealth> {
@@ -96,6 +102,36 @@ class FakeAgent implements AgentAdapter {
     this.prompts.push(_input.text)
     this.promptRequests.push(_input)
     if (this.behavior === 'throw') throw new Error('fake agent exploded')
+    const scripted = this.script?.[this.promptRequests.length - 1] ?? this.script?.at(-1)
+    if (scripted !== undefined) {
+      let sequence = 1
+      if (scripted.toolCall === true) {
+        yield {
+          eventId: `event-${String(sequence)}`,
+          sessionId: 'session-topic-000001',
+          sequence: sequence++,
+          emittedAt: this.clock.now(),
+          event: { kind: 'tool-call', toolName: 'Bash', status: 'completed', toolCallId: 'call-1' },
+        }
+      }
+      if (scripted.text !== undefined) {
+        yield {
+          eventId: `event-${String(sequence)}`,
+          sessionId: 'session-topic-000001',
+          sequence: sequence++,
+          emittedAt: this.clock.now(),
+          event: { kind: 'text-delta', text: scripted.text },
+        }
+      }
+      yield {
+        eventId: `event-${String(sequence)}`,
+        sessionId: 'session-topic-000001',
+        sequence,
+        emittedAt: this.clock.now(),
+        event: { kind: 'turn-end', reason: 'completed' },
+      }
+      return
+    }
     yield {
       eventId: 'event-1',
       sessionId: 'session-topic-000001',
@@ -197,6 +233,10 @@ function createHarness(
     readonly noEventTimeoutMs?: number
     readonly cancelTask?: import('@she/control').TaskRunnerDeps['cancelTask']
     readonly signalForTask?: import('@she/control').TaskRunnerDeps['signalForTask']
+    readonly sandboxName?: string
+    readonly script?: readonly FakeScriptTurn[]
+    readonly beginChildCompletionWait?: import('@she/control').TaskRunnerDeps['beginChildCompletionWait']
+    readonly maxAutoContinuations?: number
   } = {},
 ) {
   const clock = new FixedClock(1_000)
@@ -228,7 +268,7 @@ function createHarness(
     agentRuns,
     ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
   }
-  const agent = new FakeAgent(clock, behavior)
+  const agent = new FakeAgent(clock, behavior, options.script)
   return {
     clock,
     topics,
@@ -245,6 +285,9 @@ function createHarness(
       ...deps,
       agent,
       communications,
+      ...(options.sandboxName === undefined ? {} : {
+        resolveAgent: async () => ({ agent, agentId: 'fake', sandboxName: options.sandboxName }),
+      }),
       ...(runAgentTurn === undefined ? {} : { runAgentTurn }),
       ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
       ...(promptContextForTask === undefined ? {} : { promptContextForTask }),
@@ -257,6 +300,8 @@ function createHarness(
       ...(options.noEventTimeoutMs === undefined ? {} : { noEventTimeoutMs: options.noEventTimeoutMs }),
       ...(options.cancelTask === undefined ? {} : { cancelTask: options.cancelTask }),
       ...(options.signalForTask === undefined ? {} : { signalForTask: options.signalForTask }),
+      ...(options.beginChildCompletionWait === undefined ? {} : { beginChildCompletionWait: options.beginChildCompletionWait }),
+      ...(options.maxAutoContinuations === undefined ? {} : { maxAutoContinuations: options.maxAutoContinuations }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -1031,6 +1076,103 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
     expect(agent.prompts.at(-1)).toContain('[resumed] reply content')
     expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
     expect((await communications.list({ taskId: submitted.task.id, limit: 20 })).filter(message => message.kind === 'task.report')).toHaveLength(1)
+  })
+
+  it('auto-continues a sandbox agent once when it ends on a progress message', async () => {
+    const { service, runner, tasks, events, agent } = createHarness('success', undefined, undefined, undefined, undefined, {
+      sandboxName: 'sbx-test',
+      script: [
+        { toolCall: true, text: '依赖已安装完成。我来运行完整测试并整理最终结论。' },
+        { text: '全部完成，最终结论是测试通过。' },
+      ],
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1',
+      request: 'run tests and summarize',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
+    expect(agent.prompts).toHaveLength(2)
+    expect(agent.prompts[1]).toContain('[SHE host auto-continuation]')
+    expect(agent.promptRequests[1]?.idempotencyKey).toBe(`${submitted.task.id}:auto-continue:1`)
+    expect(result?.agentEvents.some(event => event.event.kind === 'text-delta'
+      && event.event.text.includes('最终结论'))).toBe(true)
+    const page = await events.readAfter(null)
+    expect(page.events.some(item => item.event.type === 'task.auto_continuation'
+      && (item.event.payload as { attempt?: number; outcome?: string }).attempt === 1
+      && (item.event.payload as { attempt?: number; outcome?: string }).outcome === 'continued')).toBe(true)
+  })
+
+  it('marks the task needs_attention when progress-only termination persists after continuation', async () => {
+    const { service, runner, tasks, agent } = createHarness('success', undefined, undefined, undefined, undefined, {
+      sandboxName: 'sbx-test',
+      script: [
+        { toolCall: true, text: '我已经完成第一步。我再确认剩余细节。' },
+        { text: '我再来确认剩余细节。' },
+      ],
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1',
+      request: 'finish the multi-step task',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('needs_attention')
+    expect((await tasks.get(submitted.task.id))?.error).toMatchObject({ code: 'agent_progress_only_turn' })
+    expect(agent.prompts).toHaveLength(2)
+  })
+
+  it('does not auto-continue a non-sandbox agent on progress-only text', async () => {
+    const { service, runner, agent } = createHarness('success', undefined, undefined, undefined, undefined, {
+      script: [{ toolCall: true, text: 'Step one done. I will continue with the final summary.' }],
+    })
+    const submitted = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1',
+      request: 'host agent task',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(agent.prompts).toHaveLength(1)
+  })
+
+  it('waits for active delegated children instead of completing the coordinator task', async () => {
+    const registered: Array<readonly string[]> = []
+    const { service, runner, tasks, communications } = createHarness('success', undefined, undefined, undefined, undefined, {
+      beginChildCompletionWait: async input => {
+        registered.push(input.childTaskIds)
+        return {
+          id: 'wait-children-1',
+          taskId: input.task.id,
+          agentId: 'fake',
+          agentSessionId: null,
+          kind: 'reply',
+          refId: `delegated-children:${input.task.id}`,
+          sessionOccupied: true,
+          status: 'active',
+          createdAt: 1_000,
+          updatedAt: 1_000,
+        }
+      },
+    })
+    const parent = await service.submit({
+      topicId: 'topic-1', workspaceId: 'workspace-1', teamGroupId: 'team-1',
+      request: 'coordinate the delegated work',
+      agentId: 'fake',
+    })
+    const child = await service.submit({
+      workspaceId: 'workspace-1', parentTaskId: parent.task.id,
+      request: 'child work',
+      agentId: 'worker-2',
+    })
+    const result = await runner.runNext({ ownerId: 'worker-1' })
+    expect(result?.task.id).toBe(parent.task.id)
+    expect(result?.finalStatus).toBe('waiting_reply')
+    expect((await tasks.get(parent.task.id))?.status).toBe('waiting_reply')
+    expect(registered).toEqual([[child.task.id]])
+    expect(await communications.list({ taskId: parent.task.id, limit: 20 })).toEqual([])
   })
 
 })

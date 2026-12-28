@@ -153,8 +153,8 @@ export async function buildTaskTeamPromptContext(
     const role = isCoordinator ? 'coordinator' : 'worker'
     lines.push('', `Team: ${group.name} (${group.id})${group.topicId === undefined ? '' : ` · topic ${group.topicId}`} · role: ${role}`)
     if (isCoordinator) {
-      lines.push(`- Shared folder: yours is ${ownSharedPath} ${ownFolder.access}; task files: ${ownTaskDir}/. Write briefs/inputs there. Worker folders are read-only; Worker results return as paths in task.report.`)
-      lines.push('- Delegation path: write brief.md/inputs under your task folder, then call team_delegate_task for the specific workerAgentId with title, briefPath and inputPaths; omit resultPath so SHE generates the child path.')
+      lines.push(`- Shared folder: yours is ${ownSharedPath} ${ownFolder.access}; task files ${ownTaskDir}/. Worker folders are read-only; results return as task.report paths.`)
+      lines.push('- Delegation path: write brief.md/inputs under your task folder, then call team_delegate_task with workerAgentId, title, briefPath/inputPaths; omit resultPath. After delegating, call team_wait_for_task with a bounded timeout before ending the turn; do not finish while child tasks are running.')
       if (memberships.length === 0) {
         lines.push('- Members (Coordinator-only; status via team_list_members): none')
       } else {
@@ -183,10 +183,10 @@ export async function buildTaskTeamPromptContext(
   }
 
   if (hasCoordinator) {
-    lines.push('', 'Rules: final results return automatically as task.report; do not duplicate via team_send_message. Use messages only for missing files, decisions, or short task/path pointers; never paste file contents, logs, or base64. Notices with wake=false are passive; reuse team_list_messages nextCursor. Host records tool activity; never write or ask Workers to write execution_log.md/tool_call_details.md.')
+    lines.push('', 'Rules: final results return as task.report; do not duplicate via team_send_message. Use messages only for missing files, decisions, or short pointers; never paste contents/logs/base64. Notices with wake=false are passive; reuse team_list_messages nextCursor. Host records tool activity; never write execution_log.md/tool_call_details.md. Never end a turn on a plan or progress message; finish the deliverable or state a blocker.')
   }
   if (hasWorker) {
-    lines.push('', 'Rules: final results return automatically as task.report; do not message progress, acks, or duplicate results. Contact the Coordinator only for missing required files or decisions. Never paste file contents, logs, or base64. Host records tool activity; never write execution_log.md/tool_call_details.md.')
+    lines.push('', 'Rules: final results return as task.report; do not message progress, acks, or duplicate it. Contact the Coordinator only for missing files or decisions. Never paste contents/logs/base64. Host records tool activity; never write execution_log.md/tool_call_details.md. Never end a turn on a plan or progress message; finish the deliverable or state a blocker.')
   }
   lines.push('[/SHE host Team context]')
   return lines.join('\n')

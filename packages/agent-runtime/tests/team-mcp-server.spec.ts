@@ -174,6 +174,7 @@ describe('Team MCP role-based tool surface', () => {
     expect(delegate?.description).toContain('tool_call_details.md')
     expect(delegate?.description).toContain('only when the user explicitly asks')
     expect(delegate?.description).toContain('never fan out to every Worker')
+    expect(delegate?.description).toContain('call team_wait_for_task')
     expect(delegate?.description).not.toContain('standard first-activation path')
     const send = sheTeamToolDefinitionsForNames(['team_send_message'])[0]
     expect(send?.description).toContain('only for genuinely delegated new work')

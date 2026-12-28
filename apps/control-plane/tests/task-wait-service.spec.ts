@@ -185,6 +185,46 @@ describe('TaskWaitService', () => {
     expect(await ctx.service.isSessionOccupied('session-occupied')).toBe(false)
   })
 
+  it('registers a delegated-children wait and resumes the parent from a child task report', async () => {
+    const ctx = await setup()
+    const task = await ctx.tasks.get(ctx.taskId)
+    await ctx.tasks.save({ ...task!, agentSessionId: 'session-occupied' })
+    const child = await ctx.commands.submit({
+      workspaceId: 'workspace-1',
+      request: 'delegated child work',
+      agentId: 'worker-2',
+      parentTaskId: ctx.taskId,
+    })
+    const wait = await ctx.service.beginDelegatedChildrenWait({
+      taskId: ctx.taskId,
+      childTaskIds: [child.task.id],
+      deadlineAt: 60_000,
+    })
+    expect(wait).toMatchObject({
+      taskId: ctx.taskId,
+      kind: 'reply',
+      refId: `delegated-children:${ctx.taskId}`,
+      reason: 'delegated_children_active:1',
+      status: 'active',
+      sessionOccupied: true,
+    })
+    // Registration must not move the task before the turn actually ends.
+    expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'running' })
+    await ctx.commands.transitionTask(ctx.taskId, 'waiting_reply', 'awaiting_delegated_children')
+    expect(await ctx.service.isSessionOccupied('session-occupied')).toBe(true)
+
+    const resolved = await ctx.service.resolveReplyForTaskReport({
+      childTaskId: child.task.id,
+      summary: '[task child finished]\nstatus: completed',
+      senderAgentId: 'worker-2',
+      messageId: 'comm-child-report',
+    })
+    expect(resolved).toMatchObject({ status: 'resolved', reason: 'task_report_received' })
+    expect(await ctx.tasks.get(ctx.taskId)).toMatchObject({ status: 'ready' })
+    expect(await ctx.service.isSessionOccupied('session-occupied')).toBe(false)
+    expect(await ctx.service.resumePromptForTask(ctx.taskId)).toContain(child.task.id)
+  })
+
   it('does not settle a pending reply wait while the parent turn is still running', async () => {
     const ctx = await setup()
     const child = await ctx.commands.submit({

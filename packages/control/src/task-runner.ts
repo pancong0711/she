@@ -34,6 +34,7 @@ import {
 import { TaskService, type TaskServiceDeps } from './task-service.js'
 import { taskEventIdentity } from './task-identity.js'
 import { TaskQueue, type TaskQueueOptions } from './task-queue.js'
+import { autoContinuationPrompt, detectProgressOnlyTurn } from './turn-completion-guard.js'
 
 /** One task attachment materialized where the target Agent can read it. */
 export interface PreparedTaskAttachment {
@@ -90,6 +91,17 @@ export interface TaskRunnerDeps extends TaskServiceDeps {
   readonly resolveResumePrompt?: (task: Task) => Promise<string | undefined> | string | undefined
   /** Active waiting registration for a task (checked before settling a turn). */
   readonly activeWaitForTask?: (taskId: string) => Promise<TaskWait | undefined> | TaskWait | undefined
+  /**
+   * Register a durable wait when a Team Coordinator ends its turn while
+   * delegated child tasks are still active. The child task.report resolves the
+   * wait and resumes the parent instead of completing it early.
+   */
+  readonly beginChildCompletionWait?: (input: {
+    readonly task: Task
+    readonly childTaskIds: readonly string[]
+  }) => Promise<TaskWait | undefined> | TaskWait | undefined
+  /** Max automatic continuation prompts for a sandbox Agent that ends on a progress-only turn. Defaults to 1. */
+  readonly maxAutoContinuations?: number
   /** Effective per-Agent concurrency used for cross-process claim checks. */
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
   /** Reserve an Agent turn slot before claiming a task. */
@@ -386,7 +398,10 @@ export class TaskRunner {
           const promptText = [promptContext?.trim(), attachmentContext, requestText]
             .filter((part): part is string => part !== undefined && part !== '')
             .join('\n\n')
-          const outcome = await this.consumePrompt(
+          const maxAutoContinuations = this.maxAutoContinuations()
+          let autoContinuations = 0
+          let promptKey = running.task.id
+          let outcome = await this.consumePrompt(
             running.task,
             agentTurnId,
             runtime.agent,
@@ -397,11 +412,44 @@ export class TaskRunner {
             taskSignal,
             runtime.model,
             running.task.attachments,
+            promptKey,
           )
-          agentEvents = outcome.events
-          agentOutputMessageIds = outcome.outputEventIds
+          const collectedEvents: AgentEventEnvelope[] = [...outcome.events]
+          const collectedOutputEventIds: string[] = [...outcome.outputEventIds]
+          while (await this.shouldAutoContinueAfterTurn({
+            task: running.task,
+            outcome,
+            events: collectedEvents,
+            autoContinuations,
+            maxAutoContinuations,
+            runtime,
+            signal: taskSignal,
+            heartbeatFailure,
+          })) {
+            autoContinuations += 1
+            await this.recordAutoContinuation(running.task, autoContinuations, 'continued')
+            promptKey = `${running.task.id}:auto-continue:${String(autoContinuations)}`
+            const continuation = await this.consumePrompt(
+              running.task,
+              agentTurnId,
+              runtime.agent,
+              agentSession,
+              prepared.sheSessionId ?? agentSession.sessionId,
+              autoContinuationPrompt(),
+              input.promptMetadata,
+              taskSignal,
+              runtime.model,
+              running.task.attachments,
+              promptKey,
+            )
+            outcome = continuation
+            collectedEvents.push(...continuation.events)
+            collectedOutputEventIds.push(...continuation.outputEventIds)
+          }
+          agentEvents = collectedEvents
+          agentOutputMessageIds = collectedOutputEventIds
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
-            const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
+            const reported = await this.recordTaskReport(running.task, agentEvents, executionAgentId, {
               idempotencyKey: `task-report:${running.task.id}:${outcome.report.reportKind}:${outcome.report.reportId ?? this.deps.ids.next('event')}`,
               reportKind: outcome.report.reportKind,
               summary: outcome.report.summary,
@@ -426,13 +474,44 @@ export class TaskRunner {
                 ? { task: currentTask, topic: claimed.topic }
                 : await this.transitionRequired(currentTask, 'waiting_reply', 'awaiting_reply')
             } else {
-              const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
-              final = await this.transitionRequired(
-                running.task,
-                'succeeded',
-                'agent_turn_completed',
-                reportArtifactId === undefined ? {} : { reportArtifactId },
-              )
+              const activeChildren = await this.activeChildTasks(currentTask)
+              if (activeChildren.length > 0 && this.deps.beginChildCompletionWait !== undefined) {
+                const wait = await this.deps.beginChildCompletionWait({
+                  task: currentTask,
+                  childTaskIds: activeChildren.map(child => child.id),
+                })
+                if (wait !== undefined) {
+                  final = await this.transitionRequired(currentTask, 'waiting_reply', 'awaiting_delegated_children')
+                }
+              }
+              if (final === undefined) {
+                const progressOnly = this.progressOnlyOutcome(outcome.events, agentEvents)
+                if (progressOnly && maxAutoContinuations > 0 && runtime.sandboxName !== undefined) {
+                  // The bounded auto-continuation was already attempted and the
+                  // model still stopped on a plan. Do not report a silent success.
+                  await this.recordAutoContinuation(running.task, autoContinuations, 'exhausted')
+                  final = await this.transitionRequired(
+                    running.task,
+                    'needs_attention',
+                    'agent_progress_only_turn',
+                    {
+                      error: {
+                        code: 'agent_progress_only_turn',
+                        message: 'agent ended the turn with a progress update instead of a final result',
+                        retryable: true,
+                      },
+                    },
+                  )
+                } else {
+                  const reportArtifactId = await this.persistReport(running.task, agentEvents, input.workspacePath)
+                  final = await this.transitionRequired(
+                    running.task,
+                    'succeeded',
+                    'agent_turn_completed',
+                    reportArtifactId === undefined ? {} : { reportArtifactId },
+                  )
+                }
+              }
             }
           } else if (outcome.turnEnd?.reason === 'cancelled') {
             final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
@@ -923,6 +1002,77 @@ export class TaskRunner {
     }
   }
 
+  private async recordAutoContinuation(task: Task, attempt: number, outcome: 'continued' | 'exhausted'): Promise<void> {
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'task',
+      aggregateId: task.id,
+      type: 'task.auto_continuation',
+      occurredAt: this.deps.clock.now(),
+      payload: {
+        ...taskEventIdentity(task),
+        taskId: task.id,
+        ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+        ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+        ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+        ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
+        ...(task.agentId === undefined ? {} : { agentId: task.agentId }),
+        attempt,
+        outcome,
+      },
+    }])
+  }
+
+  private maxAutoContinuations(): number {
+    const raw = this.deps.maxAutoContinuations ?? 1
+    if (!Number.isFinite(raw)) return 1
+    return Math.max(0, Math.min(3, Math.trunc(raw)))
+  }
+
+  private async activeChildTasks(task: Task): Promise<readonly Task[]> {
+    if (task.teamGroupId === undefined || this.deps.beginChildCompletionWait === undefined) return []
+    if (this.deps.tasks.listActiveByParent !== undefined) return await this.deps.tasks.listActiveByParent(task.id)
+    return (await this.deps.tasks.listAll())
+      .filter(child => child.parentTaskId === task.id && !TASK_TERMINAL_STATUSES.has(child.status))
+  }
+
+  private async shouldAutoContinueAfterTurn(input: {
+    readonly task: Task
+    readonly outcome: {
+      readonly events: readonly AgentEventEnvelope[]
+      readonly outputEventIds: readonly string[]
+      readonly failure: DomainError | undefined
+      readonly turnEnd: AgentTurnEndEvent | undefined
+      readonly report: AgentTaskReportEvent | undefined
+    }
+    readonly events: readonly AgentEventEnvelope[]
+    readonly autoContinuations: number
+    readonly maxAutoContinuations: number
+    readonly runtime: ResolvedTaskAgent
+    readonly signal: AbortSignal | undefined
+    readonly heartbeatFailure: DomainError | undefined
+  }): Promise<boolean> {
+    if (input.maxAutoContinuations <= 0 || input.autoContinuations >= input.maxAutoContinuations) return false
+    if (input.runtime.sandboxName === undefined) return false
+    if (input.signal?.aborted === true || input.heartbeatFailure !== undefined) return false
+    if (input.outcome.failure !== undefined) return false
+    if (input.outcome.turnEnd?.reason !== 'completed') return false
+    if (input.outcome.report !== undefined && input.outcome.report.reportKind !== 'progress') return false
+    const activeWait = await this.deps.activeWaitForTask?.(input.task.id)
+    if (activeWait !== undefined) return false
+    if ((await this.activeChildTasks(input.task)).length > 0) return false
+    return this.progressOnlyOutcome(input.outcome.events, input.events)
+  }
+
+  private progressOnlyOutcome(
+    latestTurnEvents: readonly AgentEventEnvelope[],
+    allTurnEvents: readonly AgentEventEnvelope[],
+  ): boolean {
+    return detectProgressOnlyTurn(latestTurnEvents, {
+      hadToolCalls: allTurnEvents.some(envelope => envelope.event.kind === 'tool-call'),
+    })
+  }
+
   private async consumePrompt(
     task: Task,
     agentId: string,
@@ -934,6 +1084,7 @@ export class TaskRunner {
     signal: AbortSignal | undefined,
     model: AgentModelRef | undefined,
     attachments?: readonly AttachmentRef[],
+    promptKey?: string,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
     readonly outputEventIds: readonly string[]
@@ -974,12 +1125,13 @@ export class TaskRunner {
       ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
       agentSessionId: sheSessionId,
     }
+    const effectivePromptKey = promptKey?.trim() || task.id
     const iterator = agent.prompt({
-      promptId: task.id,
+      promptId: effectivePromptKey,
       sessionId: session.sessionId,
       text: requestText,
       ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
-      idempotencyKey: task.id,
+      idempotencyKey: effectivePromptKey,
       ...(model === undefined ? {} : { model }),
       ...(signal === undefined ? {} : { signal }),
       metadata,

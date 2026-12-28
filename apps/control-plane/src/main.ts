@@ -1015,6 +1015,12 @@ async function main(): Promise<void> {
         allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         resolveResumePrompt: async task => await taskWaitService.resumePromptForTask(task.id),
         activeWaitForTask: async taskId => await taskWaitService.activeForTask(taskId),
+        beginChildCompletionWait: async ({ task, childTaskIds }) => await taskWaitService.beginDelegatedChildrenWait({
+          taskId: task.id,
+          childTaskIds,
+          deadlineAt: clock.now() + (config.taskTurnTimeoutMs > 0 ? config.taskTurnTimeoutMs : 30 * 60_000),
+        }),
+        maxAutoContinuations: config.taskAutoContinuationMax,
         promptContextForTask,
         reportPointerForTask,
         materializeAttachments: async input => await taskAttachmentMaterializer.prepare(input),

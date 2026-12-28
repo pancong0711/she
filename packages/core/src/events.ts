@@ -167,6 +167,19 @@ export interface TaskUserMessagePayload extends TaskEventIdentity {
   readonly text: string
 }
 
+export interface TaskAutoContinuationPayload extends TaskEventIdentity {
+  readonly taskId: string
+  readonly topicId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly agentSessionId?: string
+  readonly agentId?: string
+  /** 1-based continuation attempt; 0 when a pending wait blocked continuation. */
+  readonly attempt: number
+  /** `continued` means another prompt was sent; `exhausted` means the task is being surfaced as needs_attention. */
+  readonly outcome: 'continued' | 'exhausted'
+}
+
 export interface TaskInteractionRepliedPayload {
   readonly taskId: string
   readonly topicId?: string
@@ -448,6 +461,7 @@ export type TaskEvent =
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
   | DomainEvent<'task.agent_event', TaskAgentEventPayload>
   | DomainEvent<'task.user_message', TaskUserMessagePayload>
+  | DomainEvent<'task.auto_continuation', TaskAutoContinuationPayload>
   | DomainEvent<'task.interaction_replied', TaskInteractionRepliedPayload>
   | DomainEvent<'task.worker_selected', TaskWorkerSelectedPayload>
   | DomainEvent<'task.waiting', TaskWaitEventPayload>

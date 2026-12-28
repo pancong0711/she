@@ -164,6 +164,31 @@ export class TaskWaitService {
     })
   }
 
+  /**
+   * Register a durable wait for a Team Coordinator that ended its turn while
+   * delegated child tasks are still active. The parent is moved to
+   * waiting_reply by TaskRunner after registration; the child task.report
+   * resolves this wait and promotes the parent back to ready.
+   */
+  async beginDelegatedChildrenWait(input: {
+    readonly taskId: string
+    readonly childTaskIds: readonly string[]
+    readonly deadlineAt?: number
+  }): Promise<TaskWait | undefined> {
+    const task = await this.deps.tasks.get(input.taskId)
+    if (task === undefined || TASK_TERMINAL_STATUSES.has(task.status)) return undefined
+    return await this.begin({
+      taskId: task.id,
+      kind: 'reply',
+      refId: `delegated-children:${task.id}`,
+      reason: `delegated_children_active:${String(input.childTaskIds.length)}`,
+      ...(input.deadlineAt === undefined ? {} : { deadlineAt: input.deadlineAt }),
+      sessionOccupied: true,
+      // TaskRunner moves the task to waiting_reply at the completed turn edge.
+      transitionTask: false,
+    })
+  }
+
   async beginApproval(input: {
     readonly taskId: string
     readonly approvalId: string

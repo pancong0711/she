@@ -1622,6 +1622,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.materializationRetryDelayMs).toBe(5_000)
     expect(defaults.materializationPendingStaleMs).toBe(60_000)
     expect(defaults.taskCancelGraceMs).toBe(10_000)
+    expect(defaults.taskAutoContinuationMax).toBe(1)
     expect(defaults.approvalActorMaxSkewMs).toBe(300_000)
     expect(defaults.approvalExpiryPollMs).toBe(5_000)
     expect(defaults.approvalGrantsPath).toBe('/srv/she/state/approval-grants.json')
@@ -1655,6 +1656,7 @@ describe('resolveControlPlaneConfig', () => {
       SHE_ATTACHMENT_MAX_CONNECTOR_FILES: '10',
       SHE_ATTACHMENT_TTL_MS: '3600000',
       SHE_ATTACHMENT_CLEANUP_INTERVAL_MS: '60000',
+      SHE_TASK_AUTO_CONTINUATION_MAX: '2',
       SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
@@ -1688,6 +1690,7 @@ describe('resolveControlPlaneConfig', () => {
       workTaskStorePath: '/tmp/work-tasks.json',
       approvalPrincipalId: 'pwa:owner',
       taskCancelGraceMs: 2500,
+      taskAutoContinuationMax: 2,
       approvalActorSecretFile: '/run/secrets/approval-actor',
       approvalActorMaxSkewMs: 60_000,
       approvalExpiryPollMs: 0,

@@ -66,6 +66,8 @@ export interface ControlPlaneConfig {
   readonly taskTurnTimeoutMs: number
   /** No-event watchdog for task execution; 0 disables. */
   readonly taskNoEventTimeoutMs: number
+  /** Max auto-continuation prompts for sandbox turns that stop on a progress message; 0 disables. */
+  readonly taskAutoContinuationMax: number
   /**
    * Host grace period after a durable cancellation before releasing a stuck
    * AgentSession turn lock and marking the session recoverable; 0 disables.
@@ -165,6 +167,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerRecoveryIntervalMs = Number(env.SHE_WORKER_RECOVERY_POLL_MS ?? 60_000)
   const taskTurnTimeoutMs = Number(env.SHE_TASK_TURN_TIMEOUT_MS ?? 30 * 60_000)
   const taskNoEventTimeoutMs = Number(env.SHE_TASK_NO_EVENT_TIMEOUT_MS ?? 10 * 60_000)
+  const taskAutoContinuationMax = Number(env.SHE_TASK_AUTO_CONTINUATION_MAX ?? 1)
   const taskCancelGraceMs = Number(env.SHE_TASK_CANCEL_GRACE_MS ?? 10_000)
   const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
   const agentMaxQueuedTasks = Number(env.SHE_AGENT_MAX_QUEUED_TASKS ?? 5)
@@ -271,6 +274,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerRecoveryIntervalMs: Number.isInteger(workerRecoveryIntervalMs) && workerRecoveryIntervalMs >= 0 ? workerRecoveryIntervalMs : 60_000,
     taskTurnTimeoutMs: Number.isFinite(taskTurnTimeoutMs) && taskTurnTimeoutMs >= 0 ? Math.floor(taskTurnTimeoutMs) : 30 * 60_000,
     taskNoEventTimeoutMs: Number.isFinite(taskNoEventTimeoutMs) && taskNoEventTimeoutMs >= 0 ? Math.floor(taskNoEventTimeoutMs) : 10 * 60_000,
+    taskAutoContinuationMax: Number.isInteger(taskAutoContinuationMax) && taskAutoContinuationMax >= 0
+      ? Math.min(taskAutoContinuationMax, 3)
+      : 1,
     taskCancelGraceMs: Number.isFinite(taskCancelGraceMs) && taskCancelGraceMs >= 0 ? Math.floor(taskCancelGraceMs) : 10_000,
     ...(env.SHE_COMPANION_API_URL?.trim() ? { companionApiUrl: env.SHE_COMPANION_API_URL.trim().replace(/\/+$/, '') } : {}),
     agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0

@@ -84,6 +84,38 @@ describe('SQLite store', () => {
   })
 
 
+  it('lists active child tasks by parent task', async () => {
+    const path = await databasePath()
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const store = SqliteStore.open(path)
+    cleanup.push(async () => store.close())
+    const service = new TaskService({
+      clock,
+      ids,
+      topics: store.topics,
+      tasks: store.tasks,
+      artifacts: store.artifacts,
+      requests: store.requests,
+      events: store.events,
+    })
+    const parent = await service.submit({
+      workspaceId: 'workspace-parent',
+      teamGroupId: 'team-parent',
+      request: 'parent task',
+      agentId: 'coordinator-1',
+    })
+    const child = await service.submit({
+      workspaceId: 'workspace-parent',
+      parentTaskId: parent.task.id,
+      request: 'child task',
+      agentId: 'worker-1',
+    })
+    expect((await store.tasks.listActiveByParent?.(parent.task.id) ?? []).map(task => task.id)).toEqual([child.task.id])
+    await service.transitionTask(child.task.id, 'cancelled', 'test_cancel')
+    expect(await store.tasks.listActiveByParent?.(parent.task.id)).toEqual([])
+  })
+
   it('persists durable task waiting registrations and per-Agent queued counts', async () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)

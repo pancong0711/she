@@ -42,6 +42,10 @@ export interface TaskWorkerOptions {
   readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
   /** Active durable wait probe used before settling a completed turn. */
   readonly activeWaitForTask?: import('@she/control').TaskRunnerDeps['activeWaitForTask']
+  /** Register a child-completion wait when a Coordinator ends with active children. */
+  readonly beginChildCompletionWait?: import('@she/control').TaskRunnerDeps['beginChildCompletionWait']
+  /** Max automatic continuation prompts for sandbox turns that stop on progress text. */
+  readonly maxAutoContinuations?: import('@she/control').TaskRunnerDeps['maxAutoContinuations']
   /** Optional materializer for durable inbound task attachments. */
   readonly materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments']
   /** Structured permission event handler owned by control-plane approval wiring. */
@@ -84,6 +88,8 @@ export class TaskWorker {
         ...(options.reportPointerForTask === undefined ? {} : { reportPointerForTask: options.reportPointerForTask }),
         ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
         ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
+        ...(options.beginChildCompletionWait === undefined ? {} : { beginChildCompletionWait: options.beginChildCompletionWait }),
+        ...(options.maxAutoContinuations === undefined ? {} : { maxAutoContinuations: options.maxAutoContinuations }),
         ...(options.materializeAttachments === undefined ? {} : { materializeAttachments: options.materializeAttachments }),
         ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),
       },
