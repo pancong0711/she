@@ -159,8 +159,8 @@ export async function buildTaskTeamPromptContext(
     const role = isCoordinator ? 'coordinator' : 'worker'
     lines.push('', `Team: ${group.name} (${group.id})${group.topicId === undefined ? '' : ` · topic ${group.topicId}`} · role: ${role}`)
     if (isCoordinator) {
-      lines.push(`- Shared folder: yours is ${ownSharedPath} ${ownFolder.access}; task dir ${ownTaskDirRelative}/; Worker folders are read-only and results return as task.report paths.`)
-      lines.push('- Delegation path: call team_delegate_task with workerAgentId, title, briefPath/inputPaths (omit resultPath), then team_wait_for_task (bounded) before ending; do not finish while child tasks are running.')
+      lines.push(`- Shared folder: yours is ${ownSharedPath} ${ownFolder.access}; task dir ${ownTaskDirRelative}/ (write brief.md + inputs there). Worker folders are read-only; Worker writes result.md + result/ in its own shared task dir.`)
+      lines.push('- Flow: team_delegate_task(workerAgentId, title, briefPath/inputPaths; omit resultPath) -> team_wait_for_task (bounded) before ending; never finish while children run. SHE sends task.report to your mailbox automatically.')
       if (memberships.length === 0) {
         lines.push('- Members (Coordinator-only): none')
       } else {
@@ -180,22 +180,22 @@ export async function buildTaskTeamPromptContext(
 
     lines.push(`- You: ${actorAgent?.displayName ?? input.actorAgentId} | ${input.actorAgentId}`)
     lines.push(hasExplicitResultPath
-      ? `- Shared folder: ${ownSharedPath} ${ownFolder.access}; result: ${resultFile}; artifacts: ${resultDir}/result/; Coordinator folder read-only.`
-      : `- Shared folder: ${ownSharedPath} ${ownFolder.access}; task dir: ${ownTaskDirRelative}/ (write result.md + result/ there; Coordinator read-only).`)
+      ? `- Shared folder: ${ownSharedPath} ${ownFolder.access}; result: ${resultFile}; artifacts: ${resultDir}/result/; read brief/inputs; Coordinator read-only.`
+      : `- Shared folder: ${ownSharedPath} ${ownFolder.access}; task dir: ${ownTaskDirRelative}/ (read brief/inputs; write result.md + result/; Coordinator read-only).`)
     if (coordinatorAgentId === undefined) {
       lines.push('- Coordinator: none configured')
     } else {
       const coordinator = await deps.getAgent(coordinatorAgentId)
       lines.push(`- Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId} | ${sharedPathOf(coordinatorAgentId)}`)
-      lines.push('- Contact: team_send_message recipient {"kind":"coordinator"} or team_escalate_to_coordinator (current).')
+      lines.push('- Contact: team_send_message to {"kind":"coordinator"} or team_escalate_to_coordinator.')
     }
   }
 
   if (hasCoordinator) {
-    lines.push('', 'Rules: final results return as task.report; do not duplicate via team_send_message. Use messages only for missing files, decisions, or short pointers. Never end a turn on a plan or progress message; finish the deliverable or state a blocker.')
+    lines.push('', 'Rules: task.report returns automatically; never duplicate via team_send_message. Messages only for missing files, decisions, or short pointers. Never end a turn on a plan or progress message; finish or state a blocker.')
   }
   if (hasWorker) {
-    lines.push('', 'Rules: finish the deliverable or state a blocker; never end a turn on a plan or progress message. Final results return as task.report.')
+    lines.push('', 'Rules: finish or state a blocker; never end a turn on a plan or progress message. SHE sends task.report automatically; no completion mail.')
   }
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
