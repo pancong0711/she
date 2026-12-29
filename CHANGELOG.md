@@ -1,3 +1,27 @@
+## 0.8.84-dev.1 (2026-12-29)
+
+**修复 `/session new` + `/tag new` 后首条提示词写入旧 Topic 偏好触发 SQLite 校验失败**
+
+### Fixed
+
+- 修复 Gateway 会话在 `/session new` 后执行 `/tag new` 再发送提示词时，TaskSubmissionService 仍向 legacy `topic_agent_session_preferences` 写入不匹配 Session 的问题：
+  - Workspace 作用域 Session 的 `topicId` 是创建时快照（可为 `NULL` 或旧标签），`/tag new` 只改 ConversationRoute 的软标签；新标签与 Session 的 `topicId` 不一致时不再双写 legacy Topic 偏好；
+  - Workspace 维度的 `agent_session_preferences` 继续作为权威首选键；仅当 Task 带 Topic 标签且 `session.topicId === topic.id` 时保留 legacy key 双写；
+  - `GatewaySessionCommandService.selectSession()` 对 `/session new|use|resume` 增加同样保护，避免改标签后选择 Workspace Session 时写入非法偏好。
+  - 修复前 SQLite 触发器 `trg_topic_session_preferences_insert` 抛出 `topic session preference references invalid topic/agent/session`，被 gateway-sdk 包装为 `SHE is unavailable: ...`，导致提示词事务回滚且无法触达 Sandbox Agent。
+
+### Tests
+
+- 新增真实 `SqliteStore` 回归：同一 Workspace 复用 Session 切换 Topic 标签后提交任务不再触发偏好触发器，Workspace 偏好与完整性检查保持正确。
+- 新增 `GatewaySessionCommandService` 回归：改标签后的 user Session 选择不写入不匹配的 legacy Topic preference。
+- 全量门禁：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（258 files / 1613 tests）。
+
+### Compatibility
+
+- 不新增数据库迁移；`topic_agent_session_preferences` 的 Topic/Agent/Session 触发器保持不变，由写入方遵守其不变量。
+- 不修改 Gateway/Companion/PWA 协议或 Sandbox Agent 连接逻辑。
+- 当前 dev 版本：Companion `0.8.84-dev.1` / Core `0.4.81-dev.1`。
+
 ## 0.8.83-dev.1 (2026-12-29)
 
 **修复 `/tag` 改标签触发旧 Session 校验误报，并统一 Topic 引用容错与文案**
