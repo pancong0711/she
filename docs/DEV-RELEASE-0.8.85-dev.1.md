@@ -4,7 +4,7 @@
 > Companion: `0.8.85-dev.1`
 > Core: `0.4.82-dev.1`
 > 主题：同步 feishu4dsh connector 0.31.2（钉钉入站 HTTP 签名下载修复）
-> 状态：本地构建与门禁已通过；待上传 GitHub Release `dev` 并复核 Pages dev 在线资产。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/connector mirror 复核；CI、Pages 与 Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -114,5 +114,9 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地构建与门禁通过：版本一致性、tracked release hygiene（1476 files）、第三方 notices、typecheck、完整测试（258 files / 1613 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1628 files）均通过；
-- 待执行：GitHub fixed Release `dev` 资产上传、manifest 提交推送、Pages dev 在线资产复核与 CI/Pages/Platform Smoke 状态确认。
+- 本地构建与门禁通过：版本一致性、tracked release hygiene（1477 files）、第三方 notices、typecheck、完整测试（258 files / 1613 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1628 files）均通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.85-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.85-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 与仓库提交内容一致，返回 `0.4.82-dev.1` / `0.8.85-dev.1`（buildId `20261229203559`，source commit `552fa780`）；在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；在线解压 companion bundle 确认 `VERSION=0.8.85-dev.1`、`LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.31.2'`、PWA 构建版本为 `0.8.85-dev.1`，且内嵌 `connector-assets/0.31.2/feishu4dsh-0.31.2.tgz` 的 SHA-256 为 `0e109441…`；
+- Pages connector mirror 在线复核通过：`/connectors/0.31.2/feishu4dsh-0.31.2.tgz` 790,051 bytes / SHA-256 `0e109441…`、`she-client-0.1.6.tgz` 41,727 bytes / `ece643b6…`、`she-protocol-0.1.4.tgz` 88,021 bytes / `6456df3b…`，均与 pin 一致；
+- GitHub Actions：CI run `52522338596` success（Node 22/24 均通过）、Pages run `52522338670` success、Platform Smoke run `52522338539`（Windows + macOS）均 success；
+- 发布前与发布后已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
