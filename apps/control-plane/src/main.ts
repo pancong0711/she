@@ -46,6 +46,7 @@ import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } 
 import { AgentGroupService } from './agent-group-service.js'
 import { TeamAgentProvisioningService } from './team-agent-provisioning-service.js'
 import { ConversationRouteService } from './conversation-route-service.js'
+import { normalizeTopicTagRef } from './topic-tag-ref.js'
 import { ConversationEntryRouteService } from './conversation-entry-route-service.js'
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
@@ -2007,7 +2008,7 @@ async function main(): Promise<void> {
     command: GatewayCommandInvocation,
     ref: string,
   ): Promise<import('@she/core').Topic> => {
-    const trimmed = ref.trim()
+    const trimmed = normalizeTopicTagRef(ref)
     if (trimmed === '') throw new TopicManagementError('invalid_request', 'Topic reference must not be empty')
     if (trimmed.toLowerCase() === 'current') {
       const { route } = await topicTagContext(command)
@@ -2041,14 +2042,29 @@ async function main(): Promise<void> {
     if (agentId === undefined || agentId === '') {
       throw new TopicManagementError('conflict', '当前会话还没有入口 Agent；请先发送一条消息或使用 /session new 建立会话。')
     }
-    const workspaceId = route?.workspaceId ?? boundWorkspaceId
+    // A Topic is a soft label: relabeling keeps the active AgentSession when it
+    // still matches the hard Agent/Workspace scope. If the stored pointer is
+    // stale (missing row, other Agent or another Workspace), drop it instead of
+    // letting the DB consistency trigger turn a normal `/tag` into
+    // "SHE is unavailable: ...". The route self-heals on the next command.
+    const activeSession = route?.activeAgentSessionId === undefined
+      ? undefined
+      : await store.agentSessions.get(route.activeAgentSessionId)
+    const routeSession = activeSession?.agentId === agentId ? activeSession : undefined
+    const workspaceId = route?.workspaceId ?? routeSession?.workspaceId ?? boundWorkspaceId
+    const preservedSessionId = routeSession !== undefined
+      && (workspaceId === undefined
+        || routeSession.workspaceId === undefined
+        || routeSession.workspaceId === workspaceId)
+      ? routeSession.id
+      : undefined
     await conversationRouteService.remember({
       ...(connectorId === undefined ? {} : { connectorId }),
       conversationKey,
       ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
-      ...(route?.activeAgentSessionId === undefined ? {} : { agentSessionId: route.activeAgentSessionId }),
+      ...(preservedSessionId === undefined ? {} : { agentSessionId: preservedSessionId }),
       selectedBy: { kind: 'user', id: command.actor.id },
     })
   }

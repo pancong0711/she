@@ -199,6 +199,45 @@ describe('ConversationRouteService', () => {
     expect((await routes.get(undefined, 'chat-1'))?.topicId).toBeUndefined()
   })
 
+  it('relabels a Topic on a Workspace-scoped route without dropping the active Session', async () => {
+    const { service, sessions, topics } = await harness()
+    await topics.save({
+      id: 'topic-2',
+      title: 'Topic two',
+      status: 'active',
+      createdAt: NOW,
+      updatedAt: NOW,
+      lastActiveAt: NOW,
+    })
+    await sessions.save({
+      id: 'session-ws',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      agentId: 'agent-a',
+      adapterId: 'opencode',
+      workspaceKey: 'workspace-1',
+      state: 'ready',
+      createdAt: NOW,
+      updatedAt: NOW,
+    })
+    await service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-ws',
+    })
+    const relabeled = await service.switch(undefined, 'chat-1', {
+      topicId: 'topic-2',
+      agentId: 'agent-a',
+    })
+    expect(relabeled).toMatchObject({
+      topicId: 'topic-2',
+      workspaceId: 'workspace-1',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-ws',
+    })
+  })
+
   it('rejects sessions that belong to another Agent', async () => {
     const { service } = await harness()
     await expect(service.switch(undefined, 'chat-1', {

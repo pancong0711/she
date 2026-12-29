@@ -1160,7 +1160,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         return {
           accepted: true,
           requestId: command.requestId,
-          commandResult: { renderIntents: [textRender(renderId, '已清除当前会话的 Topic 标签（写 NULL）；后续任务使用未归类占位，不创建用户可见 Topic。')] },
+          commandResult: { renderIntents: [textRender(renderId, '已清除当前会话的 Topic 标签（写 NULL）；后续任务不再带 Topic 标签，Workspace/Session/权限不变。')] },
         }
       }
       if (normalized === 'new' || normalized.startsWith('new ')) {
@@ -1245,7 +1245,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       if (raw === '') {
         const view = await topicTags.show(command)
         const label = view.topicId === undefined
-          ? '无（未归类占位）'
+          ? '无（未设置 Topic 标签）'
           : `\`${view.topicId}\`${view.title === undefined ? '' : ` · ${view.title}`}${view.status === undefined ? '' : ` · ${view.status}`}${view.tags === undefined || view.tags.length === 0 ? '' : ` · topic.tags: ${view.tags.join(', ')}`}`
         return {
           accepted: true,

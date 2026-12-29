@@ -61,7 +61,7 @@ store.close()
 - 失败 rollback 并抛错；
 - `schemaVersion()` 可用于 `she doctor` / 健康检查输出。
 
-当前 schema version：`39`。
+当前 schema version：`42`。
 
 v2 新增 `task_requests`，作为短生命周期原文 spool；任务 terminal 后由 `TaskRunner` 删除。
 v7 新增 `topic_agent_session_preferences`，为 Topic + Agent 持久化默认继续的 AgentSession。
@@ -69,6 +69,8 @@ v36 将 Task/Session/Schedule/Proposal/WorkTask/Grant/Route 的 `topic_id` 放�
 v37 将 `leases.topic_id` 放宽为可空，支持 Workspace/Team 硬范围 TaskQueue v2 的无标签租赁（Topic 降级 Phase 4.1b）。
 v38 删除 `topics` 表的 `display_no`、`workspace_key`、`active_task_id`、`concurrency_policy` 旧执行/队列字段（Topic 降级 Phase 4.1c）。
 v39 删除 `topics.conversation_key` 及 `idx_topics_conversation`；Topic 只保留标签元数据，ConversationRoute/ConversationBinding 独占 conversationKey 语义（Topic 降级 Phase 4.1d）。
+v40 为 Task 增加 `title` / `result_path`；v41 为 Task 增加不可变 `origin_*` 列。
+v42 修正 `trg_conversation_routes_session_insert/update`：只校验 Agent 与（双方已知时的）Workspace 硬范围，不再要求 Session 与 Route 的软标签 `topic_id` 相等，保证 `/tag` 改标签时可保留已有 AgentSession。
 
 ## 3. 表结构
 

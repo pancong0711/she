@@ -1064,7 +1064,7 @@ onBeforeUnmount(() => {
           <label>Topic 标签（可选归类）
             <span class="topic-picker-row">
               <select v-model="tagTopicId" :disabled="workspaceLoading" @change="changeTag">
-                <option value="">无标签（未归类占位）</option>
+                <option value="">无标签（不归类）</option>
                 <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">
                   {{ topicOptionLabel(topic) }}
                 </option>

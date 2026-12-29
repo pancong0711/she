@@ -1378,4 +1378,47 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+  {
+    version: 42,
+    name: 'conversation route session triggers ignore soft topic label',
+    sql: '',
+    apply: (db) => {
+      // Topic is a soft label after Phase 4. A route may be relabeled without
+      // dropping its active AgentSession, so the route/session consistency
+      // trigger must validate only the hard scopes (Agent and, when both sides
+      // know it, Workspace). The v36 definition accidentally kept a Topic
+      // equality predicate, which rejected `/tag <new-topic>` with
+      // 'conversation_routes.active_agent_session_id references invalid agent session'.
+      const routeTable = db.prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'conversation_routes'",
+      ).get()
+      if (routeTable === undefined) return
+      db.exec('DROP TRIGGER IF EXISTS trg_conversation_routes_session_insert')
+      db.exec('DROP TRIGGER IF EXISTS trg_conversation_routes_session_update')
+      db.exec(`
+        CREATE TRIGGER trg_conversation_routes_session_insert
+        BEFORE INSERT ON conversation_routes
+        WHEN NEW.active_agent_session_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_sessions s
+            WHERE s.id = NEW.active_agent_session_id
+              AND s.agent_id = NEW.active_agent_id
+              AND (NEW.workspace_id IS NULL OR s.workspace_id IS NULL OR s.workspace_id = NEW.workspace_id)
+          )
+        BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+
+        CREATE TRIGGER trg_conversation_routes_session_update
+        BEFORE UPDATE OF active_agent_session_id, active_agent_id, workspace_id ON conversation_routes
+        WHEN NEW.active_agent_session_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_sessions s
+            WHERE s.id = NEW.active_agent_session_id
+              AND s.agent_id = NEW.active_agent_id
+              AND (NEW.workspace_id IS NULL OR s.workspace_id IS NULL OR s.workspace_id = NEW.workspace_id)
+          )
+        BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+      `)
+    },
+  },
+
 ]

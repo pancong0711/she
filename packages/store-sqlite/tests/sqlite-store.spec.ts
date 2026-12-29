@@ -60,7 +60,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(41)
+    expect(first.schemaVersion()).toBe(42)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -79,7 +79,7 @@ describe('SQLite store', () => {
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['task.enqueued'])
     expect(submitted.task.topicId).toBeUndefined()
-    expect(second.schemaVersion()).toBe(41)
+    expect(second.schemaVersion()).toBe(42)
     second.close()
   })
 
@@ -201,6 +201,86 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('relabels a conversation route without rejecting its existing AgentSession (Topic is a soft label)', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.topics.save({
+      id: 'topic-relabel-a', title: 'Relabel A', status: 'active',
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    await store.topics.save({
+      id: 'topic-relabel-b', title: 'Relabel B', status: 'active',
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    await store.workspaces.save({
+      id: 'workspace-relabel',
+      name: 'Relabel workspace',
+      ownerPrincipalId: 'local-owner',
+      root: { kind: 'shared-folder', resourceId: 'shared-relabel' },
+      defaultAgentId: 'agent-a',
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    })
+    await store.agentSessions.save({
+      id: 'session-relabel',
+      topicId: 'topic-relabel-a',
+      workspaceId: 'workspace-relabel',
+      agentId: 'agent-a',
+      adapterId: 'fake',
+      workspaceKey: 'workspace-relabel',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+    })
+    await store.conversationRoutes.save({
+      conversationKey: 'chat-relabel',
+      topicId: 'topic-relabel-a',
+      workspaceId: 'workspace-relabel',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-relabel',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: now,
+    })
+    // `/tag <new-topic>` changes only the optional Topic label. The session
+    // belongs to the same hard Workspace/Agent scope and must be preserved.
+    await store.conversationRoutes.save({
+      conversationKey: 'chat-relabel',
+      topicId: 'topic-relabel-b',
+      workspaceId: 'workspace-relabel',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-relabel',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: now + 1,
+    })
+    expect(await store.conversationRoutes.get(undefined, 'chat-relabel')).toMatchObject({
+      topicId: 'topic-relabel-b',
+      activeAgentSessionId: 'session-relabel',
+    })
+    expect(store.integrityReport().issues.filter(issue => issue.check === 'conversation_routes.session')).toEqual([])
+    // Hard-scope mismatches are still rejected by the trigger.
+    await expect(store.conversationRoutes.save({
+      conversationKey: 'chat-relabel',
+      topicId: 'topic-relabel-b',
+      workspaceId: 'workspace-other',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-relabel',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: now + 2,
+    })).rejects.toThrow('conversation_routes.active_agent_session_id references invalid agent session')
+    await expect(store.conversationRoutes.save({
+      conversationKey: 'chat-relabel',
+      topicId: 'topic-relabel-b',
+      workspaceId: 'workspace-relabel',
+      activeAgentId: 'agent-b',
+      activeAgentSessionId: 'session-relabel',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: now + 3,
+    })).rejects.toThrow('conversation_routes.active_agent_session_id references invalid agent session')
+    store.close()
+  })
+
   it('persists and prioritizes durable communication messages', async () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
@@ -264,7 +344,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(41)
+    expect(store.schemaVersion()).toBe(42)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -1472,7 +1552,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(41)
+    expect(store.schemaVersion()).toBe(42)
     expect(await store.tasks.get('task-v35')).toMatchObject({ id: 'task-v35', topicId: 'topic-v35', status: 'queued' })
     expect(await store.agentSessions.get('session-v35')).toMatchObject({ topicId: 'topic-v35', agentId: 'agent-v35' })
     expect(await store.schedules.get('schedule-v35')).toMatchObject({ topicId: 'topic-v35', title: 'V35 schedule' })
@@ -1574,7 +1654,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(41)
+    expect(reopened.schemaVersion()).toBe(42)
     reopened.close()
   })
 
@@ -1594,7 +1674,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(41)
+    expect(store.schemaVersion()).toBe(42)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1632,7 +1712,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(41)
+    expect(store.schemaVersion()).toBe(42)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1688,7 +1768,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(41)
+    expect(store.schemaVersion()).toBe(42)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

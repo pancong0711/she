@@ -151,7 +151,7 @@ describe('she CLI', () => {
 
     const used = await execFileAsync(process.execPath, [
       'packages/cli/dist/index.js', '--socket', socketPath, '--json',
-      'tag', 'use', 'Paper Project', '--conversation', 'chat-1',
+      'tag', 'use', '`Paper Project`', '--conversation', 'chat-1',
     ], { cwd: process.cwd(), timeout: 10_000 })
     expect(JSON.parse(used.stdout)).toMatchObject({ ok: true, command: 'tag.use', data: { topicId: 'topic-1' } })
     expect(routeUpdates[0]).toMatchObject({

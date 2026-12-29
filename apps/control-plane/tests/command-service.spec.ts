@@ -1423,7 +1423,7 @@ describe('SheCommandService', () => {
 
     const clear = await service.command(createCommand('/tag clear'))
     expect(clear.accepted).toBe(true)
-    expect(JSON.stringify(clear.commandResult)).toContain('未归类占位')
+    expect(JSON.stringify(clear.commandResult)).toContain('Workspace/Session/权限不变')
 
     const listed = await service.command(createCommand('/tag list'))
     expect(listed.accepted).toBe(true)

@@ -407,11 +407,23 @@ function requireConversationOption(options: CliOptions, commandName: string): st
   return conversationKey
 }
 
+/** Strip paired Markdown/quotes users often copy from `/tag list` or a chat message. */
+function normalizeCliTopicRef(ref: string): string {
+  let trimmed = ref.trim()
+  for (const [open, close] of [['`', '`'], ["'", "'"], ['"', '"'], ['“', '”'], ['‘', '’']] as const) {
+    if (trimmed.length >= 2 && trimmed.startsWith(open) && trimmed.endsWith(close)) {
+      trimmed = trimmed.slice(open.length, trimmed.length - close.length).trim()
+      break
+    }
+  }
+  return trimmed
+}
+
 async function resolveCliTopic(
   client: SheClient,
   ref: string,
 ): Promise<{ readonly id: string; readonly title: string }> {
-  const trimmed = ref.trim()
+  const trimmed = normalizeCliTopicRef(ref)
   if (trimmed === '') throw new SheClientError('invalid_request', 'Topic reference must not be empty')
   try {
     const byId = await client.topic(trimmed)
@@ -827,7 +839,7 @@ async function main(): Promise<void> {
         topicTitle = await client.topic(route.topicId).then(topic => topic.title).catch(() => undefined)
       }
       const label = route.topicId === undefined
-        ? '无（未归类占位）'
+        ? '无（未设置 Topic 标签）'
         : `${route.topicId}${topicTitle === undefined ? '' : ` · ${topicTitle}`}`
       output(options, 'tag.current', `当前会话 Topic 标签：${label}`)
       return
