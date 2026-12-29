@@ -159,7 +159,7 @@ agent_session_preferences
 
 - 每个 `(agentId, workspaceId)` 最多一个 preferred session，是 Workspace 范围的首选键；
 - 旧 `(topicId, agentId)` preference 在带 Topic 标签的 legacy 任务上继续双写/回退读取；
-- 每次任务解析出实际 session 后，会更新对应的 workspace preference（仅当 Task 带 Topic 标签时才同时写 legacy key）；
+- 每次任务解析出实际 session 后，会更新对应的 workspace preference；仅当 Task 带 Topic 标签且 Session 的 `topicId` 仍等于该 Topic 时才同时写 legacy key，避免软标签改标签后写出不满足 Topic/Agent/Session 触发器的偏好行；
 - `sessionMode=reuse/resume` 且未显式指定 session 时，优先使用 preference；
 - preference 失效或状态不满足时，回退到同一 Workspace + Agent 最近的 session（legacy fallback 才用 Topic + Agent）；
 - 新建 session 后，preference 指向新 session；

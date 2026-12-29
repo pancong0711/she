@@ -254,6 +254,40 @@ describe('GatewaySessionCommandService', () => {
     })
   })
 
+  it('does not write an invalid legacy Topic preference when selecting a relabeled Workspace session', async () => {
+    const setup = harness()
+    const created = await setup.service.create(command({
+      text: '/session new', actorId: 'user-a', connectorId: 'conn-1', requestId: 'req-relabel-create',
+    }))
+    const topic = await setup.topicManagement.createTopic({
+      title: 'Relabeled label',
+      defaultAgentId: worker.id,
+    })
+    const conversationKey = setup.userKeys.get('user-a')!
+    const route = await setup.routeRepo.get('conn-1', conversationKey)
+    expect(route).toBeDefined()
+    await setup.routeRepo.save({
+      ...route!,
+      topicId: topic.id,
+      updatedAt: route!.updatedAt + 1,
+    })
+
+    await setup.service.use(command({
+      text: `/session use ${created.sessionId}`,
+      actorId: 'user-a',
+      connectorId: 'conn-1',
+      requestId: 'req-relabel-use',
+    }), created.sessionId)
+
+    // The session's Topic field is still undefined (created before /tag new).
+    // The legacy Topic-keyed preference must be skipped because the DB trigger
+    // requires the session's Topic to match the preference key.
+    expect(await setup.preferences.get(topic.id, worker.id)).toBeUndefined()
+    expect(await setup.sessionPreferences.get(worker.id, 'workspace-user-a')).toMatchObject({
+      sessionId: created.sessionId,
+    })
+  })
+
   it('keeps owner ConversationRoute selection while still creating idle sessions', async () => {
     const setup = harness()
     const topic = await setup.topicManagement.createTopic({

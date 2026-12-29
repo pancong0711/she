@@ -142,7 +142,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
       state: 'idle',
       ...(agentPreset === undefined ? {} : { agentPreset }),
     })
-    await this.selectSession(command, target, session.id)
+    await this.selectSession(command, target, session)
     await this.audit(command, target, 'create', session.id)
     return sessionView(session, session.id)
   }
@@ -157,7 +157,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     if (session.state === 'closed') {
       throw new TopicManagementError('conflict', 'agent session is closed; use /session resume <session-id>')
     }
-    await this.selectSession(command, target, session.id)
+    await this.selectSession(command, target, session)
     await this.audit(command, target, 'use', session.id)
     return sessionView(session, session.id)
   }
@@ -170,7 +170,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     if (!this.sessionMatchesTarget(existing, target)) throw new TopicManagementError('conflict', 'agent session belongs to another Topic/Workspace')
     if (existing.agentId !== target.agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
     const session = await this.deps.topicManagement.resumeSession(existing.id)
-    await this.selectSession(command, target, session.id)
+    await this.selectSession(command, target, session)
     await this.audit(command, target, 'resume', session.id)
     return sessionView(session, session.id)
   }
@@ -265,8 +265,9 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
   private async selectSession(
     command: GatewayCommandInvocation,
     target: RequiredSessionTarget,
-    sessionId: string,
+    session: AgentSession,
   ): Promise<void> {
+    const sessionId = session.id
     if (target.access?.kind === 'user') {
       if (target.workspaceId !== undefined) {
         await this.deps.sessionPreferences?.save({
@@ -276,8 +277,11 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
           updatedAt: this.deps.clock.now(),
         })
       }
-      if (target.topic !== undefined) {
+      if (target.topic !== undefined && session.topicId === target.topic.id) {
         // Legacy compatibility writes; ConversationRoute remains authoritative.
+        // A Workspace-scoped Session may be reused after `/tag` relabels the
+        // route, so only write the legacy key while the Session still carries
+        // the same Topic label (the DB trigger enforces this invariant).
         await this.deps.preferences.save({
           topicId: target.topic.id,
           agentId: target.agent.id,

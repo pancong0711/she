@@ -498,8 +498,11 @@ export class TaskSubmissionService {
       })
     }
     // Keep writing the legacy Topic key during the migration window only when
-    // the Task actually carries a Topic label.
-    if (topic !== undefined) {
+    // the Task actually carries a Topic label and the Session is still bound to
+    // that Topic. Topic is a soft label after Phase 4, so a Workspace-scoped
+    // Session can be reused after `/tag` relabels the route; writing a
+    // mismatched legacy key would violate the Topic/Agent/Session trigger.
+    if (topic !== undefined && session.topicId === topic.id) {
       await this.deps.preferences?.save({
         topicId: topic.id,
         agentId: agent.id,

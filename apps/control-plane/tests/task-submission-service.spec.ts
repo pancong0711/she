@@ -19,6 +19,7 @@ import {
   TopicManagementService,
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
+import { SqliteStore } from '@she/store-sqlite'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { WorkerGroupRouter } from '../src/worker-group-router.js'
 
@@ -851,6 +852,83 @@ describe('TaskSubmissionService', () => {
     expect(second.agentSessionId).toBe(first.agentSessionId)
     expect(second.task.topicId).toBe('topic-label-b')
     expect(await sessions.listByWorkspace('ws-shared')).toHaveLength(1)
+  })
+
+  it('does not write a legacy Topic preference when a Workspace session is relabeled to another Topic', async () => {
+    const store = SqliteStore.open(':memory:')
+    try {
+      const now = 1_000
+      const clock = { now: () => now }
+      const ids = new SequentialIdGenerator()
+      await store.workspaces.save({
+        id: 'ws-sqlite-shared', name: 'Shared Workspace', ownerPrincipalId: 'owner',
+        status: 'active', createdAt: now, updatedAt: now,
+      })
+      await store.topics.save({
+        id: 'topic-sqlite-a', title: 'Label A', status: 'active',
+        createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+      await store.topics.save({
+        id: 'topic-sqlite-b', title: 'Label B', status: 'active',
+        createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+      const commands = new TaskService({
+        clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+        requests: store.requests, events: store.events, unitOfWork: store,
+      })
+      const topicManagement = new TopicManagementService({
+        clock, ids, topics: store.topics, tasks: store.tasks, bindings: store.conversationBindings,
+        sessions: store.agentSessions, topicSessionPreferences: store.topicSessionPreferences,
+        events: store.events, unitOfWork: store,
+      })
+      const service = new TaskSubmissionService({
+        commands,
+        topics: store.topics,
+        tasks: store.tasks,
+        sessions: store.agentSessions,
+        preferences: store.topicSessionPreferences,
+        sessionPreferences: store.agentSessionPreferences,
+        topicManagement,
+        getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : undefined,
+        now: () => now,
+        ids,
+        events: store.events,
+        unitOfWork: store,
+        workspaces: store.workspaces,
+      })
+
+      const first = await service.submit({
+        request: 'first label',
+        topicId: 'topic-sqlite-a',
+        workspaceId: 'ws-sqlite-shared',
+        agentId: sandboxAgent.id,
+        sessionMode: 'new',
+      })
+      expect(await store.topicSessionPreferences.get('topic-sqlite-a', sandboxAgent.id)).toMatchObject({
+        sessionId: first.agentSessionId,
+      })
+
+      // `/tag new` changes only the optional Topic label on the Workspace-scoped
+      // route. The session still belongs to the same hard scope, but its stored
+      // Topic is a historical snapshot and must not cause an invalid legacy
+      // preference row for the new label.
+      const second = await service.submit({
+        request: 'second label',
+        topicId: 'topic-sqlite-b',
+        workspaceId: 'ws-sqlite-shared',
+        agentId: sandboxAgent.id,
+        agentSessionId: first.agentSessionId,
+        sessionMode: 'reuse',
+      })
+      expect(second.agentSessionId).toBe(first.agentSessionId)
+      expect(await store.topicSessionPreferences.get('topic-sqlite-b', sandboxAgent.id)).toBeUndefined()
+      expect(await store.agentSessionPreferences.get(sandboxAgent.id, 'ws-sqlite-shared')).toMatchObject({
+        sessionId: first.agentSessionId,
+      })
+      expect(store.integrityReport().ok).toBe(true)
+    } finally {
+      store.close()
+    }
   })
 
   it('allows a child task inside the same Workspace even when the parent carries another Topic label', async () => {
