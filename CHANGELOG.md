@@ -1,3 +1,28 @@
+## 0.8.83-dev.1 (2026-12-29)
+
+**修复 `/tag` 改标签触发旧 Session 校验误报，并统一 Topic 引用容错与文案**
+
+### Fixed
+
+- 修复 `/tag <topic-id|标题>` 在保留旧 `activeAgentSessionId` 时触发 SQLite `conversation_routes.active_agent_session_id references invalid agent session` 的问题：
+  - schema v42 迁移重建 `trg_conversation_routes_session_insert/update`，只校验 Session 存在、Agent 相同及双方已知时的 Workspace 一致，不再把软标签 `topic_id` 当作硬约束；UPDATE 触发列移除 `topic_id`；
+  - `integrityReport()` 的 `conversation_routes.session` 检查同步移除 `s.topic_id = r.topic_id` 条件；
+  - Gateway `/tag` 更新路由前校验旧 Session 引用，缺失、跨 Agent 或跨 Workspace 时丢弃失效指针并自愈，合法同范围 Session 继续保留。
+- `/tag` 与 CLI `tag` 引用归一化：支持自动剥离一层成对的反引号、单双引号及中英文弯引号；未成对引号保持原样。
+- 统一 Topic 标签文案：无标签显示“未设置 Topic 标签”，清除标签说明仅影响后续任务归类、不改变 Workspace/Session/权限；同步 PWA Chat 下拉与 `docs/STORE-SQLITE.md`（schema v42）。
+
+### Tests
+
+- 新增/更新 `sqlite-store` v42 迁移与同 Workspace 改标签保留 Session、跨 Workspace/跨 Agent 仍拒绝；`ConversationRouteService`、`command-service`、CLI 反引号标题解析和 `normalizeTopicTagRef` 单测。
+- 全量门禁：`pnpm release:check-versions`、`pnpm security:check`、`pnpm notices:check`、`pnpm typecheck`、`pnpm test`（258 files / 1611 tests）；dev release 构建、core/companion 验证与 runtime image manifest 见 `docs/DEV-RELEASE-0.8.83-dev.1.md`。
+
+### Compatibility
+
+- SQLite 打开旧库时自动应用 v42 迁移，仅重建触发器，不改表结构、不迁移或回写历史数据。
+- `AgentSession.topicId`、历史 Task 的 `topicId` 保持创建时快照；`/tag` 改标签不重写历史，也不要求新建 Session（Workspace 硬边界不变）。
+- 不新增 API/协议字段；Gateway `/tag` 与 CLI 引用容错为兼容增强。
+- 当前 dev 版本：Companion `0.8.83-dev.1` / Core `0.4.80-dev.1`。
+
 ## 0.8.82-dev.1 (2026-12-28)
 
 **Topic 标签管理、Model Access 筛选与 feishu4dsh 0.31.1 协同接入**
