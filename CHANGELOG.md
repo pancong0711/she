@@ -1,3 +1,27 @@
+## 0.8.85-dev.1 (2026-12-29)
+
+**feishu4dsh connector pin 推进到 0.31.2，接入钉钉入站 HTTP 签名下载修复**
+
+### Changed
+
+- **feishu4dsh connector pin 推进到已验证的 `0.31.2`**：
+  - `apps/companion/feishu4dsh-connector-release.mjs` 新增 `connector-v0.31.2` immutable pin（`feishu4dsh-0.31.2.tgz`，790,051 bytes，SHA-256 `0e109441471c53678a3e16bc1554c3b52cafd938cda8693e9ae3ef780465939a`）；
+  - 继续使用 SHE packages `v0.1.6-packages.1`（`@she/client 0.1.6` / `@she/protocol 0.1.4`）与 `dingtalk-stream 2.1.6-beta.1`；
+  - `LATEST_FEISHU4DSH_CONNECTOR_VERSION` 推进到 `0.31.2`，保留 `0.31.1` 及更早 pinned release，显式安装旧版本时仍按各自 release 校验。
+- 0.31.2 修复钉钉真实租户入站文件/图片/音视频下载：接受钉钉返回的 `http://` OSS 签名链接，优先升级 HTTPS，失败时回退原 HTTP；重定向逐跳校验 host 白名单并限制 5 跳；`robotCode` 支持 payload → `DINGTALK_ROBOT_CODE` → `DINGTALK_CLIENT_ID` 回退。
+- 同步更新 connector release 单测、PWA layout mock 与 `docs/20261229-协同-feishu4dsh-0.31.2与SHE-connector接入.md`。
+
+### Tests
+
+- `apps/companion/tests/feishu4dsh-connector-release.spec.ts` 覆盖 0.31.2 资产 SHA、旧 pin 保留、SHE package 绑定、`latest` 解析与 upstream 状态判定。
+- 全量门禁见 `docs/DEV-RELEASE-0.8.85-dev.1.md`。
+
+### Compatibility
+
+- 不修改 SHE Core、Gateway/Companion/PWA 协议或 SQLite schema；无数据库迁移。
+- feishu4dsh 0.31.2 与 0.31.1 使用相同 SHE packages，升级 connector 不需要同步升级 `@she/client` / `@she/protocol`。
+- 当前 dev 版本：Companion `0.8.85-dev.1` / Core `0.4.82-dev.1`。
+
 ## 0.8.84-dev.1 (2026-12-29)
 
 **修复 `/session new` + `/tag new` 后首条提示词写入旧 Topic 偏好触发 SQLite 校验失败**
