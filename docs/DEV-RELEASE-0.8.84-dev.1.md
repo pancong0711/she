@@ -4,7 +4,7 @@
 > Companion: `0.8.84-dev.1`
 > Core: `0.4.81-dev.1`
 > 主题：修复 `/session new` + `/tag new` 后首条提示词写入旧 Topic 偏好触发 SQLite 校验失败
-> 状态：本地构建与门禁通过，正在发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；CI、Pages 与 Platform Smoke（Windows + macOS）均 success。
 
 ## 发布内容
 
@@ -114,5 +114,7 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene（1474 files）、第三方 notices、typecheck、完整测试（258 files / 1613 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1626 files）均通过；
-- GitHub fixed Release `dev` 与 Pages dev 通道待发布后复核；
-- 发布前已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.84-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.84-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 与仓库提交内容一致，返回 `0.4.81-dev.1` / `0.8.84-dev.1`（buildId `20261229164023`，source commit `f7016cb7`）；在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；在线解压 core bundle 确认包含 2 处 `session.topicId === topic.id` 守卫，companion bundle 确认 `VERSION=0.8.84-dev.1`、PWA 构建版本一致且内嵌 `connector-assets/0.31.1/feishu4dsh-0.31.1.tgz`；
+- GitHub Actions：发布 manifests 提交 `7a8b89da` 的 CI run `52484142419` success（Node 24 首轮通过；Node 22 PWA layout smoke 首轮出现已知 `ECONNREFUSED 127.0.0.1:37017` 抖动，重跑后成功）、Pages run `52484142528` success、Platform Smoke run `52484142368`（Windows + macOS）均 success；
+- 发布前与发布后已完成去敏检查：tracked + generated release hygiene、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
