@@ -4,7 +4,7 @@
 > Companion: `0.8.86-dev.1`
 > Core: `0.4.83-dev.1`
 > 主题：dsh 多 Provider Route 生命周期加固（route 变化会话失效、Model Access 自动重启与配置健壮性）
-> 状态：本地构建与门禁已通过；待上传 GitHub Release `dev` 并复核 Pages dev 在线资产。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/connector mirror 复核；CI、Pages 与 Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -128,4 +128,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene（1478 files）、第三方 notices、typecheck、完整测试（258 files / 1622 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1630 files）均通过；
-- 待执行：GitHub fixed Release `dev` 资产上传、manifest 提交推送、Pages dev 在线资产复核与 CI/Pages/Platform Smoke 状态确认。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.86-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.86-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 与仓库提交内容一致，返回 `0.4.83-dev.1` / `0.8.86-dev.1`（buildId `20261230090014`，source commit `934706eb`）；在线 core/companion bundle 与 launcher 的 SHA-256/bytes 均与 manifest 一致；在线解压 companion bundle 确认 `VERSION=0.8.86-dev.1`、PWA 构建版本为 `0.8.86-dev.1`，并内嵌 connector `0.31.2` 资产；
+- Pages connector mirror 在线复核通过：`/connectors/0.31.2/feishu4dsh-0.31.2.tgz` 790,051 bytes / SHA-256 `0e109441471c53678a3e16bc1554c3b52cafd938cda8693e9ae3ef780465939a`，与固定在 0.8.85-dev.1 的 connector pin 一致；
+- GitHub Actions：CI run `52651137017` success（Node 22/24 均通过）、Pages run `52651137045` success、Platform Smoke run `52651136868`（macOS + Windows）均 success；
+- 发布前与发布后已完成去敏检查：tracked + generated release hygiene（1478 / 1630 files）、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
