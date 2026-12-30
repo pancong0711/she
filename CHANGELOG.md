@@ -1,3 +1,30 @@
+## 0.8.86-dev.1 (2026-12-30)
+
+**dsh 多 Provider Route 生命周期加固：route 变更会话失效、Model Access 自动重启与配置健壮性**
+
+### Fixed
+
+- **route/model 集变化使旧 dsh session 失效**：`applySettings` 比较 writer 实际输入的 provider-key + model-set 签名；单 route↔多 route、模型增删等变化返回 `sessionsInvalidated: true`，由 control-plane 清除旧 `externalSessionId`，下一任务自动新建 session；仅 quota 变化保持 `false`。
+- **dsh 长驻 ACP 进程重载配置**：`assignModelProxyCredential` 在运行中的 dsh sandbox 配置确有变化时自动重启主容器；仅 quota 或同配置 credential 替换不重启；assign 失败时恢复 managed Agent config 快照。
+- **allowedPathPrefixes 重绑定**：broker provisioner 透传 `allowedPathPrefixes`；capability rebind 支持显式前缀，未显式提供且 upstream Base URL 变化时按新 URL 重新派生默认前缀，避免旧前缀导致 403。
+- **dsh 多 route 配置质量**：
+  - 多 route provider `displayName` 唯一（`SHE model proxy · <routeId>`），单 route 保持 `SHE model proxy`；
+  - `defaultRouteId`/`defaultModelId` 在 dsh 的 `agent-default-model` 与 ACP 默认中生效，OpenCode/Kimi/MCode/Qwen writer 同步支持，非法值安全回退；
+  - `defaultModelId` 增加 Broker 校验，Model Access 修改 allowedModels 后自动清理失效默认值；
+  - dsh `reasoningEfforts` 过滤到 dsh 0.3.0 支持集合，空集/纯未知/仅 `off` 时省略字段，避免模型被判 invalid。
+
+### Tests
+
+- 扩展 `agent-model-proxy-config`、`broker`、`sandbox-model-proxy`、`model-proxy-provisioner` 与 `model-proxy` 单测，覆盖 route 集变化会话失效、dsh assign 重启、efforts 过滤、default* 回退、allowedPathPrefixes 派生。
+- `pnpm typecheck` 通过；`pnpm test` 通过：258 files / 1622 tests。
+- 发布门禁与在线复核见 `docs/DEV-RELEASE-0.8.86-dev.1.md`。
+
+### Compatibility
+
+- 无数据库迁移，不改变 gateway/agent/sandbox 既有线协议；仅 `RebindModelProxyCapabilityRequest` 增加可选 `allowedPathPrefixes` 字段，向后兼容。
+- 不改变 dsh 单/多 route 的 provider key 约定（单 `she-proxy`，多 `she-proxy-<routeId>`）。
+- 当前 dev 版本：Companion `0.8.86-dev.1` / Core `0.4.83-dev.1`。
+
 ## 0.8.85-dev.1 (2026-12-29)
 
 **feishu4dsh connector pin 推进到 0.31.2，接入钉钉入站 HTTP 签名下载修复**
