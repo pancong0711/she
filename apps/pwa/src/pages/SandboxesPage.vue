@@ -1997,7 +1997,7 @@ onBeforeUnmount(() => {
                 <p class="muted small-note wide-label">
                   Base URL 是实际模型供应商 API 根地址，需要包含供应商要求的版本/兼容路径，但不要包含 <code>/chat/completions</code>；
                   例如阿里云用 <code>.../compatible-mode/v1</code>，智谱用 <code>.../api/paas/v4</code>。
-                  broker 会把该路径同步成 sandbox 内的 sidecar endpoint，因此 OpenCode/Qwen 会自动使用正确路径。Max requests 是模型 HTTP 请求次数，不是 bash/tool 调用次数；
+                  broker 会把该路径同步成 sandbox 内的 sidecar endpoint，因此受管 Agent（OpenCode/Qwen/dsh/Kimi/MCode/Pi 等）会自动使用正确路径。Max requests 是模型 HTTP 请求次数，不是 bash/tool 调用次数；
                   长任务建议设为 0（不限制）或更高，并用 token/费用预算控制成本。
                 </p>
                 <p v-if="selectedSandboxAgentRecipe" class="warn-text small-note wide-label">
@@ -2510,7 +2510,7 @@ onBeforeUnmount(() => {
                   <input v-model="sandboxRecreateDraft.confirmForce" type="checkbox" />
                   我已知晓 force 会中断正在执行的 Agent turn
                 </label>
-                <p class="muted small-note">image/harness 或 teamToolsPolicy 变化会清除旧 AgentSession 的 externalSessionId，下一次任务自动新建 runtime session。</p>
+                <p class="muted small-note">image/harness、teamToolsPolicy 或 model-proxy 的 Provider Route/模型集合变化会清除旧 AgentSession 的 externalSessionId，下一次任务自动新建 runtime session。</p>
                 <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
                 <div class="job-actions">
                   <button
@@ -2555,7 +2555,7 @@ onBeforeUnmount(() => {
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
-                <label class="check-row"><input v-model="sandboxConvertDraft.autoConfigureAgent" type="checkbox" /> 自动写入 OpenCode/Qwen 非 secret provider 配置</label>
+                <label class="check-row"><input v-model="sandboxConvertDraft.autoConfigureAgent" type="checkbox" /> 自动写入受管 Agent（OpenCode/Qwen/dsh/Kimi/MCode/Pi 等）非 secret provider 配置</label>
                 <label>预检 Agent binary（在保留的 home/PATH 中执行 command -v）
                   <input v-model="sandboxConvertDraft.expectedBinary" placeholder="opencode（留空则跳过）" />
                 </label>

@@ -22,15 +22,36 @@ interface DshPatchMergeOptions {
    * SHE model never fall back to the sandbox-native DeepSeek provider.
    */
   readonly manageAcpDefaults?: boolean
+  /** Resolved default provider key (defaultRouteId, else routes[0]). */
+  readonly defaultProviderKey?: string
+  /** Resolved default model id (defaultModelId, else the default route's first model). */
+  readonly defaultModel?: string
 }
 
 function isManagedDshProvider(value: unknown): value is string {
   return typeof value === 'string' && (value === 'she-proxy' || value.startsWith('she-proxy-'))
 }
 
-function dshProvider(endpoint: string, models: readonly string[], metadata?: readonly { readonly id: string; readonly name?: string; readonly efforts?: readonly string[] }[]): JsonRecord {
+// dsh 0.3.0 recognizes these reasoning-effort keys. An empty map or a map
+// containing only `off` marks the model invalid in dsh's native catalog, so
+// only emit the field when at least one non-`off` supported effort exists.
+const DSH_REASONING_EFFORTS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+function dshReasoningEfforts(efforts: readonly string[] | undefined): JsonRecord | undefined {
+  if (efforts === undefined || efforts.length === 0) return undefined
+  const supported = [...new Set(efforts)].filter(effort => DSH_REASONING_EFFORTS.has(effort))
+  if (supported.length === 0 || !supported.some(effort => effort !== 'off')) return undefined
+  return Object.fromEntries(supported.map(effort => [effort, effort]))
+}
+
+function dshProvider(
+  endpoint: string,
+  models: readonly string[],
+  displayName: string,
+  metadata?: readonly { readonly id: string; readonly name?: string; readonly efforts?: readonly string[] }[],
+): JsonRecord {
   return {
-    displayName: 'SHE model proxy',
+    displayName,
     apiKeyEnv: 'SHE_MODEL_PROXY_API_KEY',
     api: 'openai-completions',
     baseURL: endpoint,
@@ -44,12 +65,11 @@ function dshProvider(endpoint: string, models: readonly string[], metadata?: rea
     },
     models: models.map(model => {
       const meta = metadata?.find(item => item.id === model)
+      const reasoningEfforts = dshReasoningEfforts(meta?.efforts)
       return {
         id: model,
         name: meta?.name ?? model,
-        ...(meta?.efforts === undefined || meta.efforts.length === 0
-          ? {}
-          : { reasoningEfforts: Object.fromEntries(meta.efforts.map(effort => [effort, effort])) }),
+        ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
       }
     }),
   }
@@ -124,19 +144,23 @@ function mergeDshPatch(
     }
   }
   for (const route of routes) {
-    doc.setIn([llmIndex, 'config', 'providers', route.providerKey], dshProvider(route.endpoint, route.models, route.modelMetadata))
+    doc.setIn(
+      [llmIndex, 'config', 'providers', route.providerKey],
+      dshProvider(route.endpoint, route.models, route.displayName, route.modelMetadata),
+    )
   }
 
+  const defaultProviderKey = options.defaultProviderKey ?? routes[0]!.providerKey
+  const defaultModel = options.defaultModel ?? routes[0]!.models[0]!
   const defaultIndexes = findEntries('agent-default-model')
   if (defaultIndexes.length > 1) throw new Error('dsh patch contains duplicate agent-default-model entries')
   let defaultIndex = defaultIndexes[0]
   let addedDefaultModel = false
   let preservedDefaultModel: string | undefined
   if (defaultIndex === undefined) {
-    const first = routes[0]!
     root.add(doc.createNode({
       id: 'agent-default-model',
-      config: { provider: first.providerKey, model: first.models[0]! },
+      config: { provider: defaultProviderKey, model: defaultModel },
     }))
     addedDefaultModel = true
   } else {
@@ -148,16 +172,15 @@ function mergeDshPatch(
     }
     const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
     const modelValue: unknown = isMap(config) ? config.get('model') : undefined
-    const first = routes[0]!
     const managed = isManagedDshProvider(providerValue)
     if (typeof providerValue === 'string' && providerValue.trim() !== '' && !managed) {
       preservedDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
-    } else if (managed && (providerValue !== first.providerKey || modelValue !== first.models[0])) {
-      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
-      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
+    } else if (managed && (providerValue !== defaultProviderKey || modelValue !== defaultModel)) {
+      doc.setIn([defaultIndex, 'config', 'provider'], defaultProviderKey)
+      doc.setIn([defaultIndex, 'config', 'model'], defaultModel)
     } else if (providerValue === undefined || providerValue === null) {
-      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
-      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
+      doc.setIn([defaultIndex, 'config', 'provider'], defaultProviderKey)
+      doc.setIn([defaultIndex, 'config', 'model'], defaultModel)
     }
   }
 
@@ -166,11 +189,10 @@ function mergeDshPatch(
     const acpIndexes = findEntries('acp')
     if (acpIndexes.length > 1) throw new Error('dsh patch contains duplicate acp entries')
     const acpIndex = acpIndexes[0]
-    const first = routes[0]!
     if (acpIndex === undefined) {
       root.add(doc.createNode({
         id: 'acp',
-        config: { provider: first.providerKey, model: first.models[0]! },
+        config: { provider: defaultProviderKey, model: defaultModel },
       }))
     } else {
       const entry = entries[acpIndex]
@@ -184,10 +206,10 @@ function mergeDshPatch(
       if (typeof providerValue === 'string' && providerValue.trim() !== '' && !isManagedDshProvider(providerValue)) {
         preservedAcpDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
       } else if (isMap(config)) {
-        doc.setIn([acpIndex, 'config', 'provider'], first.providerKey)
-        doc.setIn([acpIndex, 'config', 'model'], first.models[0])
+        doc.setIn([acpIndex, 'config', 'provider'], defaultProviderKey)
+        doc.setIn([acpIndex, 'config', 'model'], defaultModel)
       } else {
-        entry.set('config', doc.createNode({ provider: first.providerKey, model: first.models[0]! }))
+        entry.set('config', doc.createNode({ provider: defaultProviderKey, model: defaultModel }))
       }
     }
   }
@@ -276,11 +298,13 @@ export async function configureDsh(context: ModelProxyWriterContext): Promise<Sa
   try {
     const merged = current.map((item, index) => mergeDshPatch(item.text ?? '', context.routes, {
       manageAcpDefaults: profiles[index] === 'acp',
+      defaultProviderKey: context.defaultRoute.providerKey,
+      defaultModel: context.defaultModel,
     }))
     for (const [index, item] of merged.entries()) {
       const header = current[index]!.exists
         ? ''
-        : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
+        : '# Managed by SHE. Only provider keys she-proxy and she-proxy-* are owned by SHE; other providers are preserved.\n'
       await writeConfigText(paths[index]!, `${header}${item.text}`)
     }
     const preservedDefault = merged.find(item => item.preservedDefaultModel !== undefined)?.preservedDefaultModel
@@ -294,8 +318,8 @@ export async function configureDsh(context: ModelProxyWriterContext): Promise<Sa
       agentKind: 'dsh',
       path: paths[0]!,
       detail: notes.length === 0
-        ? `managed llm-pi-ai provider she-proxy and default model are configured for profiles: ${profiles.join(', ')}`
-        : `managed llm-pi-ai provider she-proxy was merged for profiles: ${profiles.join(', ')}; ${notes.join('; ')}`,
+        ? `managed llm-pi-ai provider(s) ${context.routes.map(route => route.providerKey).join(', ')} and default model are configured for profiles: ${profiles.join(', ')}`
+        : `managed llm-pi-ai provider(s) ${context.routes.map(route => route.providerKey).join(', ')} were merged for profiles: ${profiles.join(', ')}; ${notes.join('; ')}`,
     }
   } catch (error) {
     return {

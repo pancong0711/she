@@ -77,7 +77,12 @@ function mcodeCustomProviderConfig(route: ResolvedAgentModelRoute, single: boole
   }
 }
 
-export function mergeMcodeConfigText(source: string, routes: readonly ResolvedAgentModelRoute[]): {
+export function mergeMcodeConfigText(
+  source: string,
+  routes: readonly ResolvedAgentModelRoute[],
+  defaultRoute?: ResolvedAgentModelRoute,
+  defaultModel?: string,
+): {
   readonly text: string
   readonly preservedDefaultModel?: string
 } {
@@ -105,8 +110,10 @@ export function mergeMcodeConfigText(source: string, routes: readonly ResolvedAg
     providerKeys.push({ key, route })
     doc.setIn(['custom_provider', key], mcodeCustomProviderConfig(route, single))
   }
-  const first = providerKeys[0]!
-  const desiredDefault = `custom_provider:${first.key}/${first.route.models[0]!}`
+  const selected = defaultRoute === undefined
+    ? providerKeys[0]!
+    : providerKeys.find(item => item.route.id === defaultRoute.id) ?? providerKeys[0]!
+  const desiredDefault = `custom_provider:${selected.key}/${defaultModel ?? selected.route.models[0]!}`
   const currentDefault = root.get('defaultModel')
   const currentText = typeof currentDefault === 'string' ? currentDefault.trim() : undefined
   let preservedDefaultModel: string | undefined
@@ -166,7 +173,7 @@ export async function configureMcode(context: ModelProxyWriterContext): Promise<
     }
   }
   try {
-    const merged = mergeMcodeConfigText(current.text ?? '', context.routes)
+    const merged = mergeMcodeConfigText(current.text ?? '', context.routes, context.defaultRoute, context.defaultModel)
     await writeConfigText(path, merged.text)
     return {
       status: current.exists ? 'merged' : 'configured',

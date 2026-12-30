@@ -27,6 +27,10 @@ export interface AgentModelProxyConfigInput {
   readonly allowedModels?: readonly string[]
   /** Multiple credential routes. When present, supersedes the single endpoint/list fields. */
   readonly routes?: readonly AgentModelProxyRouteInput[]
+  /** Preferred route for the initial managed default model. Defaults to the first route. */
+  readonly defaultRouteId?: string
+  /** Preferred model on the default route. Defaults to that route's first allowed model. */
+  readonly defaultModelId?: string
 }
 
 export type JsonRecord = Record<string, unknown>
@@ -56,11 +60,17 @@ export interface ResolvedAgentModelRoute {
     readonly efforts?: readonly string[]
   }[]
   readonly providerKey: string
+  /** Human-readable provider group label shown by native agent model pickers. */
+  readonly displayName: string
 }
 
 export interface ModelProxyWriterContext {
   readonly input: AgentModelProxyConfigInput
   readonly routes: readonly ResolvedAgentModelRoute[]
+  /** Route selected by defaultRouteId, with a safe first-route fallback. */
+  readonly defaultRoute: ResolvedAgentModelRoute
+  /** Model selected by defaultModelId, with a safe first-model fallback. */
+  readonly defaultModel: string
   readonly primaryEndpoint: string
   readonly primaryModels: readonly string[]
 }

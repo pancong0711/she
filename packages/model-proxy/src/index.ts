@@ -939,6 +939,7 @@ export class ModelProxyCapabilityManager {
     readonly provider: string
     readonly credentialId: string
     readonly upstreamBaseUrl: string
+    readonly allowedPathPrefixes?: readonly string[]
     readonly allowedModels?: readonly string[]
     readonly apiProtocols?: readonly ModelProxyApiProtocol[]
     readonly authMode?: ModelProxyAuthMode
@@ -979,13 +980,25 @@ export class ModelProxyCapabilityManager {
     const apiProtocols = normalizeApiProtocols(input.apiProtocols)
     const authMode = normalizeAuthMode(input.authMode)
     const upstreamHeaders = normalizeUpstreamHeaders(input.upstreamHeaders)
+    const normalizedUpstreamBaseUrl = upstream.toString().replace(/\/+$/, '')
+    const upstreamChanged = normalizedUpstreamBaseUrl !== record.capability.upstreamBaseUrl
+    // Preserve a custom path allowlist when the upstream origin/path is
+    // unchanged. When the Base URL itself changes (for example `/v1` ->
+    // `/api/paas/v4`), derive the default prefix from the new URL unless the
+    // caller supplied an explicit allowlist; keeping the old prefix would
+    // cause every request to fail with 403.
+    const allowedPathPrefixes = input.allowedPathPrefixes !== undefined
+      ? normalizePathPrefixes(input.allowedPathPrefixes)
+      : upstreamChanged
+        ? normalizePathPrefixes([defaultPathPrefixForUpstream(upstream)])
+        : record.capability.allowedPathPrefixes
     const capability: ModelProxyCapability = {
       id: record.capability.id,
       sandboxName: record.capability.sandboxName,
       provider,
       credentialId,
-      upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
-      allowedPathPrefixes: record.capability.allowedPathPrefixes,
+      upstreamBaseUrl: normalizedUpstreamBaseUrl,
+      allowedPathPrefixes,
       ...(allowedModels === undefined ? {} : { allowedModels }),
       ...(apiProtocols === undefined ? {} : { apiProtocols }),
       ...(authMode === undefined ? {} : { authMode }),

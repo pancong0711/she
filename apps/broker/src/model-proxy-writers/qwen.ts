@@ -42,7 +42,7 @@ export async function configureQwen(context: ModelProxyWriterContext): Promise<S
       ...security,
       auth: { ...auth, selectedType: 'openai' },
     },
-    model: { ...model, name: context.primaryModels[0]! },
+    model: { ...model, name: context.defaultModel },
   }
   await writeJsonConfig(path, next)
   return {

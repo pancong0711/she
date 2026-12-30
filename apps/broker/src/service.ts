@@ -67,7 +67,7 @@ import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, Dock
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { MODEL_PROXY_SOCKET_ID_LABEL, assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxySocketIdentity, modelProxyTokenPath, normalizeModelProxyRouteModels, normalizeModelProxySpec, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
-import { cleanupAgentForModelProxy, configureAgentForModelProxy, snapshotAgentModelProxyConfig } from './agent-model-proxy-config.js'
+import { agentModelProxyConfigSignature, agentModelProxySessionSignature, cleanupAgentForModelProxy, configureAgentForModelProxy, snapshotAgentModelProxyConfig, type AgentModelProxyConfigInput } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
   /** Host-side control-plane proxy Unix socket. It is mounted read-only into the sidecar. */
@@ -503,6 +503,40 @@ const MODEL_PROXY_ROUTE_FIELDS = new Set([
   'maxTotalTokens',
   'maxEstimatedCostUsd',
 ])
+
+/**
+ * Build the same route list the native config writers receive from a bridge
+ * spec. The endpoint only matters for config-content signatures; provider-key
+ * and model-set signatures ignore it.
+ */
+function modelProxyAgentConfigInput(
+  sandboxName: string,
+  spec: SandboxModelProxySpec | undefined,
+  sidecarPort: number | undefined,
+): AgentModelProxyConfigInput | undefined {
+  if (spec === undefined) return undefined
+  const routes = modelProxyRoutesOf(spec)
+    .filter(route => (route.allowedModels?.length ?? 0) > 0)
+    .map(route => ({
+      id: route.id,
+      provider: route.provider,
+      upstreamBaseUrl: route.upstreamBaseUrl,
+      endpoint: modelProxyRouteEndpoint(sandboxName, route.id, sidecarPort, route.upstreamBaseUrl),
+      allowedModels: route.allowedModels ?? [],
+      ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+      ...(route.models === undefined ? {} : { models: route.models }),
+    }))
+  return {
+    homeRoot: '',
+    agentKind: 'dsh',
+    endpoint: modelProxyEndpoint(sandboxName, sidecarPort, spec.upstreamBaseUrl),
+    upstreamBaseUrl: spec.upstreamBaseUrl,
+    ...(spec.allowedModels === undefined ? {} : { allowedModels: spec.allowedModels }),
+    ...(routes.length === 0 ? {} : { routes }),
+    ...(spec.defaultRouteId === undefined ? {} : { defaultRouteId: spec.defaultRouteId }),
+    ...(spec.defaultModelId === undefined ? {} : { defaultModelId: spec.defaultModelId }),
+  }
+}
 
 function normalizeModelProxySetting(value: unknown): SandboxModelProxySpec {
   if (!isPlainObject(value)) {
@@ -2100,6 +2134,8 @@ export class SandboxBrokerService implements SandboxProvider {
             agentKind: spec.agentRuntime?.kind ?? spec.agentId,
             endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
             ...(spec.modelProxy?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: spec.modelProxy.upstreamBaseUrl }),
+            ...(spec.modelProxy?.defaultRouteId === undefined ? {} : { defaultRouteId: spec.modelProxy.defaultRouteId }),
+            ...(spec.modelProxy?.defaultModelId === undefined ? {} : { defaultModelId: spec.modelProxy.defaultModelId }),
             ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
             ...(routeBindings.length === 0 ? {} : {
               routes: routeBindings.map(binding => {
@@ -2365,6 +2401,8 @@ export class SandboxBrokerService implements SandboxProvider {
             ? modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl)
             : modelProxyRouteEndpoint(name, firstBinding.routeId, this.options.modelProxy.sidecarPort, nextRoutes.find(route => route.id === firstBinding.routeId)?.upstreamBaseUrl),
           ...(nextSpec.modelProxy?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: nextSpec.modelProxy.upstreamBaseUrl }),
+          ...(nextSpec.modelProxy?.defaultRouteId === undefined ? {} : { defaultRouteId: nextSpec.modelProxy.defaultRouteId }),
+          ...(nextSpec.modelProxy?.defaultModelId === undefined ? {} : { defaultModelId: nextSpec.modelProxy.defaultModelId }),
           ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
           ...(issuedRouteCapabilities.length === 0 ? {} : {
             routes: issuedRouteCapabilities.map(item => {
@@ -2794,6 +2832,8 @@ export class SandboxBrokerService implements SandboxProvider {
           agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
           endpoint: binding.endpoint,
           upstreamBaseUrl: nextModelProxy.upstreamBaseUrl,
+          ...(nextModelProxy.defaultRouteId === undefined ? {} : { defaultRouteId: nextModelProxy.defaultRouteId }),
+          ...(nextModelProxy.defaultModelId === undefined ? {} : { defaultModelId: nextModelProxy.defaultModelId }),
           ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
           routes: routeBindings
             .filter(route => (route.allowedModels?.length ?? 0) > 0)
@@ -3216,6 +3256,8 @@ export class SandboxBrokerService implements SandboxProvider {
             agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
             endpoint: firstBinding.endpoint,
             ...(configuredUpstream === undefined ? {} : { upstreamBaseUrl: configuredUpstream }),
+            ...(targetModelProxy?.defaultRouteId === undefined ? {} : { defaultRouteId: targetModelProxy.defaultRouteId }),
+            ...(targetModelProxy?.defaultModelId === undefined ? {} : { defaultModelId: targetModelProxy.defaultModelId }),
             ...(targetModelProxy?.allowedModels === undefined ? {} : { allowedModels: targetModelProxy.allowedModels }),
             routes: routeBindings
               .filter(route => (route.allowedModels?.length ?? 0) > 0)
@@ -3618,6 +3660,19 @@ export class SandboxBrokerService implements SandboxProvider {
     if (sidecarImageDrift) appliedChanges.push('modelProxySidecarImage')
     if (record.pendingRecreate === true) appliedChanges.push('pendingRecreate')
 
+    // Persisted dsh sessions record the concrete provider key and model. When
+    // the managed route set changes (for example one route -> two routes flips
+    // `she-proxy` to `she-proxy-<routeId>`), resuming an old session fails with
+    // "no adapter registered for provider". Treat provider/model-set changes
+    // like other session-invalidating container settings. Quota-only changes
+    // produce the same signature and keep existing sessions alive.
+    const sessionRoutesBefore = modelProxyAgentConfigInput(name, record.spec.modelProxy, this.options.modelProxy?.sidecarPort)
+    const sessionRoutesAfter = modelProxyAgentConfigInput(name, modelProxy ?? record.spec.modelProxy, this.options.modelProxy?.sidecarPort)
+    const modelProxySessionChanged = modelProxyChanged
+      && sessionRoutesBefore !== undefined
+      && sessionRoutesAfter !== undefined
+      && agentModelProxySessionSignature(sessionRoutesBefore) !== agentModelProxySessionSignature(sessionRoutesAfter)
+
     // Inspect before deciding whether this is a no-op. An explicitly missing
     // container (or an explicit forceRecreate request from the rebuild wizard)
     // must still be recreated even when no spec field changed; otherwise the
@@ -3674,7 +3729,7 @@ export class SandboxBrokerService implements SandboxProvider {
     }
 
     const wasRunning = state.state === 'running'
-    const invalidatesSessions = appliedChanges.some(change =>
+    const invalidatesSessions = modelProxySessionChanged || appliedChanges.some(change =>
       change === 'image' || change === 'agentImage' || change === 'expectedBinary' || change === 'agentRuntime.teamToolsPolicy')
     let recreated = false
     let sidecarRecreated = false
@@ -4336,7 +4391,22 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
       ...(previousRouteList === undefined ? {} : { routes: mergedRoutes }),
     }
-    const normalizedModelProxy = normalizeModelProxySpec(nextModelProxy)
+    let normalizedModelProxy = normalizeModelProxySpec(nextModelProxy)
+    // Model Access assignments can change the first route's allowedModels
+    // without carrying default* fields. Drop a now-stale defaultModelId so
+    // the writer safely falls back to the selected route's first model instead
+    // of rejecting an otherwise valid credential reassignment.
+    if (normalizedModelProxy.defaultModelId !== undefined) {
+      const selectedRoute = normalizedModelProxy.routes?.find(route => (
+        route.id === (normalizedModelProxy.defaultRouteId ?? normalizedModelProxy.routes?.[0]?.id)
+      ))
+      const selectedModels = selectedRoute?.allowedModels
+        ?? (normalizedModelProxy.routes === undefined ? normalizedModelProxy.allowedModels : undefined)
+      if (selectedModels !== undefined && !selectedModels.includes(normalizedModelProxy.defaultModelId)) {
+        const { defaultModelId: _staleDefaultModelId, ...withoutStaleDefaultModel } = normalizedModelProxy
+        normalizedModelProxy = withoutStaleDefaultModel
+      }
+    }
     const nextRoutes = modelProxyRoutesOf(normalizedModelProxy)
     const nextSpec: SandboxSpec = { ...record.spec, modelProxy: normalizedModelProxy }
     assertModelProxySpec(nextSpec)
@@ -4350,6 +4420,20 @@ export class SandboxBrokerService implements SandboxProvider {
       issued: ModelProxyCapabilityProvision
     }> = []
     let startedSidecar = false
+    const agentKind = (record.spec.agentRuntime?.kind ?? record.spec.agentId).trim().toLowerCase()
+    const dshConfigBefore = agentKind === 'dsh'
+      ? modelProxyAgentConfigInput(name, previous, this.options.modelProxy?.sidecarPort)
+      : undefined
+    const dshConfigAfter = agentKind === 'dsh'
+      ? modelProxyAgentConfigInput(name, normalizedModelProxy, this.options.modelProxy?.sidecarPort)
+      : undefined
+    // dsh long-lived ACP processes load cordis.patch.yml only at startup. A
+    // Model Access assignment rewrites that file, so restart the main container
+    // when the managed DSH provider/model config actually changed.
+    const dshAgentConfigChanged = dshConfigBefore !== undefined
+      && dshConfigAfter !== undefined
+      && agentModelProxyConfigSignature(dshConfigBefore) !== agentModelProxyConfigSignature(dshConfigAfter)
+    let agentConfigSnapshot: Awaited<ReturnType<typeof snapshotAgentModelProxyConfig>> | undefined
     try {
       if (previousCapabilityId === undefined) {
         for (const route of nextRoutes) {
@@ -4390,6 +4474,7 @@ export class SandboxBrokerService implements SandboxProvider {
           provider: normalizedModelProxy.provider,
           credentialId: normalizedModelProxy.credentialId,
           upstreamBaseUrl: normalizedModelProxy.upstreamBaseUrl,
+          ...(nextRoutes[0]?.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: nextRoutes[0].allowedPathPrefixes }),
           ...(normalizedModelProxy.allowedModels === undefined ? {} : { allowedModels: normalizedModelProxy.allowedModels }),
           ...(normalizedModelProxy.apiProtocols === undefined ? {} : { apiProtocols: normalizedModelProxy.apiProtocols }),
           ...(normalizedModelProxy.authMode === undefined ? {} : { authMode: normalizedModelProxy.authMode }),
@@ -4457,12 +4542,15 @@ export class SandboxBrokerService implements SandboxProvider {
       await writeModelProxyBinding(record.paths.home, binding)
       let agentConfig = record.modelProxyAgentConfig
       if (normalizedModelProxy.autoConfigureAgent !== false) {
+        agentConfigSnapshot = await snapshotAgentModelProxyConfig(record.paths.home)
         agentConfig = await configureAgentForModelProxy({
           homeRoot: record.paths.home,
           agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
           endpoint: binding.endpoint,
           ...(normalizedModelProxy.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: normalizedModelProxy.upstreamBaseUrl }),
           ...(normalizedModelProxy.allowedModels === undefined ? {} : { allowedModels: normalizedModelProxy.allowedModels }),
+          ...(normalizedModelProxy.defaultRouteId === undefined ? {} : { defaultRouteId: normalizedModelProxy.defaultRouteId }),
+          ...(normalizedModelProxy.defaultModelId === undefined ? {} : { defaultModelId: normalizedModelProxy.defaultModelId }),
           ...(routeBindings.length === 0 ? {} : {
             routes: routeBindings
               .filter(route => (route.allowedModels?.length ?? 0) > 0)
@@ -4491,17 +4579,28 @@ export class SandboxBrokerService implements SandboxProvider {
         updatedAt: now,
       }
       await this.store.save(this.registry)
+      let agentProcessRestarted = false
+      const dshConfigWritten = agentConfig?.status === 'configured' || agentConfig?.status === 'merged'
+      if (dshAgentConfigChanged && dshConfigWritten) {
+        const sandboxState = await this.options.docker.inspect(record.containerName)
+        if (sandboxState.state === 'running') {
+          await this.options.docker.restart(record.containerName)
+          agentProcessRestarted = true
+        }
+      }
       await this.audit.append('sandbox.model_proxy_credential_assigned', {
         name,
         capabilityId: activeCapabilityId,
         provider: normalizedModelProxy.provider,
         credentialId: normalizedModelProxy.credentialId,
         ...(agentConfig === undefined ? {} : { modelProxyAgentConfigStatus: agentConfig.status }),
+        ...(agentProcessRestarted ? { agentProcessRestarted: true } : {}),
       }, now).catch(() => undefined)
       return await this.viewOf(finalRecord)
     } catch (error) {
       this.registry = previousRegistry
       await this.store.save(previousRegistry).catch(() => undefined)
+      await agentConfigSnapshot?.restore().catch(() => undefined)
       if (issuedCapability !== undefined) {
         await this.options.modelProxyProvisioner.revoke(issuedCapability.capabilityId).catch(() => undefined)
         for (const item of issuedRouteCapabilities) {
@@ -4514,6 +4613,7 @@ export class SandboxBrokerService implements SandboxProvider {
           provider: previous.provider,
           credentialId: previous.credentialId,
           upstreamBaseUrl: previous.upstreamBaseUrl,
+          ...(previousRoutes[0]?.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: previousRoutes[0].allowedPathPrefixes }),
           ...(previous.allowedModels === undefined ? {} : { allowedModels: previous.allowedModels }),
           ...(previous.apiProtocols === undefined ? {} : { apiProtocols: previous.apiProtocols }),
           ...(previous.authMode === undefined ? {} : { authMode: previous.authMode }),

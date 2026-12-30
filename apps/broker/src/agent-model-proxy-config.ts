@@ -54,8 +54,59 @@ function resolveAgentModelRoutes(input: AgentModelProxyConfigInput): readonly Re
       ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
       ...(route.models === undefined ? {} : { modelMetadata: route.models }),
       providerKey,
+      displayName: single ? 'SHE model proxy' : `SHE model proxy · ${id}`,
     }
   }).filter(route => route.models.length > 0)
+}
+
+function selectDefaultRouteAndModel(
+  routes: readonly ResolvedAgentModelRoute[],
+  input: AgentModelProxyConfigInput,
+): { readonly defaultRoute: ResolvedAgentModelRoute; readonly defaultModel: string } {
+  const defaultRoute = (input.defaultRouteId === undefined
+    ? undefined
+    : routes.find(route => route.id === input.defaultRouteId)) ?? routes[0]!
+  const defaultModel = input.defaultModelId !== undefined && defaultRoute.models.includes(input.defaultModelId)
+    ? input.defaultModelId
+    : defaultRoute.models[0]!
+  return { defaultRoute, defaultModel }
+}
+
+/**
+ * Stable signature for the provider/model set exposed to an Agent. A change in
+ * this signature can invalidate persisted native sessions because their
+ * provider key or selected model may have disappeared.
+ */
+export function agentModelProxySessionSignature(input: AgentModelProxyConfigInput): string {
+  return JSON.stringify(resolveAgentModelRoutes(input)
+    .map(route => ({
+      providerKey: route.providerKey,
+      models: [...route.models].sort(),
+    }))
+    .sort((left, right) => left.providerKey.localeCompare(right.providerKey)))
+}
+
+/** Stable signature for the managed config contents written by native writers. */
+export function agentModelProxyConfigSignature(input: AgentModelProxyConfigInput): string {
+  const routes = resolveAgentModelRoutes(input)
+  if (routes.length === 0) return '[]'
+  const { defaultRoute, defaultModel } = selectDefaultRouteAndModel(routes, input)
+  return JSON.stringify({
+    defaultProviderKey: defaultRoute.providerKey,
+    defaultModel,
+    providers: routes.map(route => ({
+      providerKey: route.providerKey,
+      endpoint: route.endpoint,
+      models: route.models.map(model => {
+        const metadata = route.modelMetadata?.find(item => item.id === model)
+        return {
+          id: model,
+          name: metadata?.name ?? model,
+          efforts: metadata?.efforts ?? [],
+        }
+      }),
+    })),
+  })
 }
 
 function normalizeAgentKind(agentKind: string): string {
@@ -143,11 +194,14 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
       detail: 'allowedModels is empty; use /home/agent/.config/she/model-proxy.json and SHE_MODEL_PROXY_* environment variables',
     }
   }
+  const { defaultRoute, defaultModel } = selectDefaultRouteAndModel(routes, input)
   const context: ModelProxyWriterContext = {
     input,
     routes,
-    primaryEndpoint: routes[0]!.endpoint,
-    primaryModels: routes[0]!.models,
+    defaultRoute,
+    defaultModel,
+    primaryEndpoint: defaultRoute.endpoint,
+    primaryModels: defaultRoute.models,
   }
   try {
     if (normalized === 'opencode') return await configureOpenCode(context)

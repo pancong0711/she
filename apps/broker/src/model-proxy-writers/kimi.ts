@@ -102,13 +102,17 @@ function kimiModelTable(route: ResolvedAgentModelRoute, model: string): readonly
 }
 
 /** Merge all model-proxy routes plus official no-subagent tools policy into Kimi config.toml. */
-export function mergeKimiConfigText(source: string, routes: readonly ResolvedAgentModelRoute[]): {
+export function mergeKimiConfigText(
+  source: string,
+  routes: readonly ResolvedAgentModelRoute[],
+  defaultModel?: string,
+): {
   readonly text: string
   readonly preservedDefaultModel?: string
 } {
   const first = routes[0]!
   let text = stripManagedKimiTables(source).replace(/\s+$/, '')
-  const root = ensureKimiRootDefaultModel(text, `${first.providerKey}/${first.models[0]!}`)
+  const root = ensureKimiRootDefaultModel(text, defaultModel ?? `${first.providerKey}/${first.models[0]!}`)
   text = root.text.replace(/\s+$/, '')
   text = mergeKimiToolsDisabledText(text === '' ? '' : `${text}\n`, KIMI_NO_SUBAGENT_TOOLS).replace(/\s+$/, '')
   const providerBlocks = routes.flatMap(route => [
@@ -157,7 +161,11 @@ export async function configureKimi(context: ModelProxyWriterContext): Promise<S
     }
   }
   try {
-    const merged = mergeKimiConfigText(current.text ?? '', context.routes)
+    const merged = mergeKimiConfigText(
+      current.text ?? '',
+      context.routes,
+      `${context.defaultRoute.providerKey}/${context.defaultModel}`,
+    )
     await writeConfigText(path, merged.text)
     return {
       status: current.exists ? 'merged' : 'configured',

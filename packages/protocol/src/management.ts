@@ -1633,6 +1633,8 @@ export interface RebindModelProxyCapabilityRequest {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  /** Optional explicit path prefix allowlist for the rebound upstream. */
+  readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
   readonly apiProtocols?: readonly ModelProxyApiProtocol[]
   readonly authMode?: ModelProxyAuthMode

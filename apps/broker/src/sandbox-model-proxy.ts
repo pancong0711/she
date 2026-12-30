@@ -333,6 +333,24 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       throw new BrokerError('invalid_request', `modelProxy.defaultRouteId is not one of the configured routes: ${modelProxy.defaultRouteId}`)
     }
   }
+  if (modelProxy.defaultModelId !== undefined) {
+    if (typeof modelProxy.defaultModelId !== 'string'
+      || modelProxy.defaultModelId.trim() === ''
+      || modelProxy.defaultModelId.length > 200
+      || /[\u0000-\u001f]/.test(modelProxy.defaultModelId)) {
+      throw new BrokerError('invalid_request', 'modelProxy.defaultModelId is invalid')
+    }
+    const selectedRoute = modelProxy.routes === undefined
+      ? undefined
+      : modelProxy.routes.find(route => route.id === (modelProxy.defaultRouteId ?? modelProxy.routes![0]!.id))
+    const selectedModels = selectedRoute?.allowedModels ?? (modelProxy.routes === undefined ? modelProxy.allowedModels : undefined)
+    if (selectedModels !== undefined && selectedModels.length > 0 && !selectedModels.includes(modelProxy.defaultModelId)) {
+      throw new BrokerError(
+        'invalid_request',
+        `modelProxy.defaultModelId is not allowed by the selected route: ${modelProxy.defaultModelId}`,
+      )
+    }
+  }
   if (!isCredentialProxyMode(spec.networkMode)) {
     throw new BrokerError('invalid_request', 'modelProxy provisioning requires networkMode=model-proxy or egress-proxy')
   }

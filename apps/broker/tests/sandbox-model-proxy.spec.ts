@@ -226,6 +226,45 @@ describe('model-proxy upstream header validation', () => {
     })
   })
 
+  it('validates defaultRouteId/defaultModelId against the selected route allowlist', () => {
+    const baseSpec = {
+      name: 'sbx-defaults',
+      role: 'worker' as const,
+      agentId: 'dsh-acp',
+      image: 'she-dsh-acp-worker:test',
+      networkMode: 'model-proxy' as const,
+      allowedCallers: ['main'],
+    }
+    const modelProxy = {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      defaultRouteId: 'deepseek-main',
+      defaultModelId: 'deepseek-chat',
+      routes: [
+        {
+          id: 'openai-main',
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          allowedModels: ['gpt-a'],
+        },
+        {
+          id: 'deepseek-main',
+          provider: 'deepseek',
+          credentialId: 'deepseek-main',
+          upstreamBaseUrl: 'https://api.deepseek.com/v1',
+          allowedModels: ['deepseek-chat'],
+        },
+      ],
+    }
+    expect(() => assertModelProxySpec({ ...baseSpec, modelProxy })).not.toThrow()
+    expect(() => assertModelProxySpec({
+      ...baseSpec,
+      modelProxy: { ...modelProxy, defaultModelId: 'not-in-selected-route' },
+    })).toThrow('defaultModelId is not allowed by the selected route')
+  })
+
   it('accepts OpenCode Go routes with the session header', () => {
     expect(() => assertModelProxySpec({
       name: 'sbx-test',

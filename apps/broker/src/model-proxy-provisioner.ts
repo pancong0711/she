@@ -13,6 +13,7 @@ export interface ModelProxyCapabilityRebindInput {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
   readonly apiProtocols?: SandboxModelProxySpec['apiProtocols']
   readonly authMode?: SandboxModelProxySpec['authMode']
@@ -80,6 +81,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       provider: input.provider,
       credentialId: input.credentialId,
       upstreamBaseUrl: input.upstreamBaseUrl,
+      ...(input.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: input.allowedPathPrefixes }),
       ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
       ...(input.apiProtocols === undefined ? {} : { apiProtocols: input.apiProtocols }),
       ...(input.authMode === undefined ? {} : { authMode: input.authMode }),
@@ -124,6 +126,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       provider: input.provider,
       credentialId: input.credentialId,
       upstreamBaseUrl: input.upstreamBaseUrl,
+      ...(input.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: input.allowedPathPrefixes }),
       ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
       ...(input.apiProtocols === undefined ? {} : { apiProtocols: input.apiProtocols }),
       ...(input.authMode === undefined ? {} : { authMode: input.authMode }),

@@ -605,8 +605,77 @@ describe('agent model proxy config writers', () => {
       { id: 'gpt-5.1', name: 'GPT 5.1', reasoningEfforts: { low: 'low', high: 'high' } },
       { id: 'gpt-5.1-mini', name: 'gpt-5.1-mini' },
     ])
+    expect(llm.config.providers['she-proxy-openai-main'].displayName).toBe('SHE model proxy · openai-main')
+    expect(llm.config.providers['she-proxy-deepseek-main'].displayName).toBe('SHE model proxy · deepseek-main')
     expect(parsed.find(entry => entry.id === 'agent-default-model')).toMatchObject({
       config: { provider: 'she-proxy-openai-main', model: 'gpt-5.1' },
+    })
+  })
+
+  it('filters unsupported dsh reasoning efforts and omits empty/off-only maps', async () => {
+    const root = await home()
+    await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://unused/v1',
+      routes: [{
+        id: 'primary',
+        provider: 'openai',
+        endpoint: 'http://she-proxy:8080/v1',
+        allowedModels: ['mixed', 'off-only', 'unknown-only', 'off-plus-high'],
+        models: [
+          { id: 'mixed', efforts: ['low', 'default', 'high', 'none'] },
+          { id: 'off-only', efforts: ['off'] },
+          { id: 'unknown-only', efforts: ['default', 'none'] },
+          { id: 'off-plus-high', efforts: ['off', 'high'] },
+        ],
+      }],
+    })
+    const parsed = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml'), 'utf8')) as any[]
+    const models = parsed.find(entry => entry.id === 'llm-pi-ai').config.providers['she-proxy'].models
+    expect(models).toEqual([
+      { id: 'mixed', name: 'mixed', reasoningEfforts: { low: 'low', high: 'high' } },
+      { id: 'off-only', name: 'off-only' },
+      { id: 'unknown-only', name: 'unknown-only' },
+      { id: 'off-plus-high', name: 'off-plus-high', reasoningEfforts: { off: 'off', high: 'high' } },
+    ])
+  })
+
+  it('honors defaultRouteId/defaultModelId for dsh and falls back to the first route/model', async () => {
+    const root = await home()
+    await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://unused/v1',
+      defaultRouteId: 'deepseek-main',
+      defaultModelId: 'deepseek-reasoner',
+      routes: [
+        { id: 'openai-main', provider: 'openai', endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.1'] },
+        { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://she-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat', 'deepseek-reasoner'] },
+      ],
+    })
+    const parsed = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml'), 'utf8')) as any[]
+    expect(parsed.find(entry => entry.id === 'agent-default-model')?.config).toEqual({
+      provider: 'she-proxy-deepseek-main', model: 'deepseek-reasoner',
+    })
+    expect(parsed.find(entry => entry.id === 'acp')?.config).toEqual({
+      provider: 'she-proxy-deepseek-main', model: 'deepseek-reasoner',
+    })
+
+    await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://unused/v1',
+      defaultRouteId: 'missing-route',
+      defaultModelId: 'missing-model',
+      routes: [
+        { id: 'openai-main', provider: 'openai', endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.1'] },
+        { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://she-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat'] },
+      ],
+    })
+    const fallback = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml'), 'utf8')) as any[]
+    expect(fallback.find(entry => entry.id === 'agent-default-model')?.config).toEqual({
+      provider: 'she-proxy-openai-main', model: 'gpt-5.1',
     })
   })
 
@@ -628,6 +697,27 @@ describe('agent model proxy config writers', () => {
     expect(parsed.providers['she-proxy-deepseek-main'].models).toHaveProperty('deepseek-chat')
   })
 
+
+  it('honors defaultRouteId/defaultModelId for OpenCode, Kimi and MCode multi-route writers', async () => {
+    const root = await home()
+    const routes = [
+      { id: 'openai-main', provider: 'openai', endpoint: 'http://proxy/openai/v1', allowedModels: ['gpt-5.1'] },
+      { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://proxy/deepseek/v1', allowedModels: ['deepseek-chat', 'deepseek-reasoner'] },
+    ]
+    const defaults = { defaultRouteId: 'deepseek-main', defaultModelId: 'deepseek-reasoner' }
+
+    await configureAgentForModelProxy({ homeRoot: root, agentKind: 'opencode', endpoint: 'http://unused/v1', routes, ...defaults })
+    const opencode = JSON.parse(stripJsoncForTest(await readFile(join(root, '.config', 'opencode', 'opencode.jsonc'), 'utf8'))) as any
+    expect(opencode.model).toBe('she-proxy-deepseek-main/deepseek-reasoner')
+
+    await configureAgentForModelProxy({ homeRoot: root, agentKind: 'kimi', endpoint: 'http://unused/v1', routes, ...defaults })
+    const kimi = await readFile(join(root, '.kimi-code', 'config.toml'), 'utf8')
+    expect(kimi).toContain('default_model = "she-proxy-deepseek-main/deepseek-reasoner"')
+
+    await configureAgentForModelProxy({ homeRoot: root, agentKind: 'mcode', endpoint: 'http://unused/v1', routes, ...defaults })
+    const mcode = parseYaml(await readFile(join(root, '.minimax', 'config.yaml'), 'utf8')) as any
+    expect(mcode.defaultModel).toBe('custom_provider:she-model-proxy-deepseek-main/deepseek-reasoner')
+  })
 
   it('writes all Kimi model-proxy routes without silently dropping later routes', async () => {
     const root = await home()

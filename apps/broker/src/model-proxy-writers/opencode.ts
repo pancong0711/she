@@ -248,7 +248,7 @@ interface OpenCodeMergedText {
   readonly existingModel?: string
 }
 
-function mergeOpenCodeJsonc(source: string, routes: readonly ResolvedAgentModelRoute[]): OpenCodeMergedText {
+function mergeOpenCodeJsonc(source: string, routes: readonly ResolvedAgentModelRoute[], managedModel: string): OpenCodeMergedText {
   let text = source
   let root = parseJsoncObject(text)
   let providersProperty = singleProperty(root, 'providers')
@@ -280,8 +280,6 @@ function mergeOpenCodeJsonc(source: string, routes: readonly ResolvedAgentModelR
   root = parseJsoncObject(text)
   const modelProperty = singleProperty(root, 'model')
   const existingModel = typeof modelProperty?.value.value === 'string' ? modelProperty.value.value : undefined
-  const first = routes[0]!
-  const managedModel = `${first.providerKey}/${first.models[0]!}`
   if (modelProperty === undefined) {
     text = insertObjectProperty(text, root, 'model', managedModel)
   } else if (existingModel !== undefined && (existingModel.startsWith('she-proxy/') || existingModel.startsWith('she-proxy-'))) {
@@ -397,10 +395,11 @@ export async function configureOpenCode(context: ModelProxyWriterContext): Promi
       detail: `${error instanceof Error ? error.message : String(error)}; existing config was not modified`,
     }
   }
+  const managedModel = `${context.defaultRoute.providerKey}/${context.defaultModel}`
   if (current.exists) {
     let merged: OpenCodeMergedText
     try {
-      merged = mergeOpenCodeJsonc(current.text ?? '', context.routes)
+      merged = mergeOpenCodeJsonc(current.text ?? '', context.routes, managedModel)
     } catch (error) {
       return {
         status: 'preserved', agentKind: 'opencode', path,
@@ -416,10 +415,9 @@ export async function configureOpenCode(context: ModelProxyWriterContext): Promi
     }
   }
   const routes = context.routes
-  const first = routes[0]!
   await writeConfigText(path, `${JSON.stringify({
     $schema: 'https://opencode.ai/config.json',
-    model: `${first.providerKey}/${first.models[0]!}`,
+    model: managedModel,
     providers: Object.fromEntries(routes.map(route => [
       route.providerKey,
       openCodeProvider(route.endpoint, route.models),

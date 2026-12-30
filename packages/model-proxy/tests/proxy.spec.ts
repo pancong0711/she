@@ -734,6 +734,36 @@ describe('HostModelProxy', () => {
     expect(reopened.list()).toMatchObject([{ requestCount: 1, credentialId: 'openrouter-team' }])
   })
 
+  it('derives or preserves allowedPathPrefixes when rebinding an upstream Base URL', () => {
+    const manager = new ModelProxyCapabilityManager()
+    const issued = manager.issue({
+      sandboxName: 'sbx-prefix-rebind', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+    })
+    expect(issued.capability.allowedPathPrefixes).toEqual(['/v1/'])
+
+    // Same upstream path: keep the existing allowlist even when the credential changes.
+    const samePath = manager.rebind(issued.capability.id, {
+      provider: 'openrouter', credentialId: 'openrouter-team', upstreamBaseUrl: 'https://api.openai.com/v1',
+    })
+    expect(samePath.allowedPathPrefixes).toEqual(['/v1/'])
+
+    // New Base URL path: re-derive the default allowlist instead of keeping /v1/.
+    const changedPath = manager.rebind(issued.capability.id, {
+      provider: 'aliyun', credentialId: 'aliyun-main',
+      upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    })
+    expect(changedPath.allowedPathPrefixes).toEqual(['/compatible-mode/v1/'])
+
+    // An explicit allowlist wins, including when the upstream path is unchanged.
+    const explicit = manager.rebind(issued.capability.id, {
+      provider: 'aliyun', credentialId: 'aliyun-main',
+      upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      allowedPathPrefixes: ['/compatible-mode/v1/', '/compatible-mode/v1/models'],
+    })
+    expect(explicit.allowedPathPrefixes).toEqual(['/compatible-mode/v1/', '/compatible-mode/v1/models'])
+  })
+
   it('enforces per-capability request and body quotas and emits metadata-only audit events', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

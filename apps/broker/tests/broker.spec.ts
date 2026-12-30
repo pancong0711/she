@@ -1432,6 +1432,7 @@ describe('sandbox broker service', () => {
     expect(result).toMatchObject({
       status: 'applied',
       recreated: ['main-container'],
+      sessionsInvalidated: true,
       proxy: {
         modeBefore: 'model-proxy',
         modeAfter: 'model-proxy',
@@ -1490,6 +1491,152 @@ describe('sandbox broker service', () => {
     const audit = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
     expect(audit).toContain('sandbox.model_proxy_config_updated')
     expect(audit).toContain('sandbox.settings_applied')
+  })
+
+  it('invalidates sessions for provider/model-set changes but not quota-only model-proxy updates', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    const proxySpec = {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+      allowedModels: ['gpt-test'],
+    }
+    await service.create(sandboxSpec('sbx-proxy-session-invalidation', {
+      networkMode: 'model-proxy',
+      modelProxy: proxySpec,
+    }))
+
+    const quotaOnly = await service.applySettings('sbx-proxy-session-invalidation', {
+      settings: { modelProxy: { ...proxySpec, maxRequests: 42 } },
+    })
+    expect(quotaOnly.appliedChanges).toContain('modelProxy')
+    expect(quotaOnly.sessionsInvalidated).toBe(false)
+
+    const modelSetChange = await service.applySettings('sbx-proxy-session-invalidation', {
+      settings: { modelProxy: { ...proxySpec, maxRequests: 42, allowedModels: ['gpt-test', 'gpt-next'] } },
+    })
+    expect(modelSetChange.appliedChanges).toContain('modelProxy')
+    expect(modelSetChange.sessionsInvalidated).toBe(true)
+  })
+
+  it('invalidates sessions when a single model-proxy route becomes multiple routes', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-proxy-route-add', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const result = await service.applySettings('sbx-proxy-route-add', {
+      settings: {
+        modelProxy: {
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com',
+          routes: [
+            {
+              id: 'openai-main',
+              provider: 'openai',
+              credentialId: 'openai-main',
+              upstreamBaseUrl: 'https://api.openai.com',
+              allowedModels: ['gpt-test'],
+            },
+            {
+              id: 'deepseek-main',
+              provider: 'deepseek',
+              credentialId: 'deepseek-main',
+              upstreamBaseUrl: 'https://api.deepseek.com',
+              allowedModels: ['deepseek-chat'],
+            },
+          ],
+        },
+      },
+    })
+    expect(result.appliedChanges).toContain('modelProxy')
+    expect(result.sessionsInvalidated).toBe(true)
+  })
+
+  it('restarts a running dsh sandbox when Model Access changes its managed provider config', async () => {
+    const { dir, docker, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-dsh-assign-restart', {
+      agentId: 'dsh-acp',
+      networkMode: 'model-proxy',
+      agentRuntime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health' },
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    docker.calls.length = 0
+
+    await service.assignModelProxyCredential('sbx-dsh-assign-restart', {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      allowedModels: ['gpt-test', 'gpt-next'],
+    })
+    expect(docker.calls).toContain('restart:she-sbx-dsh-assign-restart')
+    const dshPatch = await readFile(
+      join(dir, 'sandboxes', 'sbx-dsh-assign-restart', 'home', '.dsh', 'profiles', 'acp', 'cordis.patch.yml'),
+      'utf8',
+    )
+    expect(dshPatch).toContain('gpt-next')
+
+    docker.calls.length = 0
+    await service.assignModelProxyCredential('sbx-dsh-assign-restart', {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      maxRequests: 17,
+    })
+    expect(docker.calls).not.toContain('restart:she-sbx-dsh-assign-restart')
+  })
+
+  it('drops a stale dsh defaultModelId during Model Access route reassignment', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await listenModelProxySocket(socketPath)
+    await service.create(sandboxSpec('sbx-dsh-stale-default', {
+      agentId: 'dsh-acp',
+      networkMode: 'model-proxy',
+      agentRuntime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health' },
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        defaultRouteId: 'main',
+        defaultModelId: 'gpt-a',
+        routes: [{
+          id: 'main',
+          provider: 'openai',
+          credentialId: 'openai-main',
+          upstreamBaseUrl: 'https://api.openai.com/v1',
+          allowedModels: ['gpt-a', 'gpt-b'],
+        }],
+      },
+    }))
+    await service.assignModelProxyCredential('sbx-dsh-stale-default', {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      allowedModels: ['gpt-b'],
+    })
+    const updated = service.registryView.sandboxes.find(item => item.name === 'sbx-dsh-stale-default')
+    expect(updated?.spec.modelProxy?.defaultModelId).toBeUndefined()
+    expect(updated?.spec.modelProxy?.routes?.[0]?.allowedModels).toEqual(['gpt-b'])
+    const dshPatch = await readFile(
+      join(dir, 'sandboxes', 'sbx-dsh-stale-default', 'home', '.dsh', 'profiles', 'acp', 'cordis.patch.yml'),
+      'utf8',
+    )
+    expect(dshPatch).toContain('model: gpt-b')
   })
 
   it('reconciles model-proxy sidecar image drift during apply-settings', async () => {

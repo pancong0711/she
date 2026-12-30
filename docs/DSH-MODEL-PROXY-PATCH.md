@@ -27,6 +27,16 @@ plugin `id` replaces the earlier entry's complete config, so SHE cannot safely
 emit a second independent `llm-pi-ai` layer: doing so would erase the user's
 other providers.
 
+A single sandbox can bind 1–16 Provider Routes. The writer keeps the
+provider-key convention used by the control plane and ACP model catalog:
+
+- exactly one managed route: `she-proxy`;
+- multiple managed routes: `she-proxy-<routeId>` for each route.
+
+`standard` and `minimal` dsh sessions share the same `acp` profile patch; the
+minimal overlay only changes the tool surface and does not touch `llm-pi-ai`,
+`agent-default-model` or the ACP defaults.
+
 ## 2. Managed merge
 
 When a model-proxy sandbox is created with `agentKind: dsh`,
@@ -65,8 +75,17 @@ Guarantees:
 - existing `llm-pi-ai` providers and arbitrary plugin entries are preserved;
 - YAML comments attached to existing nodes are preserved by the YAML document
   edit;
-- an existing user `agent-default-model` entry is never replaced;
-- an existing `she-proxy` default model is updated when `allowedModels` changes;
+- a user-owned (non-`she-proxy*`) `agent-default-model` or ACP default is
+  preserved;
+- a managed default model is updated when `allowedModels` or
+  `defaultRouteId`/`defaultModelId` changes;
+- `defaultRouteId` selects the initial route (falling back to the first route);
+  `defaultModelId` must belong to that route (falling back to its first model);
+- each multi-route provider gets a unique `displayName` (`SHE model proxy ·
+  <routeId>`) so native pickers can distinguish same-named models across keys;
+- reasoning efforts are filtered to the dsh 0.3.0 set
+  (`off/minimal/low/medium/high/xhigh/max`); unknown-only or `off`-only lists
+  omit `reasoningEfforts` so dsh does not mark the model invalid;
 - repeated calls are idempotent and do not duplicate entries;
 - malformed YAML, duplicate managed plugin ids or unexpected node types are
   left untouched and reported as `preserved`;
@@ -89,9 +108,56 @@ Authorization header on the host side.
 
 The legacy dsh headless command adapter still does not support SHE model
 discovery or per-agent model override. The dsh ACP sidecar can discover models
-through ACP. The managed profiles select the first allowed model as the dsh
-default; changing the model list on a new sandbox/reconfiguration updates that
-default.
+through ACP. Managed profiles use `defaultRouteId`/`defaultModelId` when valid
+and otherwise fall back to the first route and its first allowed model.
+
+Example multi-route providers (both models stay selectable in the same ACP
+session):
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      she-proxy-aliyun:
+        displayName: SHE model proxy · aliyun
+        apiKeyEnv: SHE_MODEL_PROXY_API_KEY
+        api: openai-completions
+        baseURL: http://she-sbx-model-proxy:8080/__she/routes/aliyun/compatible-mode/v1
+        models:
+          - id: minimax/minimax-m4
+            name: minimax/minimax-m4
+      she-proxy-opencode-go:
+        displayName: SHE model proxy · opencode-go
+        apiKeyEnv: SHE_MODEL_PROXY_API_KEY
+        api: openai-completions
+        baseURL: http://she-sbx-model-proxy:8080/__she/routes/opencode-go/inference/go/openai/v1
+        models:
+          - id: deepseek-v4.1-flash
+            name: deepseek-v4.1-flash
+- id: agent-default-model
+  config:
+    provider: she-proxy-opencode-go
+    model: deepseek-v4.1-flash
+- id: acp
+  config:
+    provider: she-proxy-opencode-go
+    model: deepseek-v4.1-flash
+```
+
+## 3.1 Route changes, restarts and session invalidation
+
+dsh loads `cordis.patch.yml` at process startup and does not hot-reload it.
+
+- `apply-settings` recreates the main container. When the managed provider-key
+  set or model set changes (for example one route → two routes flips
+  `she-proxy` to `she-proxy-<routeId>`), the broker returns
+  `sessionsInvalidated: true`; the control plane clears persisted
+  `externalSessionId` values and the next task creates a fresh dsh session.
+  Quota-only changes do not invalidate sessions.
+- `assignModelProxyCredential` (Model Access) rewrites the dsh config without
+  recreating the container. For a running dsh sandbox, the broker now restarts
+  the main container automatically when the managed provider/model config
+  actually changed. Quota-only rebinds keep the running process untouched.
 
 ## 4. Runtime correction discovered by real smoke
 
@@ -118,6 +184,9 @@ model-proxy sidecar keeps its smaller `noexec` `/tmp`.
 ## 5. Verification
 
 ```sh
+pnpm typecheck
+pnpm exec vitest run apps/broker/tests/agent-model-proxy-config.spec.ts \
+  apps/broker/tests/broker.spec.ts
 pnpm build
 bash scripts/build-model-proxy-sidecar.sh
 SHE_E2E_AGENT_IDS=dsh \
@@ -129,9 +198,9 @@ SHE_E2E_DSH_IMAGE=she-agent-dsh:e2e-latest pnpm e2e:dsh-model-proxy
 The real-Docker smoke asserts:
 
 - dsh image version and recipe identity;
-- generated YAML contains only the managed provider/default model;
-- `dsh --profile headless --dump-config` composes `she-proxy` and the expected
-  model;
+- generated YAML contains only the managed provider(s)/default model;
+- `dsh --profile headless --dump-config` composes `she-proxy` (multi-route:
+  `she-proxy-<routeId>`) and the expected model;
 - `dsh --profile headless "<prompt>"` exits 0 and prints the fake upstream
   response;
 - the upstream receives the host provider key from the sidecar;
