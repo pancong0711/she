@@ -1,3 +1,29 @@
+## 0.8.88-dev.1 (2026-12-31)
+
+**宿主侧 dws-cli 一键安装与 Sandbox Agent 镜像入口精简**
+
+### Added
+
+- **companion 管理 dws CLI 安装**：新增 `dws-cli-install` job，在 PWA Gateway 一键安装/更新固定版本 `dingtalk-workspace-cli@1.0.74` 到 `<SHE_HOME>/tools/dws/<version>`（用户目录、无 sudo、不进入 sandbox）；安装后写 0600 `current.json`，dws 解析顺序更新为 `connector.command` → `SHE_DWS_BINARY` → companion 受管安装 → `PATH` → `~/.local/bin/dws`。
+- **安装安全与副作用控制**：`/api/dws/status` 返回 `targetVersion` / `installRoot` / `managed` / `needsUpdate`；安装时设置 `DWS_NO_SKILLS=1` 跳过上游 postinstall 修改其他 Agent Skills 目录，并在 npm 12 环境自动追加 `--allow-scripts=dingtalk-workspace-cli` 完成平台二进制解压；安装完成后重启正在运行的 companion-managed Connector。
+- **Sandbox Agent 镜像选择精简**：Sandboxes 创建页与 Sandbox 工具面板只直接展示 `opencode`、`dsh-minimal`（`dsh-acp-minimal`）、`dsh-standard`（`dsh-acp`）、`codex`（`codex-acp`）四个常用 Agent 镜像；其余已审核 recipe 收进固定高度、可滚轮滚动的“更多 Agent 镜像”下拉菜单，避免直接铺开全部运行时。
+
+### Changed
+
+- **明确 DWS 与 Codex sandbox 边界**：dws CLI、Stream、机器人凭据和 `dws-she-bridge` 全部运行在宿主侧；sandbox 侧直接使用普通 `codex-acp`，不新增 `dws-codex` 专用镜像或 launcher，避免无功能收益的镜像重复构建与维护。
+
+### Tests
+
+- 扩展 `dws-connector` / `dws-connector-server` 测试：受管 dws 安装解析优先级、固定版本与 `current.json` 0600、`DWS_NO_SKILLS=1`、npm `--allow-scripts`、job 事件与 `/api/dws/status` 状态。
+- 新增 PWA `agent-recipe-picker` 测试与 layout guard：验证四个直接展示项、其余 recipe 进入可滚轮下拉菜单。
+
+### Compatibility & limits
+
+- 无数据库迁移；新增 companion job `dws-cli-install`，`/api/dws/status` 与 PWA `DwsCliStatus` 仅增加可选字段，向后兼容。
+- dws CLI 安装固定为 `dingtalk-workspace-cli@1.0.74`；完全离线或自管版本仍可通过 `connector.command` / `SHE_DWS_BINARY` 覆盖。
+- 真实钉钉机器人凭据 + 真实 dws Stream + 真实 Codex sandbox 的端到端联调仍未执行；本版本验证覆盖单元/集成、真实 dws CLI 安装与 release 门禁。
+- 当前 dev 版本：Companion `0.8.88-dev.1` / Core `0.4.85-dev.1`。
+
 ## 0.8.87-dev.1 (2026-12-31)
 
 **SHE × dws-cli 钉钉通道接入 Codex sandbox：custom 桥接、会话/压缩与 companion 纳管**
