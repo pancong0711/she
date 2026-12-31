@@ -23,7 +23,6 @@ import {
   artifactDownloadUrl,
   cancelTaskRequest,
   clearSessionHistory,
-  createManagedWorkspace,
   createTopic,
   loadAgentDiagnostics,
   loadAgentRegistry,
@@ -88,10 +87,6 @@ const topicOptions = computed(() => {
 })
 const workspaceLoading = ref(true)
 const workspaceError = ref('')
-const workspaceCreateOpen = ref(false)
-const workspaceCreateName = ref('')
-const workspaceCreateBusy = ref(false)
-const workspaceCreateError = ref('')
 const sessions = ref<readonly AgentSessionView[]>([])
 const selectedSessionId = ref('')
 const sessionMode = ref<'new' | 'reuse' | 'resume'>('new')
@@ -143,7 +138,7 @@ let lastAppliedPrompt = ''
 const selectedAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedAgentId.value))
 const selectedSession = computed(() => sessions.value.find(session => session.id === selectedSessionId.value))
 const selectedWorkspace = computed(() => workspaces.value.find(workspace => workspace.id === activeWorkspaceId.value))
-const activeWorkspaceName = computed(() => selectedWorkspace.value?.name ?? '未选择 Workspace')
+const activeWorkspaceName = computed(() => selectedWorkspace.value?.name ?? '未选择项目')
 const configuredModel = computed(() => selectedAgent.value?.model)
 const failureGuidance = computed(() => taskFailureGuidance(selectedAgent.value))
 const canOverrideAgentPreset = computed(() => {
@@ -366,12 +361,12 @@ async function loadTranscript(sessionId: string): Promise<void> {
 
 async function clearCurrentSessionHistory(): Promise<void> {
   if (selectedSessionId.value === '') return
-  if (!window.confirm('清空当前 session 的 Chat 历史？Task、Event、Artifact 和审计记录不会删除，History 页面仍可查看。')) return
+  if (!window.confirm('清空当前会话的聊天历史？Task、Event、Artifact 和审计记录不会删除，History 页面仍可查看。')) return
   try {
     await clearSessionHistory(selectedSessionId.value)
     await loadTranscript(selectedSessionId.value)
     await loadSessions(false)
-    append('system', '当前 session 的 Chat 历史已清空；底层 Task/Event 历史仍保留。')
+    append('system', '当前会话的聊天历史已清空；底层 Task/Event 历史仍保留。')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -458,7 +453,7 @@ async function createTopicInline(): Promise<void> {
   if (topicCreateBusy.value) return
   const title = topicCreateTitle.value.trim()
   if (title === '') {
-    topicCreateError.value = 'Topic 标题不能为空。'
+    topicCreateError.value = '标签名称不能为空。'
     return
   }
   topicCreateBusy.value = true
@@ -475,34 +470,6 @@ async function createTopicInline(): Promise<void> {
     topicCreateError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     topicCreateBusy.value = false
-  }
-}
-
-async function createWorkspaceAction(): Promise<void> {
-  const name = workspaceCreateName.value.trim()
-  if (name === '' || workspaceCreateBusy.value) return
-  workspaceCreateBusy.value = true
-  workspaceCreateError.value = ''
-  try {
-    const created = await createManagedWorkspace({ name })
-    workspaces.value = [...workspaces.value, created]
-    activeWorkspaceId.value = created.id
-    tagTopicId.value = ''
-    workspaceCreateName.value = ''
-    workspaceCreateOpen.value = false
-    emit('workspaceChanged', created.id)
-    emit('topicChanged', '')
-    autoSelectSession = true
-    selectedSessionId.value = ''
-    sessionMode.value = 'new'
-    messages.value = []; resetStreamState()
-    artifacts.value = []
-    taskId.value = null
-    await loadSessions()
-  } catch (cause) {
-    workspaceCreateError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    workspaceCreateBusy.value = false
   }
 }
 
@@ -905,11 +872,11 @@ async function submit(): Promise<void> {
   artifacts.value = []
   try {
     if (activeWorkspaceId.value === '' && tagTopicId.value === '') {
-      throw new Error('请先选择或新建 Workspace；Topic 只作可选标签，不能替代 Workspace。')
+      throw new Error('请先选择项目/分组；标签只作可选归类，不能替代项目。')
     }
     if (selectedAgentId.value === '') throw new Error('请先选择一个可用 Agent。')
     if (selectedSessionId.value !== '' && selectedSession.value !== undefined && selectedSession.value.agentId !== selectedAgentId.value) {
-      throw new Error('所选 AgentSession 属于另一个 Agent。请重新选择 session 或新建 session。')
+      throw new Error('所选会话属于另一个 Agent。请重新选择或新建会话。')
     }
     const perSessionPreset = selectedSessionId.value === '' && canOverrideAgentPreset.value
       ? sessionAgentPreset.value
@@ -940,7 +907,7 @@ async function submit(): Promise<void> {
     }
     append(
       'system',
-      `任务已入队：${result.task.taskId} · workspace: ${result.task.workspaceId || activeWorkspaceId.value || '-'} · tag: ${tagTopicId.value || '无'} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
+      `任务已入队：${result.task.taskId} · 项目: ${result.task.workspaceId || activeWorkspaceId.value || '-'} · 标签: ${tagTopicId.value || '无'} · 会话: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
       { taskId: result.task.taskId },
     )
   } catch (cause) {
@@ -1040,9 +1007,9 @@ onBeforeUnmount(() => {
         <div>
           <h2>{{ activeWorkspaceName }}</h2>
           <p class="muted">
-            workspace: <code>{{ activeWorkspaceId || '未选择' }}</code>
-            · Topic 标签: <code>{{ tagTopicId || '无' }}</code>
-            · sessions: {{ sessions.length }}
+            项目: <code>{{ activeWorkspaceId || '未选择' }}</code>
+            · 标签: <code>{{ tagTopicId || '无' }}</code>
+            · 会话: {{ sessions.length }}
             · worker: {{ health?.worker?.state ?? 'unknown' }}
           </p>
         </div>
@@ -1052,16 +1019,20 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="chat-target chat-scope">
+        <div class="chat-scope-head">
+          <strong>项目 / 分组</strong>
+          <span class="muted small-note">一个项目下可按需选择标签。</span>
+        </div>
         <div class="chat-scope-grid">
-          <label>Workspace（硬范围）
+          <label>项目
             <select v-model="activeWorkspaceId" :disabled="workspaceLoading" @change="changeWorkspace">
-              <option value="">未选择 Workspace</option>
+              <option value="">未选择项目</option>
               <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
                 {{ workspace.name }} · {{ workspace.id }}{{ workspace.status === 'archived' ? ' · archived' : '' }}
               </option>
             </select>
           </label>
-          <label>Topic 标签（可选归类）
+          <label>标签（可选）
             <span class="topic-picker-row">
               <select v-model="tagTopicId" :disabled="workspaceLoading" @change="changeTag">
                 <option value="">无标签（不归类）</option>
@@ -1070,62 +1041,46 @@ onBeforeUnmount(() => {
                 </option>
               </select>
               <button type="button" class="secondary" :disabled="workspaceLoading" @click="topicCreateOpen = !topicCreateOpen">
-                {{ topicCreateOpen ? '收起' : '＋ 新建' }}
+                {{ topicCreateOpen ? '收起' : '＋ 新建标签' }}
               </button>
             </span>
           </label>
           <div class="chat-scope-actions">
-            <button class="secondary" :disabled="workspaceCreateBusy" @click="workspaceCreateOpen = !workspaceCreateOpen">
-              {{ workspaceCreateOpen ? '收起新建' : '＋ 新建 Workspace' }}
-            </button>
             <button class="secondary" :disabled="workspaceLoading" @click="loadWorkspaceReferences().then(() => loadSessions(false))">
-              {{ workspaceLoading ? '刷新中…' : '刷新 Workspace' }}
+              {{ workspaceLoading ? '刷新中…' : '刷新项目' }}
             </button>
           </div>
         </div>
         <div v-if="topics.length > 4" class="chat-topic-filter">
-          <input v-model="topicFilter" placeholder="筛选 Topic（标题 / ID / tags）" aria-label="筛选 Topic" />
-          <span class="muted small-note">显示 {{ topicOptions.length }} / {{ topics.length }} 个 Topic</span>
+          <input v-model="topicFilter" placeholder="筛选标签（标题 / ID / 二级标签）" aria-label="筛选标签" />
+          <span class="muted small-note">显示 {{ topicOptions.length }} / {{ topics.length }} 个标签</span>
         </div>
         <div v-if="topicCreateOpen" class="chat-scope-create">
-          <label>新 Topic 标题
+          <label>新标签名称
             <input v-model="topicCreateTitle" maxlength="120" placeholder="例如：论文调研" @keyup.enter="createTopicInline" />
           </label>
           <button class="primary" :disabled="topicCreateBusy || topicCreateTitle.trim() === ''" @click="createTopicInline">
-            {{ topicCreateBusy ? '创建中…' : '创建并设为标签' }}
+            {{ topicCreateBusy ? '创建中…' : '创建并选中' }}
           </button>
           <button class="secondary" :disabled="topicCreateBusy" @click="topicCreateOpen = false">取消</button>
         </div>
         <p v-if="topicCreateError" class="error-text">{{ topicCreateError }}</p>
-        <div v-if="workspaceCreateOpen" class="chat-scope-create">
-          <label>新 Workspace 名称
-            <input v-model="workspaceCreateName" maxlength="120" placeholder="例如：my-web-project" @keyup.enter="createWorkspaceAction" />
-          </label>
-          <button class="primary" :disabled="workspaceCreateBusy || workspaceCreateName.trim() === ''" @click="createWorkspaceAction">
-            {{ workspaceCreateBusy ? '创建中…' : '创建并选择' }}
-          </button>
-          <button class="secondary" :disabled="workspaceCreateBusy" @click="workspaceCreateOpen = false">取消</button>
-        </div>
         <p v-if="workspaceError" class="error-text">{{ workspaceError }}</p>
-        <p v-if="workspaceCreateError" class="error-text">{{ workspaceCreateError }}</p>
-        <p class="muted small-note">
-          Workspace 决定项目与文件范围；Topic 仅作可选归类标签，不限制执行、队列、权限或文件可见性。
-          发送时只带 Workspace（和可选标签）；无标签时由迁移期隐藏占位承接。
-        </p>
+        <p class="muted small-note">标签仅用于归类和检索，不影响执行与文件。</p>
       </div>
 
       <div v-if="activeWorkspaceId || tagTopicId || sessions.length > 0" class="chat-session-strip">
         <div class="section-head compact">
           <div>
-            <strong>{{ activeWorkspaceId ? 'Workspace sessions' : 'Sessions' }}</strong>
-            <p class="muted small-note">同一 Workspace 下不同 session 独立并行；同一 session 内消息串行。Topic 标签不切分 session。</p>
+            <strong>{{ activeWorkspaceId ? '项目会话' : '会话' }}</strong>
+            <p class="muted small-note">同一项目下的会话独立并行；同一会话内消息串行。标签不切分会话。</p>
           </div>
           <div class="job-actions">
-            <button class="secondary" :disabled="sessionsLoading" @click="startNewSession">＋ 新建 session</button>
+            <button class="secondary" :disabled="sessionsLoading" @click="startNewSession">＋ 新建会话</button>
             <button class="secondary" :disabled="sessionsLoading" @click="loadSessions(false)">刷新</button>
           </div>
         </div>
-        <p v-if="sessions.length === 0" class="muted small-note">当前 Workspace 暂无 AgentSession。发送第一条消息会创建新 session。</p>
+        <p v-if="sessions.length === 0" class="muted small-note">当前项目暂无会话。发送第一条消息会创建新会话。</p>
         <div v-else class="chat-session-list">
           <button
             v-for="session in sessions"
@@ -1154,9 +1109,9 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </label>
-        <label>AgentSession
+        <label>Agent 会话
           <select v-model="selectedSessionId" @change="changeSession" :disabled="sessionsLoading || selectedAgentId === ''">
-            <option value="">新建 session（sessionMode=new）</option>
+            <option value="">新建会话（sessionMode=new）</option>
             <option v-for="session in sessions" :key="session.id" :value="session.id">
               {{ session.id }} · {{ session.state }}{{ session.agentPreset ? ` · ${session.agentPreset}` : '' }} · {{ session.externalSessionId ?? 'not started' }}
             </option>
@@ -1169,16 +1124,16 @@ onBeforeUnmount(() => {
             <option value="standard">standard · 完整工具面</option>
             <option value="minimal">minimal · 仅持久 shell</option>
           </select>
-          <small class="muted small-note">仅对这次新建的 Session 生效；创建后模式固定，已有 Session 按原模式恢复。</small>
+          <small class="muted small-note">仅对这次新建的会话生效；创建后模式固定，已有会话按原模式恢复。</small>
         </label>
         <div class="chat-target-meta">
           <span :class="['pill', selectedAgent?.health === 'healthy' ? 'succeeded' : selectedAgent?.health === 'unknown' ? 'unknown' : 'failed']">
             {{ selectedAgent?.health ?? 'no agent' }}
           </span>
           <span class="pill">{{ sessionMode }}</span>
-          <span v-if="activeWorkspaceId" class="pill">workspace <code>{{ activeWorkspaceId }}</code></span>
-          <span v-if="tagTopicId" class="pill">tag <code>{{ tagTopicId }}</code></span>
-          <span v-if="selectedSessionId" class="pill">session <code>{{ selectedSessionId }}</code></span>
+          <span v-if="activeWorkspaceId" class="pill">项目 <code>{{ activeWorkspaceId }}</code></span>
+          <span v-if="tagTopicId" class="pill">标签 <code>{{ tagTopicId }}</code></span>
+          <span v-if="selectedSessionId" class="pill">会话 <code>{{ selectedSessionId }}</code></span>
           <span class="pill">
             {{ configuredModel ? `${configuredModel.providerId}/${configuredModel.modelId}` : 'agent 默认模型' }}
             <template v-if="configuredModel?.variant || configuredModel?.effort"> · {{ configuredModel.variant ?? configuredModel.effort }}</template>
@@ -1192,9 +1147,7 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
         <p class="muted small-note">
-          推荐一个 sandbox 只运行一个 agent 实例，使不同 agent 的 workspace、凭据和资源互不干扰，再由 SHE 统一路由与协同。
-          AgentSession 归属 Workspace；选择现有 session 会复用/恢复同一个 agent 原生会话，新建 session 会创建新的 AgentSession。
-          Topic 标签只影响归类与检索。
+          推荐一个 sandbox 只运行一个 agent 实例。会话归属当前项目；选择现有会话会复用/恢复同一个原生会话，新建会话会创建新的 AgentSession。标签仅用于归类和检索。
         </p>
       </div>
 
@@ -1234,8 +1187,7 @@ onBeforeUnmount(() => {
       <p v-if="transcriptLoading" class="muted small-note">正在加载 session transcript…</p>
       <div ref="messagesEl" class="chat-messages" @scroll.passive="onMessagesScroll">
         <p v-if="messages.length === 0" class="muted">
-          先选择 Workspace、执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 workspace/task target，并按所选 sandbox agent 执行。
-          Topic 标签可选，只用于归类。
+          先选择项目、执行 Agent 和会话，再在下方输入任务。标签可选，只用于归类和检索。
         </p>
         <ChatMessageItem
           v-for="message in messages"
@@ -1276,6 +1228,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.chat-scope-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .chat-scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: end; }
 .chat-scope-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chat-scope-create { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: end; }

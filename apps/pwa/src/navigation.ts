@@ -41,7 +41,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { label: '工作台', tabs: [
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'chat', label: 'Chat' },
-    { id: 'topics', label: 'Topics' },
+    { id: 'topics', label: '标签' },
     { id: 'tasks', label: 'Tasks / History' },
     { id: 'schedules', label: 'Schedules' },
   ] },
@@ -56,7 +56,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { label: '运行面', tabs: [
     { id: 'agents', label: 'Agents' },
     { id: 'sandboxes', label: 'Sandboxes' },
-    { id: 'workspaces', label: 'Workspaces' },
+    { id: 'workspaces', label: '共享区与授权' },
   ] },
   { label: '接入', tabs: [
     { id: 'model-access', label: 'Model Access' },

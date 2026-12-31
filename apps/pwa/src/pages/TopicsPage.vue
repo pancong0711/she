@@ -151,7 +151,7 @@ async function createTopicAction(): Promise<void> {
     selected.value = created
     applyEditDraft(created)
     emit('openTopic', created.id)
-    mutationMessage.value = `已创建 Topic ${created.id}。`
+    mutationMessage.value = `已创建标签 ${created.id}。`
     createOpen.value = false
     createDraft.value = { title: '', description: '', defaultAgentId: 'opencode', tags: [] }
     createTagInput.value = ''
@@ -181,7 +181,7 @@ async function saveDetails(): Promise<void> {
     })
     applyEditDraft(selected.value)
     await refreshList()
-    mutationMessage.value = 'Topic 元数据已保存。'
+    mutationMessage.value = '标签元数据已保存。'
   } catch (cause) {
     editError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -211,7 +211,7 @@ function removeEditTag(tag: string): void {
 
 async function setStatus(status: 'active' | 'paused' | 'archived'): Promise<void> {
   if (selected.value === null) return
-  if (status === 'archived' && !window.confirm(`归档 Topic ${selected.value.id}？历史 task/artifact 不会被删除。`)) return
+  if (status === 'archived' && !window.confirm(`归档标签 ${selected.value.id}？历史 task/artifact 不会被删除。`)) return
   mutationMessage.value = ''
   try {
     selected.value = status === 'archived'
@@ -219,7 +219,7 @@ async function setStatus(status: 'active' | 'paused' | 'archived'): Promise<void
       : await updateTopic(selected.value.id, { status })
     applyEditDraft(selected.value)
     await refreshList()
-    mutationMessage.value = `Topic 状态已设为 ${status}。`
+    mutationMessage.value = `标签状态已设为 ${status}。`
   } catch (cause) {
     editError.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -330,13 +330,13 @@ async function clearSessionHistoryAction(session: AgentSessionView): Promise<voi
 
 async function clearTopicHistoryAction(): Promise<void> {
   if (selected.value === null || sessionBusy.value) return
-  if (!window.confirm(`清空 ${selected.value.title} 下所有 session 的 Chat 历史？Task/Event/Artifact 与审计记录不会删除。`)) return
+  if (!window.confirm(`清空标签“${selected.value.title}”下所有会话的聊天历史？Task/Event/Artifact 与审计记录不会删除。`)) return
   sessionBusy.value = true
   sessionError.value = ''
   try {
     await clearTopicHistory(selected.value.id)
     await openTopic(selected.value.id)
-    mutationMessage.value = '已清空本 Topic 的 Chat 历史；底层历史仍保留在 History。'
+    mutationMessage.value = '已清空该标签下的聊天历史；底层历史仍保留在 History。'
   } catch (cause) {
     sessionError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -366,30 +366,30 @@ watch(() => props.initialTopicId, topicId => {
 <template>
   <section class="card">
     <div v-if="!online" class="offline-card compact">
-      <h2>Topics 需要控制面</h2>
+      <h2>标签需要控制面</h2>
       <p class="muted">{{ error || '先连接 companion 并启动 control plane。' }}</p>
       <button class="primary" @click="$emit('openSetup')">打开 Install &amp; Doctor</button>
     </div>
     <template v-else>
       <div class="section-head">
         <div>
-          <h2>Topics / 归类标签</h2>
-          <p class="muted">Topic 是可选归类标签；Workspace 才是项目/文件范围。这里可创建/编辑 Topic、管理 <code>Topic.tags</code>、绑定 conversation、创建/恢复/关闭 AgentSession，并查看 tasks。</p>
+          <h2>标签</h2>
+          <p class="muted">标签仅用于归类和检索，不影响执行与文件。可在这里创建/编辑标签、维护二级标签（<code>Topic.tags</code>）并查看相关任务。</p>
         </div>
         <div class="job-actions">
-          <button class="primary" @click="createOpen = !createOpen">{{ createOpen ? '收起新建表单' : '新建 Topic' }}</button>
-          <button class="secondary" :disabled="loading" @click="refreshList">刷新 Topics</button>
+          <button class="primary" @click="createOpen = !createOpen">{{ createOpen ? '收起新建表单' : '新建标签' }}</button>
+          <button class="secondary" :disabled="loading" @click="refreshList">刷新标签</button>
         </div>
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
       <p v-if="mutationMessage" class="success-text">{{ mutationMessage }}</p>
 
       <div v-if="createOpen" class="topic-editor">
-        <h3>新建 Topic</h3>
+        <h3>新建标签</h3>
         <div class="settings-grid">
           <label>标题<input v-model="createDraft.title" placeholder="例如：论文项目" /></label>
           <label>默认 Agent<input v-model="createDraft.defaultAgentId" placeholder="opencode" /></label>
-          <label>标签（Topic.tags）
+          <label>二级标签（Topic.tags）
             <span v-if="createDraft.tags.length > 0" class="tag-chips">
               <span v-for="tag in createDraft.tags" :key="tag" class="tag-chip">
                 {{ tag }}
@@ -397,31 +397,31 @@ watch(() => props.initialTopicId, topicId => {
               </span>
             </span>
             <span class="tag-input-row">
-              <input v-model="createTagInput" placeholder="输入标签，回车添加" @keydown.enter.prevent="addCreateTag" />
+              <input v-model="createTagInput" placeholder="输入二级标签，回车添加" @keydown.enter.prevent="addCreateTag" />
               <button type="button" class="secondary" @click="addCreateTag">添加</button>
             </span>
           </label>
           <label>描述<input v-model="createDraft.description" placeholder="项目目标、范围或备注" /></label>
         </div>
-        <p class="muted small-note">Topic 只是可选归类标签；Workspace 才是项目/文件硬范围。上方的 Topic.tags 仅作为 Topic 的二级元数据，不会限制或拆分执行。</p>
+        <p class="muted small-note">标签只是可选归类，不影响执行与文件；二级标签（Topic.tags）仅作元数据，不会限制或拆分执行。</p>
         <p v-if="createError" class="error-text">{{ createError }}</p>
         <div class="job-actions">
-          <button class="primary" :disabled="createBusy" @click="createTopicAction">{{ createBusy ? '创建中…' : '创建 Topic' }}</button>
+          <button class="primary" :disabled="createBusy" @click="createTopicAction">{{ createBusy ? '创建中…' : '创建标签' }}</button>
           <button class="secondary" :disabled="createBusy" @click="createOpen = false">取消</button>
         </div>
       </div>
 
       <div v-if="topics.length > 0" class="topic-list-toolbar">
-        <input v-model="topicSearch" placeholder="搜索 Topic 标题 / ID / 标签" aria-label="搜索 Topic" />
-        <span class="muted small-note">显示 {{ filteredTopics.length }} / {{ topics.length }} 个 Topic</span>
+        <input v-model="topicSearch" placeholder="搜索标签标题 / ID / 二级标签" aria-label="搜索标签" />
+        <span class="muted small-note">显示 {{ filteredTopics.length }} / {{ topics.length }} 个标签</span>
       </div>
-      <p v-if="topics.length === 0 && !createOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
+      <p v-if="topics.length === 0 && !createOpen" class="muted">还没有标签。点击右上角“新建标签”开始。</p>
       <div v-else-if="topics.length > 0 && filteredTopics.length === 0" class="muted">
-        没有匹配的 Topic。<button class="secondary" type="button" @click="topicSearch = ''">清除搜索</button>
+        没有匹配的标签。<button class="secondary" type="button" @click="topicSearch = ''">清除搜索</button>
       </div>
       <div v-else-if="topics.length > 0" class="support-table-wrap">
         <table class="support-table">
-        <thead><tr><th>Topic</th><th>标签</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
+        <thead><tr><th>标签</th><th>二级标签</th><th>Agent / 会话</th><th>任务</th><th>更新时间</th></tr></thead>
         <tbody>
           <tr v-for="topic in filteredTopics" :key="topic.id">
             <td>
@@ -461,11 +461,11 @@ watch(() => props.initialTopicId, topicId => {
         </div>
 
         <article class="card wide topic-editor">
-          <h3>Topic 设置</h3>
+          <h3>标签设置</h3>
           <div class="settings-grid">
             <label>标题<input v-model="editDraft.title" /></label>
             <label>默认 Agent<input v-model="editDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
-            <label>标签（Topic.tags）
+            <label>二级标签（Topic.tags）
               <span v-if="editDraft.tags.length > 0" class="tag-chips">
                 <span v-for="tag in editDraft.tags" :key="tag" class="tag-chip">
                   {{ tag }}
@@ -473,7 +473,7 @@ watch(() => props.initialTopicId, topicId => {
                 </span>
               </span>
               <span class="tag-input-row">
-                <input v-model="editTagInput" placeholder="输入标签，回车添加；全部移除后保存即清空" @keydown.enter.prevent="addEditTag" />
+                <input v-model="editTagInput" placeholder="输入二级标签，回车添加；全部移除后保存即清空" @keydown.enter.prevent="addEditTag" />
                 <button type="button" class="secondary" @click="addEditTag">添加</button>
               </span>
             </label>
@@ -485,85 +485,94 @@ watch(() => props.initialTopicId, topicId => {
           </div>
         </article>
 
-        <div class="grid">
-          <article class="card">
-            <h3>Conversation bindings</h3>
-            <p v-if="selected.bindings.length === 0" class="muted">尚未绑定外部会话。</p>
-            <ul v-else class="task-list">
-              <li v-for="binding in selected.bindings" :key="binding.id">
-                <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.active ? binding.channel : 'inactive' }}</span>
-                <div style="flex: 1">
-                  <strong>{{ binding.conversationKey }}</strong><br />
-                  <small>{{ binding.displayName ?? binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small>
-                </div>
-                <button v-if="binding.active" class="secondary" :disabled="bindingBusy" @click="removeBinding(binding)">解绑</button>
-              </li>
-            </ul>
-            <div class="topic-inline-form">
-              <input v-model="bindingDraft.conversationKey" placeholder="conversationKey，例如 feishu:chat-1" />
-              <input v-model="bindingDraft.channel" placeholder="channel，例如 feishu / pwa / cli" />
-              <input v-model="bindingDraft.displayName" placeholder="显示名（可选）" />
-              <input v-model="bindingDraft.externalChatId" placeholder="externalChatId（可选）" />
-              <button class="secondary" :disabled="bindingBusy" @click="addBinding">{{ bindingBusy ? '绑定中…' : '绑定 conversation' }}</button>
-            </div>
-            <p v-if="bindingError" class="error-text">{{ bindingError }}</p>
-          </article>
+        <details class="card wide topic-advanced">
+          <summary>
+            <strong>高级：会话绑定与 Agent 会话管理</strong>
+            <span class="muted small-note">旧 Topic 中心能力；一般无需手动维护，会话路由以 Chat 为准。</span>
+          </summary>
+          <div class="topic-advanced-grid">
+            <article class="card">
+              <h3>会话绑定</h3>
+              <p v-if="selected.bindings.length === 0" class="muted">尚未绑定外部会话。</p>
+              <ul v-else class="task-list">
+                <li v-for="binding in selected.bindings" :key="binding.id">
+                  <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.active ? binding.channel : 'inactive' }}</span>
+                  <div style="flex: 1">
+                    <strong>{{ binding.conversationKey }}</strong><br />
+                    <small>{{ binding.displayName ?? binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small>
+                  </div>
+                  <button v-if="binding.active" class="secondary" :disabled="bindingBusy" @click="removeBinding(binding)">解绑</button>
+                </li>
+              </ul>
+              <div class="topic-inline-form">
+                <input v-model="bindingDraft.conversationKey" placeholder="conversationKey，例如 feishu:chat-1" />
+                <input v-model="bindingDraft.channel" placeholder="channel，例如 feishu / pwa / cli" />
+                <input v-model="bindingDraft.displayName" placeholder="显示名（可选）" />
+                <input v-model="bindingDraft.externalChatId" placeholder="externalChatId（可选）" />
+                <button class="secondary" :disabled="bindingBusy" @click="addBinding">{{ bindingBusy ? '绑定中…' : '绑定 conversation' }}</button>
+              </div>
+              <p v-if="bindingError" class="error-text">{{ bindingError }}</p>
+            </article>
 
-          <article class="card">
-            <h3>Agent sessions</h3>
-            <p v-if="selected.preferredSessions && selected.preferredSessions.length > 0" class="muted small-note">
-              preferred:
-              <span v-for="preference in selected.preferredSessions" :key="preference.agentId" class="pill">
-                {{ preference.agentId }} → {{ preference.sessionId }}
-              </span>
-            </p>
-            <p v-if="selected.sessions.length === 0" class="muted">尚未创建 agent session。</p>
-            <ul v-else class="task-list topic-session-list">
-              <li v-for="session in selected.sessions" :key="session.id" class="topic-session-row" :style="sessionStyle(session.id)">
-                <span class="session-color-dot"></span>
-                <div style="flex: 1">
-                  <strong>{{ sessionLabel(session) }} · {{ session.id }}</strong><br />
-                  <small>
-                    <span :class="['pill', session.state]">{{ session.state }}</span>
-                    {{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}
-                  </small>
-                </div>
-                <button class="primary" @click="$emit('openChat', selected.id, session.id, session.workspaceId)">进入会话</button>
-                <button class="secondary" :disabled="sessionBusy" @click="clearSessionHistoryAction(session)">清空历史</button>
-                <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'resume')">恢复</button>
-                <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'close')">关闭</button>
-              </li>
-            </ul>
-            <div class="topic-inline-form">
-              <input v-model="sessionDraft.agentId" placeholder="agentId，例如 opencode" />
-              <input v-model="sessionDraft.adapterId" placeholder="adapterId（默认同 agentId）" />
-              <input v-model="sessionDraft.sandboxName" placeholder="sandboxName（可选）" />
-              <input v-model="sessionDraft.externalSessionId" placeholder="externalSessionId（可选）" />
-              <button class="secondary" :disabled="sessionBusy" @click="addSession">{{ sessionBusy ? '创建中…' : '创建 AgentSession' }}</button>
-            </div>
-            <p v-if="sessionError" class="error-text">{{ sessionError }}</p>
-          </article>
+            <article class="card">
+              <h3>Agent 会话</h3>
+              <p v-if="selected.preferredSessions && selected.preferredSessions.length > 0" class="muted small-note">
+                preferred:
+                <span v-for="preference in selected.preferredSessions" :key="preference.agentId" class="pill">
+                  {{ preference.agentId }} → {{ preference.sessionId }}
+                </span>
+              </p>
+              <p v-if="selected.sessions.length === 0" class="muted">尚未创建 Agent 会话。</p>
+              <ul v-else class="task-list topic-session-list">
+                <li v-for="session in selected.sessions" :key="session.id" class="topic-session-row" :style="sessionStyle(session.id)">
+                  <span class="session-color-dot"></span>
+                  <div style="flex: 1">
+                    <strong>{{ sessionLabel(session) }} · {{ session.id }}</strong><br />
+                    <small>
+                      <span :class="['pill', session.state]">{{ session.state }}</span>
+                      {{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}
+                    </small>
+                  </div>
+                  <button class="primary" @click="$emit('openChat', selected.id, session.id, session.workspaceId)">进入会话</button>
+                  <button class="secondary" :disabled="sessionBusy" @click="clearSessionHistoryAction(session)">清空历史</button>
+                  <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'resume')">恢复</button>
+                  <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'close')">关闭</button>
+                </li>
+              </ul>
+              <div class="topic-inline-form">
+                <input v-model="sessionDraft.agentId" placeholder="agentId，例如 opencode" />
+                <input v-model="sessionDraft.adapterId" placeholder="adapterId（默认同 agentId）" />
+                <input v-model="sessionDraft.sandboxName" placeholder="sandboxName（可选）" />
+                <input v-model="sessionDraft.externalSessionId" placeholder="externalSessionId（可选）" />
+                <button class="secondary" :disabled="sessionBusy" @click="addSession">{{ sessionBusy ? '创建中…' : '创建 AgentSession' }}</button>
+              </div>
+              <p v-if="sessionError" class="error-text">{{ sessionError }}</p>
+            </article>
+          </div>
+        </details>
 
-          <article class="card wide">
-            <h3>Tasks</h3>
-            <p v-if="selected.tasks.length === 0" class="muted">Topic 下还没有 task。</p>
-            <ul v-else class="task-list">
-              <li v-for="task in selected.tasks" :key="task.taskId">
-                <span :class="['pill', task.status]">{{ task.status }}</span>
-                <div style="flex: 1">
-                  <button class="link-button" @click="openTopicTask(task)"><strong>#{{ task.seq }} {{ task.excerpt }}</strong></button><br />
-                  <small>{{ task.taskId }} · {{ task.agentId ?? 'agent?' }} · {{ task.sandboxName ?? 'no sandbox' }}</small>
-                </div>
-              </li>
-            </ul>
-          </article>
-        </div>
+        <article class="card wide">
+          <h3>相关任务</h3>
+          <p v-if="selected.tasks.length === 0" class="muted">该标签下还没有任务。</p>
+          <ul v-else class="task-list">
+            <li v-for="task in selected.tasks" :key="task.taskId">
+              <span :class="['pill', task.status]">{{ task.status }}</span>
+              <div style="flex: 1">
+                <button class="link-button" @click="openTopicTask(task)"><strong>#{{ task.seq }} {{ task.excerpt }}</strong></button><br />
+                <small>{{ task.taskId }} · {{ task.agentId ?? 'agent?' }} · {{ task.sandboxName ?? 'no sandbox' }}</small>
+              </div>
+            </li>
+          </ul>
+        </article>
       </div>
     </template>
   </section>
 </template>
 
 <style scoped>
+.topic-advanced > summary { cursor: pointer; }
+.topic-advanced > summary .small-note { margin-left: 8px; }
+.topic-advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
 .topic-list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
 .topic-list-toolbar input { flex: 1 1 220px; max-width: 420px; }
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
