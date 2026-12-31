@@ -217,6 +217,91 @@ describe('ConnectorProcessManager', () => {
     expect(manager.status('feishu-owner').lastError).toContain('status port 9190')
   })
 
+
+  it('resolves and launches companion-managed dws connectors through the env-file launcher shim', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-dws-process-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const envFile = join(dir, '20261231-dws-owner.env')
+    await writeFile(envFile, 'DWS_CLIENT_ID=id\n', { mode: 0o600 })
+    await chmod(envFile, 0o600)
+    const fakeDws = join(dir, 'dws')
+    await writeFile(fakeDws, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(fakeDws, 0o755)
+    const registryPath = join(dir, 'connectors.json')
+    await writeFile(registryPath, JSON.stringify({
+      schema: 1,
+      connectors: [{
+        id: 'dws-owner', channel: 'dws', label: 'dws', processMode: 'companion-managed',
+        envFile, command: fakeDws, restartPolicy: 'on-failure', restartDelayMs: 1_000,
+        capabilities: ['text.inbound'], enabled: true,
+      }],
+    }))
+    const launch = resolveConnectorLaunch({
+      id: 'dws-owner', channel: 'dws', processMode: 'companion-managed', envFile, command: fakeDws,
+    }, { env: { PATH: '' }, home: dir, bridgeScript: '/opt/she/scripts/dws-she-bridge.mjs' })
+    expect(launch).toMatchObject({
+      command: fakeDws,
+      mode: 'dws',
+      envFile,
+      args: [
+        'dev', 'connect', '--channel', 'custom',
+        '--agent-cmd', 'node /opt/she/scripts/dws-she-bridge.mjs',
+        '--agent-memory=false', '--daemon', '--alwayson',
+      ],
+    })
+    expect(launch.launcher).toMatchObject({
+      command: process.execPath,
+      args: [
+        expect.stringContaining('dws-connector-launcher.mjs'),
+        '--dws', fakeDws,
+        '--env-file', envFile,
+        '--',
+        'dev', 'connect', '--channel', 'custom',
+        '--agent-cmd', 'node /opt/she/scripts/dws-she-bridge.mjs',
+        '--agent-memory=false', '--daemon', '--alwayson',
+      ],
+    })
+
+    const children = [new FakeChild(), new FakeChild()]
+    const calls = []
+    const manager = new ConnectorProcessManager({
+      registryPath,
+      env: { PATH: '' },
+      spawnImpl: (command, args) => {
+        calls.push({ command, args })
+        const child = children[calls.length - 1]
+        if (child === undefined) throw new Error('unexpected spawn')
+        return child
+      },
+      setTimeoutImpl: fn => { fn(); return { unref() {} } },
+      clearTimeoutImpl: () => undefined,
+      now: () => 100,
+    })
+    await expect(manager.start('dws-owner')).resolves.toMatchObject({ id: 'dws-owner', running: true, pid: 1234 })
+    expect(calls[0]).toMatchObject({
+      command: process.execPath,
+      args: expect.arrayContaining(['--dws', fakeDws, '--env-file', envFile, '--', 'dev', 'connect']),
+    })
+    children[0].emit('exit', 1, null)
+    for (let index = 0; index < 100 && calls.length < 2; index += 1) {
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    }
+    expect(calls).toHaveLength(2)
+    expect(manager.status('dws-owner')).toMatchObject({ running: true, restartPolicy: 'on-failure' })
+    await manager.stop('dws-owner')
+  })
+
+  it('reports a clear error when no dws launcher can be resolved', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-dws-missing-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const envFile = join(dir, 'dws.env')
+    await writeFile(envFile, 'DWS_CLIENT_ID=id\n', { mode: 0o600 })
+    await chmod(envFile, 0o600)
+    expect(() => resolveConnectorLaunch({
+      id: 'dws-owner', channel: 'dws', processMode: 'companion-managed', envFile,
+    }, { env: { PATH: '' }, home: join(dir, 'empty-home') })).toThrow(/dws CLI was not found/)
+  })
+
   it('rejects external connectors and insecure env files', async () => {
     const { path, envFile } = await registry()
     const manager = new ConnectorProcessManager({ registryPath: path })

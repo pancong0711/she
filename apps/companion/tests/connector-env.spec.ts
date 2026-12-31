@@ -198,6 +198,102 @@ describe('PWA-managed connector env', () => {
     expect(() => serializeConnectorEnv({ ...feishu, workerTaskDisplay: 'all' })).toThrow(/summary-only or visible/)
   })
 
+
+  it('prefills dws defaults and writes a 0600 dws env without exposing the secret', async () => {
+    const envRoot = '/home/test/.config/feishu4dsh'
+    const defaults = nextConnectorDefaults([], { envRoot, now: new Date('2026-12-03T12:00:00'), channel: 'dws' })
+    expect(defaults).toMatchObject({
+      connectorId: 'dws-owner',
+      channel: 'dws',
+      label: '钉钉 (dws) Connector',
+      envFile: `${envRoot}/20261203-dws-owner.env`,
+      processMode: 'companion-managed',
+      restartPolicy: 'on-failure',
+    })
+    expect(defaults.statusEndpoint).toBeUndefined()
+
+    const root = await tempRoot()
+    const dir = join(root, 'feishu4dsh')
+    const path = join(dir, '20261203-dws-owner.env')
+    const content = serializeConnectorEnv({
+      channel: 'dws',
+      connectorId: 'dws-owner',
+      clientId: 'dws-client-id',
+      clientSecret: 'dws-client-secret',
+      allowedUsers: 'staff-1, staff-2',
+      allowedGroups: 'group-1\ngroup-2',
+      socketPath: '/run/user/1000/she/control.sock',
+      tokenFile: '/home/test/.config/she/connector-tokens/dws-owner.token',
+      actorId: 'staff-owner',
+      conversationKey: 'dws:custom-key',
+      compactTimeoutMs: 300000,
+    })
+    expect(content).toContain('DWS_CLIENT_ID=dws-client-id')
+    expect(content).toContain('DWS_CLIENT_SECRET=dws-client-secret')
+    expect(content).toContain('DWS_ALLOWED_USERS=staff-1,staff-2')
+    expect(content).toContain('DWS_ALLOWED_GROUPS=group-1,group-2')
+    expect(content).toContain('SHE_DWS_CONNECTOR_ID=dws-owner')
+    expect(content).toContain('SHE_DWS_ACTOR_ID=staff-owner')
+    expect(content).toContain('SHE_DWS_CONVERSATION_KEY=dws:custom-key')
+    expect(content).toContain('SHE_DWS_COMPACT_TIMEOUT_MS=300000')
+    expect(content).toContain('SHE_CONTROL_SOCKET=/run/user/1000/she/control.sock')
+    expect(content).toContain('SHE_CONNECTOR_TOKEN_FILE=/home/test/.config/she/connector-tokens/dws-owner.token')
+    expect(content).not.toContain('SHE_TOKEN_FILE=')
+    await writeManagedConnectorEnv(path, content, dir)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    const summary = await readManagedConnectorEnv(path, dir)
+    expect(summary).toMatchObject({
+      exists: true,
+      permissionsOk: true,
+      channel: 'dws',
+      connectorId: 'dws-owner',
+      clientId: 'dws-client-id',
+      clientIdConfigured: true,
+      clientSecretConfigured: true,
+      unifiedAppIdConfigured: false,
+      allowedUsers: 'staff-1,staff-2',
+      allowedGroups: 'group-1,group-2',
+      actorId: 'staff-owner',
+      conversationKey: 'dws:custom-key',
+      compactTimeoutMs: 300000,
+      sheControlSocketConfigured: true,
+      sheTokenFileConfigured: true,
+      credentialsConfigured: true,
+    })
+    expect(JSON.stringify(summary)).not.toContain('dws-client-secret')
+  })
+
+  it('supports unified app id dws envs, applies safe defaults, and validates inputs', async () => {
+    const root = await tempRoot()
+    const dir = join(root, 'feishu4dsh')
+    const path = join(dir, '20261203-dws-unified.env')
+    const content = serializeConnectorEnv({
+      channel: 'dws',
+      connectorId: 'dws-unified',
+      unifiedAppId: 'unified-app-1',
+      allowedUsers: [],
+      allowedGroups: [],
+      tokenFile: '/tmp/dws-unified.token',
+    })
+    expect(content).toContain('DWS_UNIFIED_APP_ID=unified-app-1')
+    expect(content).not.toContain('DWS_CLIENT_SECRET=')
+    expect(content).toContain('SHE_DWS_ACTOR_ID=dws-unified')
+    expect(content).toContain('SHE_DWS_CONVERSATION_KEY=dws:dws-unified')
+    await writeManagedConnectorEnv(path, content, dir)
+    const summary = await readManagedConnectorEnv(path, dir)
+    expect(summary).toMatchObject({
+      channel: 'dws',
+      unifiedAppId: 'unified-app-1',
+      unifiedAppIdConfigured: true,
+      clientSecretConfigured: false,
+      credentialsConfigured: true,
+    })
+    expect(() => serializeConnectorEnv({ channel: 'dws', connectorId: 'x' })).toThrow(/DWS_CLIENT_ID/)
+    expect(() => serializeConnectorEnv({ channel: 'dws', connectorId: 'x', clientId: 'id' })).toThrow(/DWS_CLIENT_SECRET/)
+    expect(() => serializeConnectorEnv({ channel: 'dws', connectorId: 'x', unifiedAppId: 'app', compactTimeoutMs: 5 })).toThrow(/SHE_DWS_COMPACT_TIMEOUT_MS/)
+    expect(() => serializeConnectorEnv({ channel: 'dws', connectorId: 'x', unifiedAppId: 'app', allowedUsers: 'a\u0000b' })).toThrow(/control characters/)
+  })
+
   it('reads legacy env files without progress settings using the safe defaults', async () => {
     const envRoot = await tempRoot()
     const path = join(envRoot, '20261203-feishu-owner.env')

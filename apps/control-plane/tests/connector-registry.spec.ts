@@ -49,6 +49,31 @@ describe('connector registry', () => {
   })
 
 
+
+  it('preserves an explicit companion launcher command for dws connectors', () => {
+    const parsed = parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'dws-owner',
+        channel: 'dws',
+        label: '钉钉 (dws)',
+        ownerPlatformUserId: 'staff-owner',
+        accessRole: 'owner',
+        accessMode: 'owner-only',
+        processMode: 'companion-managed',
+        command: '/opt/dws/bin/dws',
+        envFile: '/tmp/20261231-dws-owner.env',
+        capabilities: ['text.inbound', 'text.outbound'],
+      }],
+    })
+    expect(parsed.connectors[0]).toMatchObject({
+      id: 'dws-owner',
+      channel: 'dws',
+      command: '/opt/dws/bin/dws',
+      envFile: '/tmp/20261231-dws-owner.env',
+    })
+  })
+
   it('parses simplified owner/user connector profiles without a global owner limit', () => {
     const parsed = parseConnectorRegistry({
       schema: 1,

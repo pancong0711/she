@@ -28,9 +28,12 @@ export interface EditableConnector {
   allowedPlatformUserIds: string
   ownerPlatformUserId: string
   allowUserAccess: boolean
+  groupConversationMode: '' | 'per-user' | 'shared'
   statusEndpoint: string
   processMode: 'companion-managed' | 'external'
   envFile: string
+  /** Optional explicit companion launcher executable (for dws). */
+  command: string
   restartPolicy: 'never' | 'on-failure'
   restartDelayMs: string
   capabilities: string
@@ -49,6 +52,13 @@ export interface EditableConnector {
   workerTaskDisplay: WorkerTaskDisplay
   allowedSenderIds: string
   allowedConversationIds: string
+  /** DingTalk (dws) fields. */
+  unifiedAppId: string
+  allowedUsers: string
+  allowedGroups: string
+  actorId: string
+  conversationKey: string
+  compactTimeoutMs: string
   /** Fields shared by both channels. */
   requireMention: boolean
   envConfigured: boolean
@@ -61,7 +71,9 @@ export function parsePlatformUserIds(value: string): string[] {
 }
 
 export function editableFromView(connector: ConnectorInstanceView, env: ConnectorEnvStatus | undefined): EditableConnector {
-  const channel: ConnectorChannel = connector.channel === 'dingtalk' ? 'dingtalk' : 'feishu'
+  const channel: ConnectorChannel = connector.channel === 'dws'
+    ? 'dws'
+    : connector.channel === 'dingtalk' ? 'dingtalk' : 'feishu'
   return {
     id: connector.id,
     channel,
@@ -77,9 +89,11 @@ export function editableFromView(connector: ConnectorInstanceView, env: Connecto
     allowedPlatformUserIds: (connector.allowedPlatformUserIds ?? []).join('\n'),
     ownerPlatformUserId: connector.ownerPlatformUserId ?? '',
     allowUserAccess: connector.allowUserAccess === true,
+    groupConversationMode: connector.groupConversationMode ?? '',
     statusEndpoint: connector.statusEndpoint ?? '',
     processMode: connector.processMode ?? 'external',
     envFile: connector.envFile ?? '',
+    command: connector.command ?? '',
     restartPolicy: connector.restartPolicy ?? 'never',
     restartDelayMs: connector.restartDelayMs === undefined ? '2000' : String(connector.restartDelayMs),
     capabilities: connector.capabilities.join(', '),
@@ -96,9 +110,17 @@ export function editableFromView(connector: ConnectorInstanceView, env: Connecto
     workerTaskDisplay: env?.workerTaskDisplay ?? 'summary-only',
     allowedSenderIds: env?.allowedSenderIds ?? '',
     allowedConversationIds: env?.allowedConversationIds ?? '',
+    unifiedAppId: env?.unifiedAppId ?? '',
+    allowedUsers: env?.allowedUsers ?? '',
+    allowedGroups: env?.allowedGroups ?? '',
+    actorId: env?.actorId ?? '',
+    conversationKey: env?.conversationKey ?? '',
+    compactTimeoutMs: env?.compactTimeoutMs === undefined || env?.compactTimeoutMs === null ? '' : String(env.compactTimeoutMs),
     requireMention: env?.requireMention ?? true,
     envConfigured: env?.credentialsConfigured === true,
-    envSecretConfigured: channel === 'dingtalk' ? env?.clientSecretConfigured === true : env?.appSecretConfigured === true,
+    envSecretConfigured: channel === 'dws'
+      ? (env?.clientSecretConfigured === true || env?.unifiedAppIdConfigured === true)
+      : channel === 'dingtalk' ? env?.clientSecretConfigured === true : env?.appSecretConfigured === true,
     envError: '',
   }
 }
@@ -106,6 +128,20 @@ export function editableFromView(connector: ConnectorInstanceView, env: Connecto
 export function withEnvStatus(row: EditableConnector, env: ConnectorEnvStatus | undefined): EditableConnector {
   if (env === undefined) {
     return { ...row, envConfigured: false, envSecretConfigured: false }
+  }
+  if (row.channel === 'dws') {
+    return {
+      ...row,
+      clientId: env.clientIdConfigured === true ? (env.clientId ?? '') : row.clientId,
+      unifiedAppId: env.unifiedAppIdConfigured === true ? (env.unifiedAppId ?? '') : row.unifiedAppId,
+      allowedUsers: env.allowedUsers ?? row.allowedUsers,
+      allowedGroups: env.allowedGroups ?? row.allowedGroups,
+      actorId: env.actorId ?? row.actorId,
+      conversationKey: env.conversationKey ?? row.conversationKey,
+      compactTimeoutMs: env.compactTimeoutMs === undefined || env.compactTimeoutMs === null ? row.compactTimeoutMs : String(env.compactTimeoutMs),
+      envConfigured: env.credentialsConfigured === true,
+      envSecretConfigured: env.clientSecretConfigured === true || env.unifiedAppIdConfigured === true,
+    }
   }
   if (row.channel === 'dingtalk') {
     return {
@@ -149,9 +185,11 @@ export function defaultConnectorDraft(channel: ConnectorChannel, defaults: Conne
     allowedPlatformUserIds: '',
     ownerPlatformUserId: '',
     allowUserAccess: false,
-    statusEndpoint: defaults.statusEndpoint,
+    groupConversationMode: '',
+    statusEndpoint: defaults.statusEndpoint ?? '',
     processMode: defaults.processMode,
     envFile: defaults.envFile,
+    command: '',
     restartPolicy: defaults.restartPolicy,
     restartDelayMs: String(defaults.restartDelayMs),
     capabilities: defaults.capabilities.join(', '),
@@ -168,6 +206,12 @@ export function defaultConnectorDraft(channel: ConnectorChannel, defaults: Conne
     workerTaskDisplay: 'summary-only',
     allowedSenderIds: '',
     allowedConversationIds: '',
+    unifiedAppId: '',
+    allowedUsers: '',
+    allowedGroups: '',
+    actorId: '',
+    conversationKey: '',
+    compactTimeoutMs: '',
     requireMention: true,
     envConfigured: false,
     envSecretConfigured: false,
@@ -205,10 +249,14 @@ export function connectorRegistryFromDrafts(
             ...(connector.accessRole === 'user' && connector.accessMode === 'allowlist'
               ? { allowedPlatformUserIds: parsePlatformUserIds(connector.allowedPlatformUserIds) }
               : {}),
+            ...(connector.accessRole === 'user' && (connector.groupConversationMode === 'per-user' || connector.groupConversationMode === 'shared')
+              ? { groupConversationMode: connector.groupConversationMode === 'shared' ? 'shared' as const : 'per-user' as const }
+              : {}),
           }),
       ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
       processMode: connector.processMode,
       ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
+      ...((connector.command ?? '').trim() === '' ? {} : { command: connector.command.trim() }),
       restartPolicy: connector.restartPolicy,
       ...(connector.restartDelayMs.trim() === '' ? {} : { restartDelayMs: Number(connector.restartDelayMs) }),
       capabilities: connector.capabilities.split(',').map(item => item.trim()).filter(Boolean),

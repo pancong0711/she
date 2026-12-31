@@ -2,6 +2,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { probeDwsConnectorStatus } from './dws-connector.mjs'
 
 export function validateConnectorStatusEndpoint(value) {
   const text = String(value ?? '').trim()
@@ -66,6 +67,7 @@ export function parseConnectorRegistry(value) {
         ...(statusEndpoint === '' ? {} : { statusEndpoint }),
         ...(item.processMode === 'companion-managed' || item.processMode === 'external' ? { processMode: item.processMode } : {}),
         ...(envFile === '' ? {} : { envFile }),
+        ...(typeof item.command === 'string' && item.command.trim() !== '' ? { command: item.command.trim() } : {}),
         ...(restartPolicy === '' ? {} : { restartPolicy }),
         ...(restartDelayMs === undefined ? {} : { restartDelayMs }),
         capabilities: [...new Set(item.capabilities.map(capability => capability.trim()).filter(Boolean))],
@@ -143,6 +145,52 @@ function connectorStatusSummary(connector, probe) {
   }
 }
 
+function dwsConnectorStatusSummary(connector, report) {
+  return {
+    id: connector.id,
+    channel: connector.channel,
+    label: connector.label,
+    enabled: connector.enabled,
+    configured: connector.envFile !== undefined || report.state !== 'not_running',
+    reachable: true,
+    ready: report.state === 'healthy',
+    connectorId: connector.id,
+    ...(report.clientId === '' ? {} : { clientId: report.clientId }),
+    platformConnected: report.state === 'healthy',
+    platformReconnecting: report.state === 'degraded',
+    transportConnected: report.state === 'healthy' || report.state === 'degraded',
+    reconnecting: report.state === 'degraded',
+    processState: report.state,
+    dwsState: report.state,
+    dwsPid: report.pid,
+    dwsSupervised: report.supervised,
+    dwsDetail: report.detail,
+    dwsLastError: report.lastError,
+    dwsUptimeSec: report.uptimeSec,
+    dwsConnectedAgoSec: report.connectedAgoSec,
+    dwsLastPushAgoSec: report.lastPushAgoSec,
+    dwsLastReplyAgoSec: report.lastReplyAgoSec,
+    dwsLogPath: report.logPath,
+    capabilities: connector.capabilities,
+  }
+}
+
+function dwsUnavailableStatus(connector, message) {
+  return {
+    id: connector.id,
+    channel: connector.channel,
+    label: connector.label,
+    enabled: connector.enabled,
+    configured: connector.envFile !== undefined,
+    reachable: false,
+    ready: false,
+    error: message,
+    dwsState: 'unknown',
+    dwsError: message,
+    capabilities: connector.capabilities,
+  }
+}
+
 async function probeStatusEndpoint(endpoint) {
   try {
     const response = await fetch(endpoint, {
@@ -159,12 +207,33 @@ async function probeStatusEndpoint(endpoint) {
   }
 }
 
-export async function connectorStatuses(path) {
+export async function connectorStatuses(path, options = {}) {
   const registry = await readConnectorRegistry(path)
+  const probeDws = typeof options.probeDws === 'function'
+    ? options.probeDws
+    : async connector => await probeDwsConnectorStatus(connector, options)
   return {
     schema: 1,
     checkedAt: Date.now(),
     connectors: await Promise.all(registry.connectors.map(async connector => {
+      if (connector.channel === 'dws') {
+        try {
+          const report = await probeDws(connector)
+          return dwsConnectorStatusSummary(connector, report)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (connector.statusEndpoint !== undefined) {
+            const probe = await probeStatusEndpoint(connector.statusEndpoint)
+            return {
+              ...connectorStatusSummary(connector, probe),
+              dwsState: 'unknown',
+              dwsError: message,
+              ready: false,
+            }
+          }
+          return dwsUnavailableStatus(connector, message)
+        }
+      }
       const probe = connector.statusEndpoint === undefined
         ? { reachable: false, error: 'status endpoint is not configured' }
         : await probeStatusEndpoint(connector.statusEndpoint)

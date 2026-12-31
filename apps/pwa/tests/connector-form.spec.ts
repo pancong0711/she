@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectorRegistryFromDrafts, parsePlatformUserIds, withEnvStatus } from '../src/connector-form.js'
+import { connectorRegistryFromDrafts, defaultConnectorDraft, editableFromView, parsePlatformUserIds, withEnvStatus } from '../src/connector-form.js'
 import type { ConnectorSetupDefaults } from '../src/connector-setup.js'
 
 const defaults: ConnectorSetupDefaults = {
@@ -54,6 +54,82 @@ describe('connector form helpers', () => {
       capabilities: ['text.inbound', 'text.outbound'],
     })
     expect(JSON.stringify(registry)).not.toContain('appSecret')
+  })
+
+
+  it('maps DingTalk (dws) drafts, groupConversationMode and redacted env status', () => {
+    const dwsDefaults: ConnectorSetupDefaults = {
+      connectorId: 'dws-owner',
+      channel: 'dws',
+      label: '钉钉 (dws) Connector',
+      envRoot: '/tmp/connectors',
+      envFile: '/tmp/connectors/20261231-dws-owner.env',
+      processMode: 'companion-managed',
+      restartPolicy: 'on-failure',
+      restartDelayMs: 2_000,
+      capabilities: ['text.inbound', 'text.outbound'],
+      enabled: true,
+    }
+    const row = defaultConnectorDraft('dws', dwsDefaults)
+    expect(row).toMatchObject({ id: 'dws-owner', channel: 'dws', statusEndpoint: '', command: '' })
+    row.agentId = 'sandbox:sbx:codex'
+    row.accessRole = 'user'
+    row.accessMode = 'allowlist'
+    row.groupConversationMode = 'shared'
+    row.allowedPlatformUserIds = 'staff-a, staff-b'
+    row.clientId = 'dws-client'
+    row.clientSecret = 'dws-secret'
+    row.allowedUsers = 'staff-a,staff-b'
+    row.allowedGroups = 'group-1'
+    row.actorId = 'staff-owner'
+    row.conversationKey = 'dws:custom'
+    row.compactTimeoutMs = '240000'
+    row.command = '/opt/dws/bin/dws'
+
+    const registry = connectorRegistryFromDrafts([row], () => 456)
+    expect(registry.connectors[0]).toMatchObject({
+      id: 'dws-owner', channel: 'dws', accessRole: 'user', accessMode: 'allowlist',
+      allowedPlatformUserIds: ['staff-a', 'staff-b'], groupConversationMode: 'shared',
+      command: '/opt/dws/bin/dws', updatedAt: 456,
+    })
+    expect(JSON.stringify(registry)).not.toContain('dws-secret')
+    expect(JSON.stringify(registry)).not.toContain('clientSecret')
+
+    const view = {
+      id: 'dws-owner', channel: 'dws', label: 'dws', groupId: 'team-1', defaultAgentId: 'agent-1',
+      accessRole: 'user' as const, accessMode: 'allowlist' as const, allowedPlatformUserIds: ['staff-a'],
+      groupConversationMode: 'shared' as const, statusEndpoint: undefined, processMode: 'companion-managed' as const,
+      envFile: dwsDefaults.envFile, command: '/opt/dws/bin/dws', restartPolicy: 'on-failure' as const,
+      capabilities: ['text.inbound'], enabled: true, updatedAt: 1,
+    }
+    const editable = editableFromView(view, {
+      path: dwsDefaults.envFile, exists: true, permissionsOk: true, channel: 'dws',
+      clientId: 'dws-client', clientIdConfigured: true, clientSecretConfigured: true,
+      unifiedAppId: 'unified-1', unifiedAppIdConfigured: true,
+      allowedUsers: 'staff-a,staff-b', allowedGroups: 'group-1', actorId: 'staff-owner',
+      conversationKey: 'dws:custom', compactTimeoutMs: 240000, credentialsConfigured: true,
+    })
+    expect(editable).toMatchObject({
+      channel: 'dws', groupConversationMode: 'shared', command: '/opt/dws/bin/dws',
+      clientId: 'dws-client', unifiedAppId: 'unified-1', allowedUsers: 'staff-a,staff-b',
+      allowedGroups: 'group-1', actorId: 'staff-owner', conversationKey: 'dws:custom',
+      compactTimeoutMs: '240000', envConfigured: true, envSecretConfigured: true,
+    })
+    expect(editable.statusEndpoint).toBe('')
+    expect(editable.clientSecret).toBe('')
+
+    const hydrated = withEnvStatus({ ...row, clientSecret: '', envConfigured: false, envSecretConfigured: false }, {
+      path: dwsDefaults.envFile, exists: true, permissionsOk: true, channel: 'dws',
+      clientId: 'dws-client-2', clientIdConfigured: true, clientSecretConfigured: false,
+      unifiedAppId: 'unified-2', unifiedAppIdConfigured: true,
+      allowedUsers: 'staff-c', allowedGroups: 'group-2', actorId: 'staff-owner-2',
+      conversationKey: 'dws:from-env', compactTimeoutMs: 300000, credentialsConfigured: true,
+    })
+    expect(hydrated).toMatchObject({
+      clientId: 'dws-client-2', unifiedAppId: 'unified-2', allowedUsers: 'staff-c',
+      allowedGroups: 'group-2', actorId: 'staff-owner-2', conversationKey: 'dws:from-env',
+      compactTimeoutMs: '300000', envConfigured: true, envSecretConfigured: true,
+    })
   })
 
   it('hydrates the managed DingTalk progress mode without exposing secrets', () => {

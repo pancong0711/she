@@ -5,10 +5,52 @@ import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { createServer } from 'node:net'
 import { readConnectorRegistry } from './connectors.mjs'
+import { DEFAULT_DWS_BRIDGE_SCRIPT, DWS_CONNECTOR_LAUNCHER, resolveDwsBinary } from './dws-connector.mjs'
 
-export function resolveConnectorLaunch(connector) {
+export function resolveConnectorLaunch(connector, options = {}) {
   if (connector.processMode !== 'companion-managed') {
     throw new Error(`connector ${connector.id} is not companion-managed`)
+  }
+  if (connector.envFile === undefined || connector.envFile === '') {
+    throw new Error(`connector ${connector.id} requires envFile for companion-managed mode`)
+  }
+  if (!isAbsolute(connector.envFile)) throw new Error(`connector ${connector.id} envFile must be an absolute path`)
+  if (connector.channel === 'dws') {
+    const env = options.env ?? process.env
+    const dwsCommand = resolveDwsBinary({
+      command: connector.command,
+      env,
+      home: options.home,
+      isExecutable: options.isExecutable,
+    })
+    const bridgeScript = options.bridgeScript
+      ?? (typeof env.SHE_DWS_BRIDGE_SCRIPT === 'string' && env.SHE_DWS_BRIDGE_SCRIPT.trim() !== ''
+        ? env.SHE_DWS_BRIDGE_SCRIPT.trim()
+        : DEFAULT_DWS_BRIDGE_SCRIPT)
+    if (/\s/.test(bridgeScript)) {
+      throw new Error('dws bridge script path must not contain whitespace (dws --agent-cmd splits on whitespace)')
+    }
+    const args = [
+      'dev', 'connect',
+      '--channel', 'custom',
+      '--agent-cmd', `node ${bridgeScript}`,
+      '--agent-memory=false',
+      '--daemon', '--alwayson',
+    ]
+    const launcherScript = options.launcherScript ?? DWS_CONNECTOR_LAUNCHER
+    const nodePath = options.nodePath ?? process.execPath
+    return {
+      command: dwsCommand,
+      args,
+      envFile: connector.envFile,
+      mode: 'dws',
+      // Companion passes only the 0600 env file path to the shim; the shim
+      // resolves dws credentials and supervises the detached dws daemon.
+      launcher: {
+        command: nodePath,
+        args: [launcherScript, '--dws', dwsCommand, '--env-file', connector.envFile, '--', ...args],
+      },
+    }
   }
   const command = connector.channel === 'feishu'
     ? 'feishu4dsh-gateway'
@@ -16,10 +58,6 @@ export function resolveConnectorLaunch(connector) {
       ? 'dingtalk4dsh-gateway'
       : undefined
   if (command === undefined) throw new Error(`no companion-managed connector launcher for channel: ${connector.channel}`)
-  if (connector.envFile === undefined || connector.envFile === '') {
-    throw new Error(`connector ${connector.id} requires envFile for companion-managed mode`)
-  }
-  if (!isAbsolute(connector.envFile)) throw new Error(`connector ${connector.id} envFile must be an absolute path`)
   return { command, args: ['--env-file', connector.envFile], envFile: connector.envFile }
 }
 
@@ -204,7 +242,7 @@ export class ConnectorProcessManager {
     this.starting.add(id)
     try {
       const connector = await this.connector(id)
-      const launch = resolveConnectorLaunch(connector)
+      const launch = resolveConnectorLaunch(connector, { env: this.env })
       await this.assertEnvFile(launch.envFile)
       const current = this.records.get(id)
       if (current?.child !== null && current !== undefined) return this.status(id)
@@ -224,7 +262,8 @@ export class ConnectorProcessManager {
         record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
         throw error
       }
-      const child = this.spawnImpl(launch.command, launch.args, {
+      const spawnSpec = launch.launcher ?? { command: launch.command, args: launch.args }
+      const child = this.spawnImpl(spawnSpec.command, spawnSpec.args, {
         env: this.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,

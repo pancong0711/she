@@ -699,6 +699,12 @@ export interface ConnectorInstanceView {
   readonly processMode?: 'companion-managed' | 'external'
   /** Connector-owned 0600 env file path; companion passes only the path, never reads values. */
   readonly envFile?: string
+  /**
+   * Optional explicit companion launcher executable for managed connectors
+   * (for example an installed `dws` binary path). Falls back to PATH and
+   * well-known install locations when omitted.
+   */
+  readonly command?: string
   /** Companion-managed restart behavior. Defaults to never. */
   readonly restartPolicy?: 'never' | 'on-failure'
   /** Delay before an on-failure restart, bounded by companion. */

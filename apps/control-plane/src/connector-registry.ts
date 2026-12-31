@@ -145,6 +145,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       seenStatusEndpoints.add(statusEndpoint)
     }
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
+    const command = optionalText(row.command, `connectors[${String(index)}].command`, 2_000)
     const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
     if (envFile !== undefined && !isAbsolute(envFile)) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
     if (envFile !== undefined) {
@@ -179,6 +180,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
       ...(envFile === undefined ? {} : { envFile }),
+      ...(command === undefined ? {} : { command }),
       ...(restartPolicy === undefined ? {} : { restartPolicy }),
       ...(restartDelayMs === undefined ? {} : { restartDelayMs }),
       capabilities: [...new Set(row.capabilities.map(capability => String(capability).trim()).filter(capability => capability !== ''))],

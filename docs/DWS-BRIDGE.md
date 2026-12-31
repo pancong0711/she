@@ -1,7 +1,7 @@
 # SHE 接驳 dws 管理 Codex（钉钉通道）
 
 > 日期：2026-12-31
-> 状态：第一阶段已实现（SHE 侧任务结果等待接口 + dws custom 桥接脚本）；companion 托管与文件/卡片能力留待第二阶段。
+> 状态：第一阶段（SHE 侧任务结果等待接口 + dws custom 桥接脚本）与第二阶段（companion/PWA 纳管 dws：进程、env/凭据、scoped token、健康状态与配置表单）均已实现；文件/卡片/流式与严格每会话隔离留待后续阶段。
 > 关联：`docs/GATEWAY.md`、`docs/CONTROL-PLANE-SERVER.md`、`scripts/dws-she-bridge.mjs`
 
 ## 1. 结论
@@ -172,6 +172,71 @@ dws dev connect \
 - 群共享模式下，同群成员可在 `/list`、`/status`、`/cancel` 中看到并操作本群共享会话的历史任务（同 Connector + 同 conversationKey）。
 - `groupConversationMode` 仅允许 `accessRole: 'user'` 的 Connector（owner Connector 天然按会话路由且仅 owner 可用；legacy-grant 不启用群共享）。
 
+### 5.5 companion / PWA 纳管 dws（Phase 2）
+
+SHE 现在可以在 PWA 的 Gateway 页面以 **钉钉 (dws)** 类型新增 Connector，并由 companion 托管进程生命周期。
+
+**Connector 配置（`connectors.json`，不含任何 secret）**
+
+```json
+{
+  "id": "dws-owner",
+  "channel": "dws",
+  "label": "钉钉 (dws) Connector",
+  "accessRole": "owner",
+  "accessMode": "owner-only",
+  "ownerPlatformUserId": "staff-owner",
+  "defaultAgentId": "sandbox:sbx:codex",
+  "processMode": "companion-managed",
+  "envFile": "/home/me/.config/feishu4dsh/20261231-dws-owner.env",
+  "command": "/home/me/.local/bin/dws",
+  "restartPolicy": "on-failure",
+  "restartDelayMs": 2000,
+  "capabilities": ["text.inbound", "text.outbound", "markdown.outbound"],
+  "enabled": true
+}
+```
+
+- `command` 可选：显式 dws 可执行文件；省略时按 `SHE_DWS_BINARY` → `PATH` 的 `dws` → `~/.local/bin/dws` 解析；找不到时 PWA/进程管理给出安装提示（`npm install -g dingtalk-workspace-cli` 或填写 `command`）。
+- `channel` 必须是 `dws` 才会走 companion 的 dws launcher/env/健康探测；§5.1–§5.2 中手工配置的 `channel: "dingtalk", processMode: "external"` 仍保持外部手工启动 dws 的语义，可在 PWA 新建一个 `dws` Connector 后停止旧手工作业，或继续保留外部托管。
+- `groupConversationMode`（`per-user`/`shared`）在 PWA User Connector 表单中可选，语义同 §5.4。
+
+**env 模板（由 companion 写入 0600，PWA 只展示脱敏状态）**
+
+```dotenv
+SHE_DWS_CONNECTOR_ID=dws-owner
+SHE_DWS_ACTOR_ID=staff-owner            # 默认取 connector.ownerPlatformUserId 或 connectorId
+SHE_DWS_CONVERSATION_KEY=dws:dws-owner  # 可选，高级设置可改
+# SHE_DWS_COMPACT_TIMEOUT_MS=240000     # 可选
+SHE_CONTROL_SOCKET=/run/user/1000/she/control.sock
+SHE_CONNECTOR_TOKEN_FILE=/home/me/.local/share/she/config/connector-tokens/dws-owner.token
+DWS_CLIENT_ID=<robot-client-id>
+DWS_CLIENT_SECRET=<robot-client-secret>
+# DWS_UNIFIED_APP_ID=<unified-app-id>   # 可选；填写后优先使用，secret 不出现在命令行
+DWS_ALLOWED_USERS=staff-owner,staff-2   # 可选；--allowed-users
+DWS_ALLOWED_GROUPS=openConvId-1         # 可选；--allowed-groups
+```
+
+- `DWS_CLIENT_SECRET` 属于 secret key：与 FEISHU/DINGTALK secret 一样只进参与附件，不进入 `connectors.json`、PWA 响应或日志。
+- companion 只把 `envFile` 路径传给 `apps/companion/dws-connector-launcher.mjs`；shim 解析 0600 文件，优先用 `--unified-app-id`，否则把 `DWS_CLIENT_ID/DWS_CLIENT_SECRET` 作为 `dws` 参数传入（v1.0.74 仅接受 flags 或 `--unified-app-id`），并**不**把 secret 放进 `dws` 子进程环境或 bridge 环境。使用 Client ID/Secret 时 dws 自身会警告 secret 短暂出现在 supervisor argv（`ps` 可见）；生产建议 `DWS_UNIFIED_APP_ID`。
+- `SHE_CONNECTOR_TOKEN_FILE` 指向 companion 自动生成的 scoped token（`connector-tokens/<id>.token`，0600）；`connector-tokens.json` 仅登记 `{connectorId, tokenHash: SHA-256}`，沿用既有 token 机制。
+
+**进程拉起与日志**
+
+- companion 以 `dws dev connect --channel custom --agent-cmd "node <repo>/scripts/dws-she-bridge.mjs" --agent-memory=false --daemon --alwayson <credentials/allowed flags>` 拉起 dws daemon；`--allowed-users`/`--allowed-groups` 由 launcher shim 从 env 模板转换为 flags。
+- shim 是 companion 管理的长驻子进程：它启动/接管 `dws dev connect --daemon --alwayson` 的 supervisor（解析 `connect daemon started (pid N)` / `logs:`），把 `daemon.log` 追加 tail 到自身 stdout（进入现有 connector `logs`），并监控 supervisor pid：
+  - wrapper 收到 SIGTERM/SIGINT（PWA 停止/重启、companion 退出）时停止 dws supervisor 再退出；
+  - wrapper 发现 supervisor 消失时以非零码退出，触发既有 `restartPolicy: on-failure` 自动重启；
+  - wrapper 发现父进程（companion）消失时自动停止 daemon，避免孤儿进程/单实例锁残留。
+- 已有外部启动的 dws daemon 在 companion 重启后会被 shim 接管（读取 `$DWS_CONFIG_DIR` 或 `~/.dws/connect/<dirKey>/daemon-state.json`），不会重复起第二个实例。
+- 手动启动的 `processMode: external` dws Connector 仍保持原样，可继续由 systemd/launchd 托管。
+
+**健康状态**
+
+- companion 优先通过 shim 执行 `dws dev connect status --json`，解析 `state`（`healthy`/`degraded`/`down`/`not_running`）、`pid`、`uptimeSec`/`connectedAgoSec`/`lastPushAgoSec`/`lastReplyAgoSec`、`lastError`、`supervised`、`detail`，并附带 `logPath`；结果进入 `/api/connectors/status` 与统一 operational-health 汇总（PWA Gateway 状态 pill/诊断）。
+- 若 status 探测失败且 Connector 配置了 `statusEndpoint`，回退到现有 loopback `/status` 探测；两者都不可用时展示明确探测错误。
+- PWA 的 dws CLI 状态（是否安装/版本/路径/安装提示）由 `GET /api/dws/status` 提供。dws 发行物默认复用用户已安装的 dws；本轮不实现自动下载安装（见 §8）。
+
 ## 6. 会话身份限制（dws v1.0.74 实测源码）
 
 我们检查了 dws v1.0.74 源码 `internal/helpers/connect_stream.go` / `connect_streaming.go`：
@@ -218,7 +283,9 @@ interface TaskWaitResultView {
 - **多会话隔离**：见 §6；需 dws 传递会话上下文或限定 owner 单会话（或使用 §5.4 的群共享模式）。
 - **/compact 限制**：总结轮依赖当前 AgentSession 的 runtime 上下文（Codex thread）自行总结；`/compact` 经 bridge 同步执行，若 dws 侧对 `--agent-cmd` 有短于 180s 的超时，需要在 dws 侧放宽或依赖 `SHE_DWS_COMPACT_TIMEOUT_MS`；bridge 一次性进程无法 hold 钉钉侧消息，压缩期间到达的消息会收到“稍候再试”的拒绝提示而非自动挂起转发。
 - **审批**：Codex sandbox 权限仍由 SHE 控制；若任务等待人工审批，`/wait` 会按终态返回 `needs_attention`（或 wrapper 超时提示任务仍在执行），不会在钉钉弹审批卡。
-- **companion 托管**：本阶段 Connector `processMode=external`，由用户/系统服务启动 dws；companion 的 PWA 配置、env 模板、进程拉起与 token 自动生成为 Phase 2。
+- **companion 托管**：Phase 2 已实现 `channel=dws` + `processMode=companion-managed` 的 env 模板、scoped token、进程拉起/重启/日志与健康探测；仍保留 `external` 兼容模式。真实钉钉凭据下的端到端联调未验证。
+- **dws 发行物自动安装**：默认复用已安装的 dws（`SHE_DWS_BINARY` → PATH → `~/.local/bin/dws`）；PWA 只做检测与手动安装提示（`npm install -g dingtalk-workspace-cli`），未实现自动 npm 下载/校验安装。
+- **dws 凭据命令行暴露**：v1.0.74 的 `dws dev connect` 不接受 env 文件，也不从通用 env 读取 robot secret；使用 `DWS_CLIENT_ID/DWS_CLIENT_SECRET` 时 secret 会出现在 dws supervisor argv（`ps` 可见）。推荐使用 `DWS_UNIFIED_APP_ID`（dws 运行时取 secret），详见 §5.5。
 
 ## 9. 验证
 
@@ -229,6 +296,10 @@ interface TaskWaitResultView {
   - `apps/control-plane/tests/context-compaction-service.spec.ts`：`/compact` 参数解析、总结→归档（先于 reset）→新会话→handover 一次性注入、问题路径 opener、失败/超时/取消/单飞/忙碌保护；
   - `apps/control-plane/tests/command-service.spec.ts`：`/compact` 分派与结果文本、压缩期间消息/`/submit` 拒绝、`/stop`/`/session new` 取消、群共享任务可见性；
   - `apps/control-plane/tests/connector-access.spec.ts` / `connector-registry.spec.ts` / `event-access.spec.ts`：群共享路由键、配置校验、allowlist principal 授权；
-  - `apps/control-plane/tests/gateway-session-commands.spec.ts`：群共享模式下任意成员 `/session new` 共享新会话。
+  - `apps/control-plane/tests/gateway-session-commands.spec.ts`：群共享模式下任意成员 `/session new` 共享新会话；
+  - `apps/companion/tests/dws-connector.spec.ts` / `connector-env.spec.ts` / `connector-process-manager.spec.ts` / `connectors.spec.ts` / `dws-connector-server.spec.ts`：dws 二进制解析、launcher 参数与凭据隔离、env 模板读写 0600、daemon 监督/日志/状态解析、健康聚合与 fallback、scoped token + SHA-256 登记、迁移；
+  - `apps/pwa/tests/connector-form.spec.ts` / `connector-setup.spec.ts`：dws 表单草稿、`groupConversationMode`、脱敏 env 状态与默认 id/env 路径；
+  - `apps/control-plane/tests/connector-registry.spec.ts`：`command` 字段校验与保留。
+- 真实 dws v1.0.74 手工集成（无真实钉钉凭据、fake credentials）：launcher `--status-json`、`--daemon --alwayson` 启动/日志 tail/`status`、SIGTERM 停止 supervisor 已验证；真实钉钉鉴权失败会走 `degraded`/`down` 与 `--alwayson` 重试路径。
 - 手工 dry-run：`dws dev connect --channel custom --agent-cmd "..." --dry-run` 可确认 custom invocations、`agent.memory=unsupported`、命令识别。
 - **未验证**：真实钉钉凭据下的端到端 Stream 收发、真实 dws daemon + 真实 Codex sandbox 的联调、CLI Access 管控是否影响建连、真实 Codex thread 上的 `/compact` 总结轮耗时与 dws `--agent-timeout` 交互、群共享模式在真实钉钉群消息（多发送者/多群）下的端到端会话归属（需用户环境验证）。

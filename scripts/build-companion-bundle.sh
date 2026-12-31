@@ -33,7 +33,7 @@ if [[ "${SHE_EMBED_CONNECTOR_ASSETS:-1}" != "0" ]]; then
   mkdir -p "$STAGE/apps/companion/connector-assets"
   cp -a "$CONNECTOR_ASSET_STAGE/connectors/." "$STAGE/apps/companion/connector-assets/"
 fi
-cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh "$STAGE/scripts/"
+cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh scripts/dws-she-bridge.mjs "$STAGE/scripts/"
 cp scripts/install-companion.sh scripts/install-companion.ps1 "$STAGE/scripts/"
 cp LICENSE README.md "$STAGE/"
 bash scripts/build-launcher-asset.sh "$OUT_DIR/she-launcher.mjs"

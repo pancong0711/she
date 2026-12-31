@@ -6,6 +6,7 @@ import {
   loadAgentRegistry,
   loadConnectorDefaults,
   loadConnectorEnv,
+  loadDwsCliStatus,
   loadConnectorStatuses,
   loadConnectors,
   loadFeishu4dshConnectorStatus,
@@ -27,6 +28,7 @@ import {
   type ConnectorStatusView,
   type ConnectorRegistryView,
   type ConnectorEnvStatus,
+  type DwsCliStatus,
   type Feishu4dshConnectorLatestCheck,
   type Feishu4dshConnectorStatus,
   type GatewayHealth,
@@ -66,6 +68,7 @@ const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const workspaces = ref<readonly WorkspaceView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
+const dwsCli = ref<DwsCliStatus | null>(null)
 const connectorDefaults = ref<ConnectorSetupDefaults | null>(null)
 const feishu4dshInstalling = ref(false)
 const feishu4dshLatestChecking = ref(false)
@@ -145,6 +148,7 @@ function onAccessRoleChange(connector: EditableConnector): void {
   if (connector.accessRole === 'owner') {
     connector.accessMode = 'owner-only'
     connector.allowedPlatformUserIds = ''
+    connector.groupConversationMode = ''
     return
   }
   connector.ownerPlatformUserId = ''
@@ -169,11 +173,21 @@ function connectorStatusFor(id: string): ConnectorStatusView | undefined {
 }
 
 function connectorChannelName(channel: string | undefined): string {
+  if (channel === 'dws') return 'DingTalk (dws)'
   return channel === 'dingtalk' ? 'DingTalk' : 'Feishu'
 }
 
 function connectorIssue(status: ConnectorStatusView | undefined): string {
   if (status === undefined) return ''
+  if (status.channel === 'dws') {
+    const state = status.dwsState ?? status.processState ?? 'unknown'
+    if (state === 'healthy') return ''
+    if (state === 'not_running') return status.dwsDetail || 'dws 守护进程未运行'
+    if (state === 'degraded' || state === 'down') {
+      return status.dwsDetail || status.dwsLastError || status.dwsError || (state === 'degraded' ? 'dws 连接降级（进程存活但未建立 Stream 或最近一次活动失败）' : 'dws 连接已停止')
+    }
+    return status.dwsError || status.error || 'dws 状态未知；请检查 dws CLI 与 connector env'
+  }
   if (!status.reachable) return '与 connector /status 端点不可达'
   // A recovered connector may retain a historical lastError; readiness is the
   // authoritative current state and must win over stale diagnostic text.
@@ -207,7 +221,7 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 async function refresh(): Promise<void> {
   loading.value = true
   invalidateQueries()
-  const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult, workspacesResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult, workspacesResult, dwsCliResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),
     loadAgentGroups(),
@@ -217,6 +231,7 @@ async function refresh(): Promise<void> {
     loadFeishu4dshConnectorStatus(),
     loadConnectorDefaults(),
     loadManagedWorkspaces(),
+    loadDwsCliStatus(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     controlPlaneHealth.value = gatewayResult.value
@@ -235,6 +250,7 @@ async function refresh(): Promise<void> {
   feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
   connectorDefaults.value = defaultsResult.status === 'fulfilled' ? defaultsResult.value : null
   workspaces.value = workspacesResult.status === 'fulfilled' ? workspacesResult.value : []
+  dwsCli.value = dwsCliResult.status === 'fulfilled' ? dwsCliResult.value : null
   const initialRows = connectors.value.map(connector => editableConnectorFromView(connector, undefined))
   connectorEnvStatuses.value = await hydrateEnvStatuses(initialRows)
   editableConnectors.value = initialRows.map(row => withConnectorEnvStatus(row, connectorEnvStatuses.value[row.id]))
@@ -358,9 +374,11 @@ async function addConnector(channel: ConnectorChannel = 'feishu'): Promise<void>
   const next = defaultConnectorDraft(channel, defaults)
   const rows = normalizeConnectorDrafts([...editableConnectors.value, next], { envRoot })
   editableConnectors.value = rows
-  connectorsMessage.value = channel === 'dingtalk'
-    ? '已添加钉钉 Connector，并自动分配 dingtalk-owner、9190 起的空闲状态端口和 env 文件。填写 Client ID/Secret 后保存并启动。'
-    : '已添加飞书 Connector，并自动分配 feishu-owner、9090 起的空闲状态端口和 env 文件。填写 App ID/Secret 后保存并启动。'
+  connectorsMessage.value = channel === 'dws'
+    ? '已添加钉钉 (dws) Connector，并自动分配 dws-owner 与 env 文件。填写 dws 机器人 Client ID/Secret（或 Unified App ID）与允许用户/群后保存并启动。'
+    : channel === 'dingtalk'
+      ? '已添加钉钉 Connector，并自动分配 dingtalk-owner、9190 起的空闲状态端口和 env 文件。填写 Client ID/Secret 后保存并启动。'
+      : '已添加飞书 Connector，并自动分配 feishu-owner、9090 起的空闲状态端口和 env 文件。填写 App ID/Secret 后保存并启动。'
 }
 
 async function deleteConnector(index: number): Promise<void> {
@@ -465,6 +483,47 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
   const row = editableConnectors.value[index]
   if (row === undefined) throw new Error('connector row no longer exists')
   const existing = connectorEnvStatuses.value[row.id]
+  if (row.channel === 'dws') {
+    const nonSecretChanged = existing !== undefined && (
+      (existing.path ?? '') !== row.envFile.trim()
+      || (existing.clientId ?? '') !== row.clientId.trim()
+      || (existing.unifiedAppId ?? '') !== row.unifiedAppId.trim()
+      || (existing.allowedUsers ?? '') !== row.allowedUsers.trim()
+      || (existing.allowedGroups ?? '') !== row.allowedGroups.trim()
+      || (existing.actorId ?? '') !== row.actorId.trim()
+      || (existing.conversationKey ?? '') !== row.conversationKey.trim()
+      || String(existing.compactTimeoutMs ?? '') !== row.compactTimeoutMs.trim()
+    )
+    const hasUnified = row.unifiedAppId.trim() !== ''
+    if (!hasUnified) {
+      if (row.clientSecret.trim() === '') {
+        if (row.envSecretConfigured && !nonSecretChanged) return
+        if (existing?.clientSecretConfigured === true && nonSecretChanged) {
+          throw new Error('修改 dws Client ID 或其他凭据配置时，需要重新输入 dws Client Secret')
+        }
+        if (row.clientId.trim() === '') throw new Error('首次配置需要填写 dws Client ID 和 Client Secret（或填写 Unified App ID）')
+        throw new Error('首次配置需要填写 dws Client Secret')
+      }
+      if (row.clientId.trim() === '') throw new Error('填写 dws Client Secret 时也必须填写 Client ID')
+    }
+    const env = await saveConnectorEnv(row.id, {
+      channel: 'dws',
+      clientId: row.clientId.trim(),
+      clientSecret: row.clientSecret,
+      unifiedAppId: row.unifiedAppId.trim(),
+      allowedUsers: row.allowedUsers,
+      allowedGroups: row.allowedGroups,
+      actorId: row.actorId.trim(),
+      conversationKey: row.conversationKey.trim(),
+      compactTimeoutMs: row.compactTimeoutMs.trim(),
+    })
+    row.clientSecret = ''
+    row.envConfigured = env.credentialsConfigured === true
+    row.envSecretConfigured = env.clientSecretConfigured === true || env.unifiedAppIdConfigured === true
+    row.envError = ''
+    connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [row.id]: env }
+    return
+  }
   if (row.channel === 'dingtalk') {
     const nonSecretChanged = existing !== undefined && (
       (existing.path ?? '') !== row.envFile.trim()
@@ -678,6 +737,7 @@ onBeforeUnmount(() => {
             <span class="pill pill-muted">{{ connectors.length }} registered</span>
             <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector('feishu')">添加飞书 Connector</button>
             <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector('dingtalk')">添加钉钉 Connector</button>
+            <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector('dws')">添加钉钉 (dws) Connector</button>
             <button class="primary" :disabled="connectorsSaving || loading" @click="saveConnectorRegistry">
               {{ connectorsSaving ? '保存中…' : '保存 Registry' }}
             </button>
@@ -696,6 +756,8 @@ onBeforeUnmount(() => {
             <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
             <div><span>安装状态</span><b :class="feishu4dshNeedsUpdate() ? 'warn-text' : ''">{{ feishu4dshInstallStatus() }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
+            <div><span>dws CLI</span><b :class="dwsCli?.installed ? '' : 'warn-text'">{{ dwsCli === null ? '探测中/未知' : dwsCli.installed ? `installed ${dwsCli.version ?? ''} (${dwsCli.command ?? ''})` : 'not installed' }}</b></div>
+            <div v-if="dwsCli !== null && !dwsCli.installed"><span>dws 安装提示</span><b class="warn-text">{{ dwsCli.installHint }}</b></div>
             <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
             <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>
           </div>
@@ -714,7 +776,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="editableConnectors.length === 0" class="empty-routes">
-          还没有 Connector。点击“添加飞书 Connector”或“添加钉钉 Connector”，页面会自动填入可用的 connectorId、状态端口和带日期前缀的 env 文件路径。
+          还没有 Connector。点击“添加飞书 Connector”“添加钉钉 Connector”或“添加钉钉 (dws) Connector”，页面会自动填入可用的 connectorId、状态端口（dws 使用 `dws dev connect status --json`）和带日期前缀的 env 文件路径。
         </div>
 
         <article v-for="(connector, index) in editableConnectors" :key="`${connector.id}-${index}`" class="connector-instance">
@@ -739,11 +801,19 @@ onBeforeUnmount(() => {
               <span :class="['pill', connectorStatusFor(connector.id)?.process?.running ? 'succeeded' : 'pill-muted']">
                 process {{ connectorStatusFor(connector.id)?.process?.running ? 'running' : 'stopped' }}
               </span>
-              <span :class="['pill', connectorStatusFor(connector.id)?.platformConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.lastEventAt ? 'warn' : 'pill-muted')]">
-                {{ connector.channel }} {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : connectorStatusFor(connector.id)?.platformReconnecting ? 'reconnecting' : connectorStatusFor(connector.id)?.lastEventAt ? 'events received' : 'not connected' }}
+              <span v-if="connector.channel === 'dws'" :class="['pill', connectorStatusFor(connector.id)?.dwsState === 'healthy' ? 'succeeded' : (connectorStatusFor(connector.id)?.dwsState === 'degraded' ? 'warn' : 'pill-muted')]">
+                dws {{ connectorStatusFor(connector.id)?.dwsState ?? connectorStatusFor(connector.id)?.processState ?? 'unknown' }}
               </span>
-              <span :class="['pill', connectorStatusFor(connector.id)?.sheConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.sheState === 'ready' ? 'warn' : 'pill-muted')]">
-                SHE {{ connectorStatusFor(connector.id)?.sheConnected ? 'connected' : connectorStatusFor(connector.id)?.sheState ? `state: ${connectorStatusFor(connector.id)?.sheState}` : 'not connected' }}
+              <template v-else>
+                <span :class="['pill', connectorStatusFor(connector.id)?.platformConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.lastEventAt ? 'warn' : 'pill-muted')]">
+                  {{ connector.channel }} {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : connectorStatusFor(connector.id)?.platformReconnecting ? 'reconnecting' : connectorStatusFor(connector.id)?.lastEventAt ? 'events received' : 'not connected' }}
+                </span>
+                <span :class="['pill', connectorStatusFor(connector.id)?.sheConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.sheState === 'ready' ? 'warn' : 'pill-muted')]">
+                  SHE {{ connectorStatusFor(connector.id)?.sheConnected ? 'connected' : connectorStatusFor(connector.id)?.sheState ? `state: ${connectorStatusFor(connector.id)?.sheState}` : 'not connected' }}
+                </span>
+              </template>
+              <span v-if="connector.accessRole === 'user' && connector.groupConversationMode !== ''" class="pill pill-muted">
+                群聊 {{ connector.groupConversationMode === 'shared' ? '共享会话' : '按用户隔离' }}
               </span>
               <span :class="['pill', connectorStatusFor(connector.id)?.ready ? 'succeeded' : 'warn']">
                 {{ connectorStatusFor(connector.id)?.ready ? 'ready' : 'not ready' }}
@@ -754,7 +824,7 @@ onBeforeUnmount(() => {
           <div class="connector-form-grid">
             <label>
               显示名称
-              <input v-model="connector.label" :placeholder="connector.channel === 'dingtalk' ? '钉钉 Connector' : '飞书 Connector'" />
+              <input v-model="connector.label" :placeholder="connector.channel === 'dws' ? '钉钉 (dws) Connector' : connector.channel === 'dingtalk' ? '钉钉 Connector' : '飞书 Connector'" />
             </label>
             <label>
               Connector 类型
@@ -779,6 +849,15 @@ onBeforeUnmount(() => {
                 <option value="allowlist">访问名单（推荐）</option>
                 <option value="open">任意平台用户（显式 open）</option>
               </select>
+            </label>
+            <label v-if="connector.accessRole === 'user'">
+              群聊会话模式
+              <select v-model="connector.groupConversationMode">
+                <option value="">默认（per-user，按发送者隔离）</option>
+                <option value="per-user">per-user · 群内按发送者隔离</option>
+                <option value="shared">shared · 群内共享同一会话</option>
+              </select>
+              <small class="muted small-note">仅作用于群聊：shared 模式下群内所有成员共享同一个 AgentSession/ConversationRoute（发送者仍记录在消息与审计中）；私聊始终按用户隔离。</small>
             </label>
             <label>
               Team
@@ -858,7 +937,7 @@ onBeforeUnmount(() => {
                 <input v-model="connector.appSecret" type="password" autocomplete="new-password" spellcheck="false" :placeholder="connector.envSecretConfigured ? '已配置；留空不修改' : '输入 App Secret'" />
               </label>
             </template>
-            <template v-else>
+            <template v-else-if="connector.channel === 'dingtalk'">
               <label>
                 DingTalk Client ID
                 <input v-model="connector.clientId" autocomplete="off" spellcheck="false" placeholder="钉钉应用 Client ID" />
@@ -872,7 +951,35 @@ onBeforeUnmount(() => {
                 <input v-model="connector.robotCode" autocomplete="off" spellcheck="false" placeholder="钉钉机器人 Robot Code" />
               </label>
             </template>
-            <label>
+            <template v-else>
+              <label>
+                dws Client ID（DWS_CLIENT_ID）
+                <input v-model="connector.clientId" autocomplete="off" spellcheck="false" placeholder="机器人 Client ID / AppKey" />
+                <small class="muted small-note">与 Secret 一起经 0600 env 文件保存；SHE 只把 env 文件路径交给 dws launcher shim。</small>
+              </label>
+              <label>
+                dws Client Secret（DWS_CLIENT_SECRET）
+                <input v-model="connector.clientSecret" type="password" autocomplete="new-password" spellcheck="false" :placeholder="connector.envSecretConfigured ? '已配置；留空不修改' : '输入 Client Secret'" />
+              </label>
+              <label>
+                Unified App ID（可选，DWS_UNIFIED_APP_ID）
+                <input v-model="connector.unifiedAppId" autocomplete="off" spellcheck="false" placeholder="填写后由 dws 运行时自行获取 secret，避免 secret 出现在命令行" />
+                <small class="muted small-note">优先使用；未填写时使用 Client ID + Client Secret。</small>
+              </label>
+              <label>
+                Allowed users（DWS_ALLOWED_USERS，可选）
+                <textarea v-model="connector.allowedUsers" rows="2" placeholder="staffId 列表，逗号或换行分隔；留空不限制" />
+              </label>
+              <label>
+                Allowed groups（DWS_ALLOWED_GROUPS，可选）
+                <textarea v-model="connector.allowedGroups" rows="2" placeholder="openConversationId 列表，逗号或换行分隔；留空不限制" />
+              </label>
+              <label>
+                SHE_DWS_ACTOR_ID（可选）
+                <input v-model="connector.actorId" autocomplete="off" spellcheck="false" placeholder="默认使用 Owner 平台用户 ID 或 connectorId" />
+              </label>
+            </template>
+            <label v-if="connector.channel !== 'dws'">
               Agent 过程进度模式
               <select v-model="connector.progressMode">
                 <option value="collapse">collapse（默认，压缩过程输出）</option>
@@ -881,7 +988,7 @@ onBeforeUnmount(() => {
               </select>
               <small class="muted small-note">写入 FEISHU4DSH_PROGRESS_MODE 或 DINGTALK4DSH_PROGRESS_MODE；不影响 Worker 独立最终结果。</small>
             </label>
-            <label>
+            <label v-if="connector.channel !== 'dws'">
               Worker 独立结果展示
               <select v-model="connector.workerTaskDisplay">
                 <option value="summary-only">summary-only（默认，仅汇总）</option>
@@ -896,15 +1003,19 @@ onBeforeUnmount(() => {
             <div class="connector-form-grid advanced-grid">
               <label>
                 Connector ID
-                <input v-model="connector.id" :readonly="connectorPersisted(connector.id)" :placeholder="connector.channel === 'dingtalk' ? 'dingtalk-owner' : 'feishu-owner'" />
+                <input v-model="connector.id" :readonly="connectorPersisted(connector.id)" :placeholder="connector.channel === 'dws' ? 'dws-owner' : connector.channel === 'dingtalk' ? 'dingtalk-owner' : 'feishu-owner'" />
               </label>
               <label>
                 Channel
                 <input v-model="connector.channel" readonly />
               </label>
               <label>
-                Status endpoint
-                <input v-model="connector.statusEndpoint" placeholder="http://127.0.0.1:9090/status" />
+                Status endpoint{{ connector.channel === 'dws' ? '（可选 fallback）' : '' }}
+                <input v-model="connector.statusEndpoint" :placeholder="connector.channel === 'dws' ? '默认使用 dws dev connect status --json；仅探测失败时回退此端点' : 'http://127.0.0.1:9090/status'" />
+              </label>
+              <label v-if="connector.channel === 'dws'">
+                dws 可执行文件（可选 command）
+                <input v-model="connector.command" autocomplete="off" spellcheck="false" placeholder="留空按 SHE_DWS_BINARY → PATH 的 dws → ~/.local/bin/dws 解析" />
               </label>
               <label>
                 Env file
@@ -939,7 +1050,7 @@ onBeforeUnmount(() => {
                   <option value="lark">Lark</option>
                 </select>
               </label>
-              <label class="check-field">
+              <label v-if="connector.channel !== 'dws'" class="check-field">
                 <input v-model="connector.requireMention" type="checkbox" />
                 群聊必须 @ 机器人
               </label>
@@ -953,7 +1064,7 @@ onBeforeUnmount(() => {
                   <input v-model="connector.allowedChatIds" placeholder="oc_xxx（留空不限制）" />
                 </label>
               </template>
-              <template v-else>
+              <template v-else-if="connector.channel === 'dingtalk'">
                 <label>
                   Allowed sender IDs
                   <input v-model="connector.allowedSenderIds" placeholder="staff-1,staff-2（留空不限制）" />
@@ -961,6 +1072,17 @@ onBeforeUnmount(() => {
                 <label>
                   Allowed conversation IDs
                   <input v-model="connector.allowedConversationIds" placeholder="cid-xxx（留空不限制）" />
+                </label>
+              </template>
+              <template v-else>
+                <label>
+                  SHE_DWS_CONVERSATION_KEY（可选）
+                  <input v-model="connector.conversationKey" autocomplete="off" spellcheck="false" placeholder="默认 dws:<connectorId>" />
+                  <small class="muted small-note">dws v1.0.74 custom 渠道未注入每会话 env 时使用的固定会话键；建议配合 allowedUsers/allowedGroups 限制使用范围。</small>
+                </label>
+                <label>
+                  SHE_DWS_COMPACT_TIMEOUT_MS（可选）
+                  <input v-model="connector.compactTimeoutMs" inputmode="numeric" placeholder="240000（1000-900000）" />
                 </label>
               </template>
             </div>
@@ -971,13 +1093,23 @@ onBeforeUnmount(() => {
             <div><span>Team</span><b>{{ connector.groupId.trim() || 'legacy' }}</b></div>
             <div><span>访问策略</span><b>{{ accessSummary(connector) }}</b></div>
             <div><span>{{ connector.accessRole === 'owner' ? 'Entry Agent' : 'Direct Worker Agent' }}</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
-            <div><span>status endpoint</span><b class="path-text">{{ connector.statusEndpoint || '-' }}</b></div>
+            <div><span>status endpoint</span><b class="path-text">{{ connector.statusEndpoint || (connector.channel === 'dws' ? 'dws dev connect status --json' : '-') }}</b></div>
+            <div v-if="connector.channel === 'dws'"><span>dws launcher</span><b class="path-text">{{ connector.command || 'auto (SHE_DWS_BINARY / PATH / ~/.local/bin/dws)' }}</b></div>
             <div><span>env file</span><b class="path-text">{{ connector.envFile || '-' }}</b></div>
             <div><span>pid</span><b>{{ connectorStatusFor(connector.id)?.process?.pid ?? '-' }}</b></div>
-            <div><span>last event</span><b>{{ connectorStatusFor(connector.id)?.lastEventAt ? new Date(connectorStatusFor(connector.id)!.lastEventAt!).toLocaleString() : '-' }}</b></div>
-            <div><span>SHE state</span><b>{{ connectorStatusFor(connector.id)?.sheState ?? '-' }}</b></div>
-            <div><span>SHE protocol</span><b>{{ connectorStatusFor(connector.id)?.sheProtocolVersion ?? '-' }}</b></div>
-            <div><span>SHE server</span><b>{{ connectorStatusFor(connector.id)?.sheServerVersion ?? '-' }}</b></div>
+            <template v-if="connector.channel === 'dws'">
+              <div><span>dws state</span><b :class="connectorStatusFor(connector.id)?.dwsState === 'healthy' ? '' : 'warn-text'">{{ connectorStatusFor(connector.id)?.dwsState ?? 'unknown' }}</b></div>
+              <div><span>dws detail</span><b>{{ connectorStatusFor(connector.id)?.dwsDetail || '-' }}</b></div>
+              <div><span>dws 最近收消息</span><b>{{ connectorStatusFor(connector.id)?.dwsLastPushAgoSec !== null && connectorStatusFor(connector.id)?.dwsLastPushAgoSec !== undefined ? `${connectorStatusFor(connector.id)!.dwsLastPushAgoSec}s ago` : '暂无' }}</b></div>
+              <div><span>dws 最近回复</span><b>{{ connectorStatusFor(connector.id)?.dwsLastReplyAgoSec !== null && connectorStatusFor(connector.id)?.dwsLastReplyAgoSec !== undefined ? `${connectorStatusFor(connector.id)!.dwsLastReplyAgoSec}s ago` : '暂无' }}</b></div>
+              <div v-if="connectorStatusFor(connector.id)?.dwsLastError"><span>dws last error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.dwsLastError }}</b></div>
+              <div v-if="connectorStatusFor(connector.id)?.dwsError"><span>dws 探测错误</span><b class="error-text">{{ connectorStatusFor(connector.id)?.dwsError }}</b></div>
+              <div v-if="connectorStatusFor(connector.id)?.dwsLogPath"><span>dws log</span><b class="path-text">{{ connectorStatusFor(connector.id)?.dwsLogPath }}</b></div>
+            </template>
+            <div v-if="connector.channel !== 'dws'"><span>last event</span><b>{{ connectorStatusFor(connector.id)?.lastEventAt ? new Date(connectorStatusFor(connector.id)!.lastEventAt!).toLocaleString() : '-' }}</b></div>
+            <div v-if="connector.channel !== 'dws'"><span>SHE state</span><b>{{ connectorStatusFor(connector.id)?.sheState ?? '-' }}</b></div>
+            <div v-if="connector.channel !== 'dws'"><span>SHE protocol</span><b>{{ connectorStatusFor(connector.id)?.sheProtocolVersion ?? '-' }}</b></div>
+            <div v-if="connector.channel !== 'dws'"><span>SHE server</span><b>{{ connectorStatusFor(connector.id)?.sheServerVersion ?? '-' }}</b></div>
             <div><span>{{ connectorChannelName(connector.channel) }} transport</span><b>{{ connectorStatusFor(connector.id)?.transportConnected === true ? 'connected' : 'not connected' }}</b></div>
             <div v-if="connectorStatusFor(connector.id)?.platformError"><span>{{ connectorChannelName(connector.channel) }} error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.platformError?.message }}</b></div>
             <div v-if="connectorStatusFor(connector.id)?.sheError"><span>SHE error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.sheError?.message }}</b></div>

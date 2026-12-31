@@ -1,6 +1,6 @@
 /** Pure helpers for prefilled and conflict-free connector drafts. */
 
-export type ConnectorChannel = 'feishu' | 'dingtalk'
+export type ConnectorChannel = 'feishu' | 'dingtalk' | 'dws'
 
 export const DEFAULT_CONNECTOR_ID = 'feishu-owner'
 export const DEFAULT_CONNECTOR_PORT = 9090
@@ -17,10 +17,17 @@ export const CONNECTOR_CHANNEL_DEFAULTS = Object.freeze({
     port: 9190,
     capabilities: 'text.inbound, text.outbound, markdown.outbound',
   }),
+  dws: Object.freeze({
+    connectorId: 'dws-owner',
+    port: 9290,
+    capabilities: 'text.inbound, text.outbound, markdown.outbound',
+  }),
 } as const)
 
 export function connectorChannelDefaults(channel: ConnectorChannel | string) {
-  return channel === 'dingtalk' ? CONNECTOR_CHANNEL_DEFAULTS.dingtalk : CONNECTOR_CHANNEL_DEFAULTS.feishu
+  if (channel === 'dingtalk') return CONNECTOR_CHANNEL_DEFAULTS.dingtalk
+  if (channel === 'dws') return CONNECTOR_CHANNEL_DEFAULTS.dws
+  return CONNECTOR_CHANNEL_DEFAULTS.feishu
 }
 
 export interface ConnectorDraftIdentity {
@@ -34,7 +41,7 @@ export interface ConnectorSetupDefaults {
   readonly connectorId: string
   readonly label: string
   readonly channel: string
-  readonly statusEndpoint: string
+  readonly statusEndpoint?: string
   readonly processMode: 'companion-managed' | 'external'
   readonly envFile: string
   readonly envRoot: string
@@ -134,10 +141,14 @@ export function normalizeConnectorDrafts<T extends ConnectorDraftIdentity>(
   return rows.map((row, index) => {
     const channelDefaults = connectorChannelDefaults('channel' in row && typeof row.channel === 'string' ? row.channel : 'feishu')
     const rowBasePort = options.basePort ?? channelDefaults.port
+    const isDws = 'channel' in row && (row as { channel?: string }).channel === 'dws'
     const fallbackId = channelDefaults.connectorId
     const id = uniqueConnectorId(row.id === '' ? (index === 0 ? fallbackId : `${fallbackId}-${String(index + 1)}`) : row.id, usedIds, fallbackId)
     usedIds.add(id)
-    const statusEndpoint = uniqueEndpoint(row.statusEndpoint, usedEndpoints, rowBasePort)
+    const requestedEndpoint = String(row.statusEndpoint ?? '').trim()
+    const statusEndpoint = isDws && requestedEndpoint === ''
+      ? ''
+      : uniqueEndpoint(requestedEndpoint, usedEndpoints, rowBasePort)
     const resolvedPort = endpointPort(statusEndpoint)
     if (resolvedPort !== undefined) usedEndpoints.add(resolvedPort)
     const requestedEnvFile = String(row.envFile ?? '').trim()

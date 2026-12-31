@@ -7,14 +7,16 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 
 export const FEISHU_CONNECTOR_BASE_ID = 'feishu-owner'
 export const DINGTALK_CONNECTOR_BASE_ID = 'dingtalk-owner'
+export const DWS_CONNECTOR_BASE_ID = 'dws-owner'
 export const FEISHU_CONNECTOR_BASE_PORT = 9090
 export const DINGTALK_CONNECTOR_BASE_PORT = 9190
 export const FEISHU_CONNECTOR_CAPABILITIES = Object.freeze(['text.inbound', 'text.outbound', 'card.outbound'])
 export const DINGTALK_CONNECTOR_CAPABILITIES = Object.freeze(['text.inbound', 'text.outbound', 'markdown.outbound'])
+export const DWS_CONNECTOR_CAPABILITIES = Object.freeze(['text.inbound', 'text.outbound', 'markdown.outbound'])
 export const TASK_PROGRESS_MODES = Object.freeze(['collapse', 'compact', 'verbose'])
 export const WORKER_TASK_DISPLAY_MODES = Object.freeze(['summary-only', 'visible'])
 
-const SECRET_KEYS = new Set(['FEISHU_APP_SECRET', 'DINGTALK_CLIENT_SECRET'])
+const SECRET_KEYS = new Set(['FEISHU_APP_SECRET', 'DINGTALK_CLIENT_SECRET', 'DWS_CLIENT_SECRET'])
 
 function valueOf(input, key) {
   const value = input?.[key]
@@ -111,6 +113,7 @@ export function connectorChannel(value) {
   const channel = String(value ?? '').trim().toLowerCase()
   if (channel === '' || channel === 'feishu') return 'feishu'
   if (channel === 'dingtalk') return 'dingtalk'
+  if (channel === 'dws') return 'dws'
   throw new Error(`unsupported connector channel for managed env: ${channel}`)
 }
 
@@ -135,6 +138,15 @@ function endpointPort(endpoint) {
 
 export function connectorSetupDefaultsFor(channelValue) {
   const channel = connectorChannel(channelValue)
+  if (channel === 'dws') {
+    return {
+      channel,
+      baseId: DWS_CONNECTOR_BASE_ID,
+      basePort: 0,
+      label: '钉钉 (dws) Connector',
+      capabilities: [...DWS_CONNECTOR_CAPABILITIES],
+    }
+  }
   if (channel === 'dingtalk') {
     return {
       channel,
@@ -168,8 +180,11 @@ export function nextConnectorDefaults(existing = [], options = {}) {
     connectorId = `${setup.baseId}-${String(sequence)}`
   }
 
+  const isDws = setup.channel === 'dws'
   let port = setup.basePort
-  while (usedPorts.has(port)) port += 1
+  if (!isDws) {
+    while (usedPorts.has(port)) port += 1
+  }
 
   let envFile = join(envRoot, connectorEnvFileName(connectorId, now))
   if (envFiles.has(envFile)) {
@@ -186,7 +201,7 @@ export function nextConnectorDefaults(existing = [], options = {}) {
     connectorId,
     label: sequence === 1 ? setup.label : `${setup.label} ${String(sequence)}`,
     channel: setup.channel,
-    statusEndpoint: `http://127.0.0.1:${String(port)}/status`,
+    ...(isDws ? {} : { statusEndpoint: `http://127.0.0.1:${String(port)}/status` }),
     processMode: 'companion-managed',
     envFile,
     envRoot,
@@ -285,6 +300,78 @@ export function normalizeDingTalkConnectorInput(input) {
   }
 }
 
+function normalizeConnectorStringList(value, label, maxItems = 100) {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(/[,\n]/)
+  const items = raw.map(item => String(item ?? '').trim()).filter(Boolean)
+  if (items.length > maxItems) throw new Error(`${label} has too many entries`)
+  for (const item of items) envValue(item, label, 300)
+  return [...new Set(items)]
+}
+
+export function normalizeDwsConnectorInput(input) {
+  const clientId = valueOf(input, 'clientId')
+  if (clientId !== '') envValue(clientId, 'DWS_CLIENT_ID', 300)
+  const clientSecret = valueOf(input, 'clientSecret')
+  if (clientSecret.length > 2_048) throw new Error('DWS_CLIENT_SECRET is too long')
+  const unifiedAppId = optionalEnvValue(input?.unifiedAppId, 'DWS_UNIFIED_APP_ID', 300)
+  if (clientId === '' && clientSecret === '' && unifiedAppId === undefined) {
+    throw new Error('dws connector requires DWS_CLIENT_ID + DWS_CLIENT_SECRET or DWS_UNIFIED_APP_ID')
+  }
+  if (clientId === '' && clientSecret !== '') throw new Error('DWS_CLIENT_ID is required when DWS_CLIENT_SECRET is set')
+  if (clientId !== '' && clientSecret === '' && unifiedAppId === undefined) {
+    throw new Error('DWS_CLIENT_SECRET is required when DWS_CLIENT_ID is set')
+  }
+  const allowedUsers = normalizeConnectorStringList(input?.allowedUsers, 'DWS_ALLOWED_USERS')
+  const allowedGroups = normalizeConnectorStringList(input?.allowedGroups, 'DWS_ALLOWED_GROUPS')
+  const actorId = optionalEnvValue(input?.actorId, 'SHE_DWS_ACTOR_ID', 300)
+  const conversationKey = optionalEnvValue(input?.conversationKey, 'SHE_DWS_CONVERSATION_KEY', 300)
+  let compactTimeoutMs
+  if (input?.compactTimeoutMs !== undefined && String(input.compactTimeoutMs).trim() !== '') {
+    compactTimeoutMs = Number(input.compactTimeoutMs)
+    if (!Number.isInteger(compactTimeoutMs) || compactTimeoutMs < 1_000 || compactTimeoutMs > 900_000) {
+      throw new Error('SHE_DWS_COMPACT_TIMEOUT_MS must be an integer between 1000 and 900000')
+    }
+  }
+  return {
+    channel: 'dws',
+    clientId,
+    clientSecret,
+    ...(unifiedAppId === undefined ? {} : { unifiedAppId }),
+    allowedUsers,
+    allowedGroups,
+    ...(actorId === undefined ? {} : { actorId }),
+    ...(conversationKey === undefined ? {} : { conversationKey }),
+    ...(compactTimeoutMs === undefined ? {} : { compactTimeoutMs }),
+  }
+}
+
+export function serializeDwsConnectorEnv(input) {
+  const connectorId = controlFree(input.connectorId, 'connectorId', 160)
+  const config = normalizeDwsConnectorInput(input)
+  const actorId = envValue(config.actorId ?? connectorId, 'SHE_DWS_ACTOR_ID', 300)
+  const conversationKey = envValue(config.conversationKey ?? `dws:${connectorId}`, 'SHE_DWS_CONVERSATION_KEY', 300)
+  const lines = [
+    '# Generated by SHE companion for the dws (DingTalk Workspace CLI) connector.',
+    '# Keep this file mode 0600. SHE does not put its values into the Connector Registry.',
+    `SHE_DWS_CONNECTOR_ID=${connectorId}`,
+    `SHE_DWS_ACTOR_ID=${actorId}`,
+    `SHE_DWS_CONVERSATION_KEY=${conversationKey}`,
+  ]
+  if (config.compactTimeoutMs !== undefined) lines.push(`SHE_DWS_COMPACT_TIMEOUT_MS=${String(config.compactTimeoutMs)}`)
+  if (input.socketPath !== undefined && String(input.socketPath).trim() !== '') {
+    lines.push(`SHE_CONTROL_SOCKET=${envValue(input.socketPath, 'SHE_CONTROL_SOCKET', 2_000)}`)
+  }
+  if (input.tokenFile !== undefined && String(input.tokenFile).trim() !== '') {
+    lines.push(`SHE_CONNECTOR_TOKEN_FILE=${envValue(input.tokenFile, 'SHE_CONNECTOR_TOKEN_FILE', 2_000)}`)
+  }
+  if (config.clientId !== '') lines.push(`DWS_CLIENT_ID=${envValue(config.clientId, 'DWS_CLIENT_ID', 300)}`)
+  if (config.clientSecret !== '') lines.push(`DWS_CLIENT_SECRET=${envValue(config.clientSecret, 'DWS_CLIENT_SECRET', 2_048)}`)
+  if (config.unifiedAppId !== undefined) lines.push(`DWS_UNIFIED_APP_ID=${envValue(config.unifiedAppId, 'DWS_UNIFIED_APP_ID', 300)}`)
+  if (config.allowedUsers.length > 0) lines.push(`DWS_ALLOWED_USERS=${config.allowedUsers.join(',')}`)
+  if (config.allowedGroups.length > 0) lines.push(`DWS_ALLOWED_GROUPS=${config.allowedGroups.join(',')}`)
+  return `${lines.join('\n')}\n`
+}
+
 export function serializeFeishuConnectorEnv(input) {
   const connectorId = controlFree(input.connectorId, 'connectorId', 160)
   const healthPort = Number(input.healthPort)
@@ -342,6 +429,7 @@ export function serializeDingTalkConnectorEnv(input) {
 
 export function serializeConnectorEnv(input) {
   const channel = connectorChannel(input?.channel)
+  if (channel === 'dws') return serializeDwsConnectorEnv(input)
   return channel === 'dingtalk' ? serializeDingTalkConnectorEnv(input) : serializeFeishuConnectorEnv(input)
 }
 
@@ -369,9 +457,11 @@ export async function readManagedConnectorEnv(path, envRoot) {
   if (!info.isFile()) throw new Error('connector envFile is not a regular file')
   const text = await readFile(target, 'utf8')
   const env = parseEnvText(text)
-  const channel = typeof env.DINGTALK_CLIENT_ID === 'string' || typeof env.DINGTALK_CLIENT_SECRET === 'string'
-    ? 'dingtalk'
-    : 'feishu'
+  const channel = typeof env.DWS_CLIENT_ID === 'string' || typeof env.DWS_CLIENT_SECRET === 'string' || typeof env.DWS_UNIFIED_APP_ID === 'string'
+    ? 'dws'
+    : typeof env.DINGTALK_CLIENT_ID === 'string' || typeof env.DINGTALK_CLIENT_SECRET === 'string'
+      ? 'dingtalk'
+      : 'feishu'
   const base = {
     path: target,
     exists: true,
@@ -379,8 +469,32 @@ export async function readManagedConnectorEnv(path, envRoot) {
     permissionsOk: (info.mode & 0o077) === 0,
     channel,
     sheControlSocketConfigured: typeof env.SHE_CONTROL_SOCKET === 'string' && env.SHE_CONTROL_SOCKET !== '',
-    sheTokenFileConfigured: typeof env.SHE_TOKEN_FILE === 'string' && env.SHE_TOKEN_FILE !== '',
+    sheTokenFileConfigured: (typeof env.SHE_TOKEN_FILE === 'string' && env.SHE_TOKEN_FILE !== '')
+      || (typeof env.SHE_CONNECTOR_TOKEN_FILE === 'string' && env.SHE_CONNECTOR_TOKEN_FILE !== ''),
     secretFields: [...SECRET_KEYS].filter(key => typeof env[key] === 'string' && env[key] !== ''),
+  }
+  if (channel === 'dws') {
+    const clientIdConfigured = typeof env.DWS_CLIENT_ID === 'string' && env.DWS_CLIENT_ID !== ''
+    const clientSecretConfigured = typeof env.DWS_CLIENT_SECRET === 'string' && env.DWS_CLIENT_SECRET !== ''
+    const unifiedAppIdConfigured = typeof env.DWS_UNIFIED_APP_ID === 'string' && env.DWS_UNIFIED_APP_ID !== ''
+    const compactRaw = env.SHE_DWS_COMPACT_TIMEOUT_MS
+    const compactTimeoutMs = compactRaw !== undefined && /^\d+$/.test(compactRaw) ? Number(compactRaw) : null
+    return {
+      ...base,
+      connectorId: env.SHE_DWS_CONNECTOR_ID ?? null,
+      healthPort: null,
+      clientId: env.DWS_CLIENT_ID ?? '',
+      clientIdConfigured,
+      clientSecretConfigured,
+      unifiedAppId: env.DWS_UNIFIED_APP_ID ?? '',
+      unifiedAppIdConfigured,
+      allowedUsers: env.DWS_ALLOWED_USERS ?? '',
+      allowedGroups: env.DWS_ALLOWED_GROUPS ?? '',
+      actorId: env.SHE_DWS_ACTOR_ID ?? '',
+      conversationKey: env.SHE_DWS_CONVERSATION_KEY ?? '',
+      compactTimeoutMs,
+      credentialsConfigured: unifiedAppIdConfigured || (clientIdConfigured && clientSecretConfigured),
+    }
   }
   if (channel === 'dingtalk') {
     const clientIdConfigured = typeof env.DINGTALK_CLIENT_ID === 'string' && env.DINGTALK_CLIENT_ID !== ''

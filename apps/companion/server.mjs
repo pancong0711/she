@@ -25,6 +25,7 @@ import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
 import { connectorStatuses, readConnectorRegistry } from './connectors.mjs'
 import { ConnectorProcessManager } from './connector-process-manager.mjs'
+import { describeDwsCli } from './dws-connector.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
@@ -269,6 +270,25 @@ async function migrateLegacyConnectorTokens() {
       continue
     }
     const env = parseConnectorEnvText(content)
+    const isDwsEnv = connector.channel === 'dws'
+      || typeof env.DWS_CLIENT_ID === 'string'
+      || typeof env.DWS_CLIENT_SECRET === 'string'
+      || typeof env.DWS_UNIFIED_APP_ID === 'string'
+    if (isDwsEnv) {
+      const scopedTokenFile = await ensureConnectorScopedToken(connector.id)
+      let next = content
+      if (env.SHE_CONNECTOR_TOKEN_FILE !== scopedTokenFile) {
+        next = upsertConnectorEnvValue(next, 'SHE_CONNECTOR_TOKEN_FILE', scopedTokenFile)
+      }
+      if (typeof env.SHE_TOKEN_FILE === 'string' && env.SHE_TOKEN_FILE.trim() !== '' && env.SHE_TOKEN_FILE.trim() !== scopedTokenFile) {
+        next = upsertConnectorEnvValue(next, 'SHE_TOKEN_FILE', scopedTokenFile)
+      }
+      if (next !== content) {
+        await writeManagedConnectorEnv(envPath, next, connectorEnvRoot)
+        migrated += 1
+      }
+      continue
+    }
     const configuredTokenFile = typeof env.SHE_TOKEN_FILE === 'string' && env.SHE_TOKEN_FILE.trim() !== ''
       ? env.SHE_TOKEN_FILE.trim()
       : inheritedTokenFile
@@ -1158,19 +1178,28 @@ async function connectorEnvStatus(id) {
 async function saveConnectorEnv(id, input) {
   const connector = await connectorRegistryRecord(id)
   if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
-  if (connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
-  const healthPort = healthPortOf(connector.statusEndpoint)
+  const isDws = connector.channel === 'dws'
+  if (!isDws && connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
+  const healthPort = isDws ? undefined : healthPortOf(connector.statusEndpoint)
   const connectorTokenFile = await ensureConnectorScopedToken(connector.id)
   const content = serializeConnectorEnv({
     ...input,
     channel: connector.channel,
     connectorId: connector.id,
     instanceLabel: connector.label,
-    healthPort,
+    ...(healthPort === undefined ? {} : { healthPort }),
     socketPath: controlSocketPath,
     tokenFile: connectorTokenFile,
-    cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
-    taskStateDir: join(connectorCursorRoot, `${connector.id}-tasks`),
+    ...(isDws
+      ? {
+          actorId: (typeof input?.actorId === 'string' && input.actorId.trim() !== ''
+            ? input.actorId.trim()
+            : connector.ownerPlatformUserId?.trim() || connector.id),
+        }
+      : {
+          cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
+          taskStateDir: join(connectorCursorRoot, `${connector.id}-tasks`),
+        }),
   })
   await writeManagedConnectorEnv(connector.envFile, content, connectorEnvRoot)
   return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)
@@ -2926,7 +2955,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'updates-apply', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'updates-apply', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'dws-status', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -3140,7 +3169,7 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/connectors/status') {
     try {
-      const statuses = await connectorStatuses(connectorsPath)
+      const statuses = await connectorStatuses(connectorsPath, { env: childEnv })
       sendJsonWithCors(request, response, 200, {
         ok: true,
         value: {
@@ -3151,6 +3180,14 @@ async function handleCompanionApi(request, response) {
           })),
         },
       })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/dws/status') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await describeDwsCli({ env: childEnv }) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }

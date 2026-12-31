@@ -160,14 +160,26 @@ export interface DingTalkConnectorEnvInput {
   readonly allowedConversationIds?: string
 }
 
-export type ConnectorEnvInput = FeishuConnectorEnvInput | DingTalkConnectorEnvInput
+export interface DwsConnectorEnvInput {
+  readonly channel: 'dws'
+  readonly clientId: string
+  readonly clientSecret: string
+  readonly unifiedAppId?: string
+  readonly allowedUsers?: string
+  readonly allowedGroups?: string
+  readonly actorId?: string
+  readonly conversationKey?: string
+  readonly compactTimeoutMs?: string
+}
+
+export type ConnectorEnvInput = FeishuConnectorEnvInput | DingTalkConnectorEnvInput | DwsConnectorEnvInput
 
 export interface ConnectorEnvStatus {
   readonly path: string
   readonly exists: boolean
   readonly mode?: number
   readonly permissionsOk: boolean
-  readonly channel?: 'feishu' | 'dingtalk' | null
+  readonly channel?: 'feishu' | 'dingtalk' | 'dws' | null
   readonly connectorId?: string | null
   readonly healthPort?: number | null
   readonly credentialsConfigured?: boolean
@@ -186,6 +198,14 @@ export interface ConnectorEnvStatus {
   readonly robotCodeConfigured?: boolean
   readonly allowedSenderIds?: string
   readonly allowedConversationIds?: string
+  /** DingTalk (dws) fields. */
+  readonly unifiedAppId?: string
+  readonly unifiedAppIdConfigured?: boolean
+  readonly allowedUsers?: string
+  readonly allowedGroups?: string
+  readonly actorId?: string
+  readonly conversationKey?: string
+  readonly compactTimeoutMs?: number | null
   readonly progressMode?: TaskProgressMode
   readonly workerTaskDisplay?: WorkerTaskDisplay
   readonly requireMention?: boolean
@@ -194,7 +214,7 @@ export interface ConnectorEnvStatus {
   readonly secretFields?: readonly string[]
 }
 
-export async function loadConnectorDefaults(channel: 'feishu' | 'dingtalk' = 'feishu', signal?: AbortSignal): Promise<ConnectorSetupDefaults> {
+export async function loadConnectorDefaults(channel: 'feishu' | 'dingtalk' | 'dws' = 'feishu', signal?: AbortSignal): Promise<ConnectorSetupDefaults> {
   const payload = await getJson<{ ok: boolean; value?: ConnectorSetupDefaults; error?: { message?: string } }>(`/api/connectors/defaults?channel=${encodeURIComponent(channel)}`, signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'connector defaults unavailable')
   return payload.value
@@ -249,6 +269,18 @@ export interface ConnectorStatusView {
   readonly processState?: string
   readonly lastEventAt?: number
   readonly startupFailure?: { readonly code?: string; readonly message?: string }
+  /** DingTalk (dws) daemon health (`dws dev connect status --json`). */
+  readonly dwsState?: string
+  readonly dwsPid?: number | null
+  readonly dwsSupervised?: boolean
+  readonly dwsDetail?: string
+  readonly dwsLastError?: string
+  readonly dwsError?: string
+  readonly dwsUptimeSec?: number | null
+  readonly dwsConnectedAgoSec?: number | null
+  readonly dwsLastPushAgoSec?: number | null
+  readonly dwsLastReplyAgoSec?: number | null
+  readonly dwsLogPath?: string
   readonly capabilities: readonly string[]
   readonly process?: ConnectorProcessView
 }
@@ -304,6 +336,18 @@ export async function stopConnector(id: string): Promise<ConnectorProcessView> {
   const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector stop failed: HTTP ${response.status}`)
   return payload.value
+}
+
+export interface DwsCliStatus {
+  readonly installed: boolean
+  readonly command: string | null
+  readonly version: string | null
+  readonly error: string
+  readonly installHint: string
+}
+
+export async function loadDwsCliStatus(signal?: AbortSignal): Promise<DwsCliStatus> {
+  return await getResult<DwsCliStatus>('/api/dws/status', signal)
 }
 
 export async function loadConnectorStatuses(signal?: AbortSignal): Promise<ConnectorStatusesView> {
