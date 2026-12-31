@@ -14,6 +14,7 @@ import {
   loadGatewayHealth,
   loadUserAgentGrants,
   checkFeishu4dshConnectorLatest,
+  installDwsCli,
   installFeishu4dshConnector,
   invalidateQueries,
   restartConnector,
@@ -69,6 +70,10 @@ const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const workspaces = ref<readonly WorkspaceView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
 const dwsCli = ref<DwsCliStatus | null>(null)
+const dwsCliInstalling = ref(false)
+const dwsCliInstallError = ref('')
+const dwsCliInstallNotice = ref('')
+const dwsCliInstallEvents = ref<JobEvent[]>([])
 const connectorDefaults = ref<ConnectorSetupDefaults | null>(null)
 const feishu4dshInstalling = ref(false)
 const feishu4dshLatestChecking = ref(false)
@@ -263,6 +268,61 @@ async function refreshLiveStatuses(signal?: AbortSignal): Promise<void> {
   // reads the lightweight status endpoint and avoids the N+1 env fan-out.
   const statusesResult = await loadConnectorStatuses(signal).catch(() => undefined)
   if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
+}
+
+function dwsCliNeedsUpdate(): boolean {
+  const status = dwsCli.value
+  if (status === null || !status.installed) return true
+  const target = status.targetVersion
+  if (target === undefined || target === '') return status.needsUpdate === true
+  return status.version !== target
+}
+
+async function installDwsCliFromPage(): Promise<void> {
+  if (dwsCliInstalling.value || feishu4dshInstalling.value) return
+  const version = dwsCli.value?.targetVersion ?? '1.0.74'
+  const confirmed = window.confirm(
+    `将安装固定版本 dingtalk-workspace-cli@${version} 到当前用户目录（不执行 sudo，不读取或写入 Connector 凭据与机器人 secret）。继续吗？`,
+  )
+  if (!confirmed) return
+  dwsCliInstalling.value = true
+  dwsCliInstallError.value = ''
+  dwsCliInstallNotice.value = ''
+  dwsCliInstallEvents.value = []
+  try {
+    const job = await installDwsCli(version)
+    let exitCode: number | null = null
+    for await (const event of streamJobEvents(job.id)) {
+      dwsCliInstallEvents.value = [...dwsCliInstallEvents.value, event]
+      if (event.type === 'done') {
+        exitCode = event.exitCode
+        break
+      }
+    }
+    await refresh()
+    if (exitCode !== 0) {
+      throw new Error(`dws CLI 安装任务失败（exit ${String(exitCode ?? 'unknown')}），请查看下方日志。`)
+    }
+    if (dwsCli.value?.installed === true) {
+      dwsCliInstallNotice.value = `dws CLI ${dwsCli.value.version ?? version} 已由 companion 安装到用户目录；宿主侧 dws Connector 会使用该受管二进制。`
+    } else {
+      dwsCliInstallError.value = `dws CLI 安装任务已结束，但状态探测仍显示未安装：${dwsCli.value?.error ?? '请查看安装日志'}`
+    }
+  } catch (cause) {
+    dwsCliInstallError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    dwsCliInstalling.value = false
+  }
+}
+
+function dwsCliInstallLog(): string {
+  return dwsCliInstallEvents.value.map(event => {
+    if (event.type === 'log') return `[${event.stream}] ${event.text}`
+    if (event.type === 'system') return event.text
+    if (event.type === 'done') return `done: ${event.status} exit=${event.exitCode}`
+    if (event.type === 'status') return `status: ${event.status}`
+    return ''
+  }).filter(Boolean).join('\n')
 }
 
 function feishu4dshBinaryState() {
@@ -756,23 +816,31 @@ onBeforeUnmount(() => {
             <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
             <div><span>安装状态</span><b :class="feishu4dshNeedsUpdate() ? 'warn-text' : ''">{{ feishu4dshInstallStatus() }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
-            <div><span>dws CLI</span><b :class="dwsCli?.installed ? '' : 'warn-text'">{{ dwsCli === null ? '探测中/未知' : dwsCli.installed ? `installed ${dwsCli.version ?? ''} (${dwsCli.command ?? ''})` : 'not installed' }}</b></div>
-            <div v-if="dwsCli !== null && !dwsCli.installed"><span>dws 安装提示</span><b class="warn-text">{{ dwsCli.installHint }}</b></div>
+            <div><span>dws CLI</span><b :class="dwsCli?.installed && !dwsCliNeedsUpdate() ? '' : 'warn-text'">{{ dwsCli === null ? '探测中/未知' : dwsCli.installed ? `installed ${dwsCli.version ?? 'unknown'}${dwsCli.managed ? ' · companion-managed' : ''} (${dwsCli.command ?? ''})` : 'not installed' }}</b></div>
+            <div><span>dws 目标版本</span><b>{{ dwsCli?.targetVersion ?? '1.0.74' }}</b></div>
+            <div v-if="dwsCli?.installRoot"><span>dws 安装目录</span><b class="path-text">{{ dwsCli.installRoot }}</b></div>
+            <div v-if="dwsCli !== null && (!dwsCli.installed || dwsCliNeedsUpdate())"><span>dws 安装提示</span><b class="warn-text">{{ dwsCli.installHint }}</b></div>
             <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
             <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>
           </div>
           <div class="job-actions">
-            <button class="primary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking" @click="installFeishu4dshConnectorFromPage">
+            <button class="primary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking || dwsCliInstalling" @click="installFeishu4dshConnectorFromPage">
               {{ feishu4dshInstalling ? '检查并安装中…' : feishu4dshConnector?.installed ? '检查上游并更新' : '检查上游并安装' }}
             </button>
-            <button class="secondary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking" @click="checkFeishu4dshLatestFromPage(true)">
+            <button class="secondary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking || dwsCliInstalling" @click="checkFeishu4dshLatestFromPage(true)">
               {{ feishu4dshLatestChecking ? '检查中…' : '检查上游最新版' }}
             </button>
-            <span class="muted small-note">只自动安装 SHE 已验证并固定 SHA-256 的版本；发现未验证新版本时会明确提示，不会静默安装。</span>
+            <button class="secondary" :disabled="dwsCliInstalling || feishu4dshInstalling" @click="installDwsCliFromPage">
+              {{ dwsCliInstalling ? '安装 dws CLI 中…' : dwsCliNeedsUpdate() ? '安装/更新 dws CLI' : '重新安装 dws CLI' }}
+            </button>
+            <span class="muted small-note">feishu4dsh：只自动安装 SHE 已验证并固定 SHA-256 的版本；dws CLI：只安装受管固定版本到宿主用户目录，不进入 sandbox，也不读写机器人 secret。</span>
           </div>
           <p v-if="feishu4dshInstallNotice" class="success-text">{{ feishu4dshInstallNotice }}</p>
           <p v-if="feishu4dshInstallError" class="error-text">{{ feishu4dshInstallError }}</p>
           <pre v-if="feishu4dshInstallLog()" class="job-log">{{ feishu4dshInstallLog() }}</pre>
+          <p v-if="dwsCliInstallNotice" class="success-text">{{ dwsCliInstallNotice }}</p>
+          <p v-if="dwsCliInstallError" class="error-text">{{ dwsCliInstallError }}</p>
+          <pre v-if="dwsCliInstallLog()" class="job-log">{{ dwsCliInstallLog() }}</pre>
         </div>
 
         <div v-if="editableConnectors.length === 0" class="empty-routes">

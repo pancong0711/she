@@ -9,6 +9,7 @@ import {
   type SandboxAgentRecipe,
   type SandboxAgentVersionResolution,
 } from '../api'
+import AgentRecipePicker from './AgentRecipePicker.vue'
 
 const props = defineProps<{ sandbox: SandboxView; brokerOnline: boolean }>()
 
@@ -232,14 +233,10 @@ function formatTime(value: number): string {
       <p v-if="recipesError" class="error-text">{{ recipesError }}</p>
       <p v-if="installWarning" class="warn-text">{{ installWarning }}</p>
       <div class="sandbox-tool-form">
-        <label>
-          Agent（一级）
-          <select v-model="selectedRecipeId">
-            <option v-for="recipe in recipes" :key="recipe.id" :value="recipe.id">
-              {{ recipe.label }} — {{ recipe.packageName }}
-            </option>
-          </select>
-        </label>
+        <div class="agent-recipe-field wide-label">
+          <span>Agent（一级）</span>
+          <AgentRecipePicker v-model="selectedRecipeId" :recipes="recipes" />
+        </div>
         <label>
           版本（二级，可手填）
           <input v-model="versionInput" list="agent-version-options" :placeholder="selectedRecipe?.version ?? '2.4.2'" />

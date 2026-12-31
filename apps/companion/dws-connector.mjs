@@ -1,9 +1,9 @@
 /** Pure resolution/launch/health helpers for companion-managed dws connectors. */
 
-import { accessSync, constants as fsConstants } from 'node:fs'
+import { accessSync, constants as fsConstants, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseConnectorEnvText } from './connector-env.mjs'
 
@@ -11,7 +11,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 export const DWS_CONNECTOR_LAUNCHER = join(here, 'dws-connector-launcher.mjs')
 export const DEFAULT_DWS_BRIDGE_SCRIPT = resolve(here, '../../scripts/dws-she-bridge.mjs')
-export const DWS_INSTALL_HINT = '安装 dws：npm install -g dingtalk-workspace-cli，或在 Connector 高级设置填写 dws 可执行文件路径（command）'
+export const DWS_CLI_PACKAGE = 'dingtalk-workspace-cli'
+export const DWS_CLI_VERSION = '1.0.74'
+export const DWS_INSTALL_HINT = `可由 companion 一键安装固定版本 ${DWS_CLI_PACKAGE}@${DWS_CLI_VERSION}，或在 Connector 高级设置填写 dws 可执行文件路径（command）`
 export const DWS_HEALTH_STATES = Object.freeze(['healthy', 'degraded', 'down', 'not_running'])
 
 function defaultIsExecutable(file) {
@@ -45,9 +47,68 @@ function pathEntries(env) {
   return value.split(delimiter).map(item => item.trim()).filter(Boolean)
 }
 
+function dwsHomeFromEnv(env, home) {
+  const explicit = typeof env?.SHE_HOME === 'string' && env.SHE_HOME.trim() !== '' ? env.SHE_HOME.trim() : ''
+  if (explicit !== '') return resolve(explicit)
+  if (process.platform === 'win32') {
+    const localAppData = typeof env?.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim() !== ''
+      ? env.LOCALAPPDATA.trim()
+      : join(home, 'AppData', 'Local')
+    return resolve(localAppData, 'SHE')
+  }
+  const dataHome = typeof env?.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim() !== ''
+    ? env.XDG_DATA_HOME.trim()
+    : join(home, '.local', 'share')
+  return resolve(dataHome, 'she')
+}
+
+/** Root directory for companion-managed dws CLI versions. */
+export function managedDwsInstallRoot(options = {}) {
+  const env = options.env ?? process.env
+  const home = options.home ?? (typeof env.HOME === 'string' && env.HOME.trim() !== '' ? env.HOME : homedir())
+  return join(dwsHomeFromEnv(env, home), 'tools', 'dws')
+}
+
+/** Path of the marker written by companion after a managed dws install. */
+export function managedDwsCurrentMarker(options = {}) {
+  return join(managedDwsInstallRoot(options), 'current.json')
+}
+
+function dwsBinaryNames() {
+  return process.platform === 'win32' ? ['dws.cmd', 'dws.exe', 'dws'] : ['dws']
+}
+
+/** Candidate executable paths inside an installed npm global prefix. */
+export function managedDwsBinaryCandidates(prefix, options = {}) {
+  const dirs = [join(prefix, 'bin'), prefix]
+  return dirs.flatMap(dir => dwsBinaryNames().map(name => join(dir, name)))
+}
+
+function readManagedDwsVersion(env, home) {
+  try {
+    const parsed = JSON.parse(readFileSync(managedDwsCurrentMarker({ env, home }), 'utf8'))
+    if (parsed?.schema !== 1 || typeof parsed.version !== 'string') return undefined
+    const version = parsed.version.trim()
+    return /^[0-9A-Za-z][0-9A-Za-z.+-]{0,79}$/.test(version) ? version : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function resolveManagedDwsBinary(env, home, isExecutable) {
+  const version = readManagedDwsVersion(env, home)
+  if (version === undefined) return undefined
+  const prefix = join(managedDwsInstallRoot({ env, home }), version)
+  for (const candidate of managedDwsBinaryCandidates(prefix)) {
+    if (isExecutable(candidate)) return candidate
+  }
+  return undefined
+}
+
 /**
  * Resolution order for the dws executable:
- * connector command override > SHE_DWS_BINARY > PATH `dws` > `~/.local/bin/dws`.
+ * connector command override > SHE_DWS_BINARY > companion-managed pinned
+ * install > PATH `dws` > `~/.local/bin/dws`.
  */
 export function resolveDwsBinary(options = {}) {
   const env = options.env ?? process.env
@@ -57,6 +118,8 @@ export function resolveDwsBinary(options = {}) {
   if (explicit !== '') return resolveExplicitCommand(explicit, env, isExecutable)
   const override = typeof env.SHE_DWS_BINARY === 'string' ? env.SHE_DWS_BINARY.trim() : ''
   if (override !== '') return resolveExplicitCommand(override, env, isExecutable)
+  const managed = resolveManagedDwsBinary(env, home, isExecutable)
+  if (managed !== undefined) return managed
   const binaryName = process.platform === 'win32' ? 'dws.exe' : 'dws'
   for (const dir of pathEntries(env)) {
     const candidate = join(dir, binaryName)
@@ -64,7 +127,7 @@ export function resolveDwsBinary(options = {}) {
   }
   const fallback = join(home, '.local', 'bin', binaryName)
   if (isExecutable(fallback)) return fallback
-  throw new Error(`dws CLI was not found (checked registry command, SHE_DWS_BINARY, PATH and ~/.local/bin/dws). ${DWS_INSTALL_HINT}`)
+  throw new Error(`dws CLI was not found (checked registry command, SHE_DWS_BINARY, companion-managed install, PATH and ~/.local/bin/dws). ${DWS_INSTALL_HINT}`)
 }
 
 export function sanitizeDwsDirKey(value) {
@@ -324,8 +387,31 @@ export async function describeDwsCli(options = {}) {
     } catch {
       version = null
     }
-    return { installed: true, command, version, error: '', installHint: DWS_INSTALL_HINT }
+    const installRoot = managedDwsInstallRoot(options)
+    const managedRelative = relative(installRoot, command)
+    const managed = managedRelative !== '' && !managedRelative.startsWith('..') && !isAbsolute(managedRelative)
+    return {
+      installed: true,
+      command,
+      version,
+      targetVersion: DWS_CLI_VERSION,
+      installRoot,
+      managed,
+      needsUpdate: version !== null && version !== DWS_CLI_VERSION,
+      error: '',
+      installHint: DWS_INSTALL_HINT,
+    }
   } catch (error) {
-    return { installed: false, command: null, version: null, error: safeError(error), installHint: DWS_INSTALL_HINT }
+    return {
+      installed: false,
+      command: null,
+      version: null,
+      targetVersion: DWS_CLI_VERSION,
+      installRoot: managedDwsInstallRoot(options),
+      managed: false,
+      needsUpdate: false,
+      error: safeError(error),
+      installHint: DWS_INSTALL_HINT,
+    }
   }
 }

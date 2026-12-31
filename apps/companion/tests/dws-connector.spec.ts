@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   augmentDwsArgs,
   buildDwsChildEnv,
+  DWS_CLI_VERSION,
   describeDwsCli,
   parseDwsEnvConfig,
   parseDwsStatusJson,
@@ -157,6 +158,36 @@ describe('dws connector helpers', () => {
     const argv = JSON.parse((await readFile(logFile, 'utf8')).trim()) as string[]
     expect(argv).toEqual(['dev', 'connect', 'status', '--json', '--robot-client-id', 'dws-client-id'])
     expect(argv).not.toContain('dws-client-secret')
+  })
+
+  it('prefers the companion-managed pinned dws install and reports target version', async () => {
+    const root = await tempDir()
+    const home = join(root, 'home')
+    const sheHome = join(root, 'she')
+    const prefix = join(sheHome, 'tools', 'dws', DWS_CLI_VERSION)
+    const prefixBin = join(prefix, 'bin')
+    await mkdir(prefixBin, { recursive: true })
+    const managed = await fakeDws(prefixBin)
+    const pathDir = join(root, 'path-bin')
+    await mkdir(pathDir, { recursive: true })
+    const onPath = await fakeDws(pathDir)
+    await writeFile(join(sheHome, 'tools', 'dws', 'current.json'), JSON.stringify({
+      schema: 1,
+      packageName: 'dingtalk-workspace-cli',
+      version: DWS_CLI_VERSION,
+      binary: managed,
+    }), { mode: 0o600 })
+
+    expect(resolveDwsBinary({ env: { SHE_HOME: sheHome, PATH: pathDir }, home })).toBe(managed)
+    expect(resolveDwsBinary({ env: { SHE_HOME: join(root, 'empty-she'), PATH: pathDir }, home })).toBe(onPath)
+    const status = await describeDwsCli({ env: { SHE_HOME: sheHome, PATH: pathDir }, home })
+    expect(status).toMatchObject({
+      installed: true,
+      command: managed,
+      targetVersion: DWS_CLI_VERSION,
+      managed: true,
+      needsUpdate: true,
+    })
   })
 
   it('reports dws CLI availability and version without throwing', async () => {

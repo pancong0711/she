@@ -147,6 +147,20 @@ describe('PWA layout guards', () => {
     expect(panel).not.toContain('v-for="agent in availableAgents(workspace)"')
   })
 
+  it('keeps only the curated sandbox agent images visible and puts the rest in a scrollable dropdown', () => {
+    const page = readFileSync(join(SRC, 'pages/SandboxesPage.vue'), 'utf8')
+    const tools = readFileSync(join(SRC, 'components/SandboxToolsPanel.vue'), 'utf8')
+    const picker = readFileSync(join(SRC, 'components/AgentRecipePicker.vue'), 'utf8')
+    expect(page).toContain('AgentRecipePicker')
+    expect(tools).toContain('AgentRecipePicker')
+    expect(page).not.toContain('v-for="recipe in sandboxAgentRecipes"')
+    expect(picker).toContain('groups.primary')
+    expect(picker).toContain('groups.secondary')
+    expect(picker).toContain('更多 Agent 镜像')
+    expect(picker).toContain('max-height: 220px')
+    expect(picker).toContain('overflow-y: auto')
+  })
+
   it('wires the sandbox apply-settings wizard through the unified transactional API', () => {
     const page = readFileSync(join(SRC, 'pages/SandboxesPage.vue'), 'utf8')
     expect(page).toContain('applySandboxSettings')

@@ -25,7 +25,7 @@ import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
 import { connectorStatuses, readConnectorRegistry } from './connectors.mjs'
 import { ConnectorProcessManager } from './connector-process-manager.mjs'
-import { describeDwsCli } from './dws-connector.mjs'
+import { DWS_CLI_PACKAGE, DWS_CLI_VERSION, describeDwsCli, managedDwsBinaryCandidates, managedDwsCurrentMarker } from './dws-connector.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
@@ -329,6 +329,7 @@ const JOB_KINDS = new Map([
   ['agent-migrate', 'AI agent 容器化迁移'],
   ['feishu4dsh-install', '安装/更新 feishu4dsh dsh 插件'],
   ['feishu4dsh-connector-install', '安装/更新 feishu4dsh standalone connector'],
+  ['dws-cli-install', '安装/更新 dws CLI（宿主侧钉钉连接器）'],
   ['agent-image-build', '构建预装 Agent 的 sandbox 镜像'],
 ])
 const jobs = new Map()
@@ -367,13 +368,13 @@ function appendLog(job, stream, text) {
   }
 }
 
-function runCommand(job, command, args, { allowFailure = false } = {}) {
+function runCommand(job, command, args, { allowFailure = false, env } = {}) {
   appendJobEvent(job, { type: 'system', text: `$ ${[command, ...args].join(' ')}` })
   return new Promise(resolvePromise => {
     let settled = false
     const child = spawn(command, args, {
       cwd: repoRoot,
-      env: { ...childEnv, CI: '1' },
+      env: { ...childEnv, CI: '1', ...(env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const finish = result => {
@@ -1155,6 +1156,76 @@ async function executeFeishu4dshConnectorInstall(job) {
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector install failed: ${error instanceof Error ? error.message : String(error)}` })
     throw error
   }
+}
+
+function dwsCliVersionPrefix(version) {
+  return join(paths.home, 'tools', 'dws', version)
+}
+
+async function executeDwsCliInstall(job) {
+  const requested = String(job.input?.version ?? DWS_CLI_VERSION).trim()
+  if (requested !== DWS_CLI_VERSION) {
+    throw new Error(`only the reviewed dws CLI version ${DWS_CLI_VERSION} can be installed (requested ${requested})`)
+  }
+  const root = join(paths.home, 'tools', 'dws')
+  const prefix = dwsCliVersionPrefix(requested)
+  const npmCache = join(root, '.npm-cache')
+  const registry = process.env.SHE_NPM_REGISTRY?.trim() || 'https://registry.npmmirror.com/'
+  await mkdir(prefix, { recursive: true, mode: 0o700 })
+  await mkdir(npmCache, { recursive: true, mode: 0o700 })
+  appendJobEvent(job, {
+    type: 'system',
+    text: `installing dws CLI ${DWS_CLI_PACKAGE}@${requested} into ${prefix} (user-level prefix, no sudo)`,
+  })
+  const npm = 'npm'
+  // npm 12 blocks dependency lifecycle scripts unless explicitly allowed.
+  // dws needs its postinstall only to extract the platform binary; DWS_NO_SKILLS
+  // keeps that script from touching other agents' Skills directories.
+  const npmHelp = await captureCommand(undefined, npm, ['install', '--help'])
+  const allowScriptsArg = /--allow-scripts/.test(`${npmHelp.stdout}\n${npmHelp.stderr}`)
+    ? [`--allow-scripts=${DWS_CLI_PACKAGE}`]
+    : []
+  const install = await runCommand(job, npm, [
+    'install', '--global', '--prefix', prefix,
+    '--registry', registry,
+    '--cache', npmCache,
+    '--no-fund', '--no-audit', '--loglevel=error', '--no-progress',
+    ...allowScriptsArg,
+    `${DWS_CLI_PACKAGE}@${requested}`,
+  ], { env: { DWS_NO_SKILLS: '1' } })
+  if (!install.ok) {
+    job.exitCode = install.code
+    return
+  }
+  const binary = managedDwsBinaryCandidates(prefix).find(candidate => existsSync(candidate))
+  if (binary === undefined) {
+    throw new Error(`dws CLI was installed but no executable was found under ${prefix}`)
+  }
+  const versionResult = await captureCommand(job, binary, ['--version'])
+  if (!versionResult.ok) {
+    throw new Error(`installed dws CLI is not runnable: ${versionResult.stderr.trim() || `exit ${String(versionResult.code)}`}`)
+  }
+  const reported = /v?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)/.exec(`${versionResult.stdout}\n${versionResult.stderr}`)?.[1]
+  if (reported !== undefined && reported !== requested) {
+    throw new Error(`installed dws CLI reported version ${reported}, expected ${requested}`)
+  }
+  const marker = managedDwsCurrentMarker({ env: childEnv })
+  const temporary = `${marker}.${randomUUID()}.tmp`
+  await writeFile(temporary, `${JSON.stringify({
+    schema: 1,
+    packageName: DWS_CLI_PACKAGE,
+    version: requested,
+    ...(reported === undefined ? {} : { reportedVersion: reported }),
+    binary,
+    installedAt: Date.now(),
+  }, null, 2)}\n`, { mode: 0o600 })
+  await rename(temporary, marker)
+  appendJobEvent(job, {
+    type: 'system',
+    text: `dws CLI ${reported ?? requested} installed at ${binary}; connector runtime now resolves the companion-managed binary`,
+  })
+  await restartRunningConnectors(job, 'dws CLI install/update')
+  job.exitCode = 0
 }
 
 async function connectorRegistryRecord(id) {
@@ -2309,6 +2380,8 @@ async function executeJob(job) {
       await executeAgentImageBuild(job)
     } else if (job.kind === 'feishu4dsh-connector-install') {
       await executeFeishu4dshConnectorInstall(job)
+    } else if (job.kind === 'dws-cli-install') {
+      await executeDwsCliInstall(job)
     } else if (job.kind === 'feishu4dsh-install') {
       const profile = validateFeishu4dshProfile(job.input?.profile)
       const packageSpec = validateFeishu4dshPackageSpec(job.input?.packageSpec)
@@ -2955,7 +3028,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'updates-apply', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'dws-status', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'updates-apply', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'dws-status', 'dws-cli-install', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },

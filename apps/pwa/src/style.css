@@ -444,3 +444,5 @@ button.card.metric:hover { border-color: #0ea5e9; }
   .readiness-check { grid-template-columns: minmax(0, 1fr); }
   .readiness-check .pill { grid-row: auto; justify-self: start; }
 }
+
+.agent-recipe-field { display: grid; gap: 6px; color: #94a3b8; font-size: 12px; min-width: 0; }

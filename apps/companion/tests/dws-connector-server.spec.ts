@@ -64,6 +64,15 @@ describe('companion dws connector env/token API', () => {
       ],
     }), { mode: 0o600 })
 
+    const fakeBin = join(root, 'fake-bin')
+    const fakeNpmEnvLog = join(root, 'fake-npm-env.log')
+    const fakeNpmArgsLog = join(root, 'fake-npm-args.log')
+    await mkdir(fakeBin, { recursive: true })
+    if (process.platform !== 'win32') {
+      const fakeNpm = join(fakeBin, 'npm')
+      await writeFile(fakeNpm, `#!${process.execPath}\nconst fs = require('node:fs')\nconst path = require('node:path')\nfs.writeFileSync(${JSON.stringify(join(root, 'fake-npm-env.log'))}, JSON.stringify(process.env))\nconst args = process.argv.slice(2)\nfs.appendFileSync(${JSON.stringify(join(root, 'fake-npm-args.log'))}, JSON.stringify(args) + '\\n')\nif (args.includes('--help')) { console.log('npm install options: --allow-scripts=<pkg>'); process.exit(0) }\nconst prefixIndex = args.indexOf('--prefix')\nconst prefix = prefixIndex >= 0 ? args[prefixIndex + 1] : ''\nif (prefix !== '') {\n  const binDir = path.join(prefix, 'bin')\n  fs.mkdirSync(binDir, { recursive: true })\n  const dws = path.join(binDir, 'dws')\n  fs.writeFileSync(dws, '#!${process.execPath}\\nconst args=process.argv.slice(2); if(args.includes("--version")){console.log("dws 1.0.74");process.exit(0)} process.exit(2)\\n', { mode: 0o755 })\n  fs.chmodSync(dws, 0o755)\n}\nprocess.exit(0)\n`, { mode: 0o755 })
+      await stat(fakeNpm)
+    }
     const port = await freePort()
     const child = spawn(process.execPath, ['apps/companion/server.mjs'], {
       cwd: process.cwd(),
@@ -75,6 +84,7 @@ describe('companion dws connector env/token API', () => {
         SHE_PAIRING_TOKEN: 'dws-connector-test-token',
         SHE_CONTROL_SOCKET: join(root, 'missing-control.sock'),
         SHE_BROKER_SOCKET: join(root, 'missing-broker.sock'),
+        PATH: process.platform === 'win32' ? process.env.PATH : `${fakeBin}:${process.env.PATH ?? ''}`,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -172,8 +182,64 @@ describe('companion dws connector env/token API', () => {
     expect(JSON.stringify(envPayload)).not.toContain('dws-client-secret')
 
     const dwsStatus = await fetch(`${base}/api/dws/status`, { headers: { accept: 'application/json' } })
-    const statusPayload = await dwsStatus.json() as { ok: boolean; value: { installed: boolean; installHint: string } }
-    expect(statusPayload).toMatchObject({ ok: true, value: { installed: expect.any(Boolean), installHint: expect.stringContaining('dingtalk-workspace-cli') } })
+    const statusPayload = await dwsStatus.json() as {
+      ok: boolean
+      value: { installed: boolean; installHint: string; targetVersion: string; installRoot: string }
+    }
+    expect(statusPayload).toMatchObject({
+      ok: true,
+      value: {
+        installed: expect.any(Boolean),
+        targetVersion: '1.0.74',
+        installRoot: join(sheHome, 'tools', 'dws'),
+        installHint: expect.stringContaining('dingtalk-workspace-cli'),
+      },
+    })
+
+    if (process.platform !== 'win32') {
+      const installResponse = await fetch(`${base}/api/jobs`, {
+        method: 'POST',
+        headers: { 'x-she-local-action': '1', 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'dws-cli-install' }),
+      })
+      expect(installResponse.status).toBe(202)
+      const installedJob = await installResponse.json() as { ok: boolean; value: { id: string } }
+      expect(installedJob.ok).toBe(true)
+      const installEvents = await fetch(`${base}/api/jobs/${encodeURIComponent(installedJob.value.id)}/events`, {
+        headers: { accept: 'application/x-ndjson' },
+      })
+      const eventText = await installEvents.text()
+      expect(eventText).toContain('"type":"done"')
+      expect(eventText).toContain('"exitCode":0')
+
+      const markerText = await readFile(join(sheHome, 'tools', 'dws', 'current.json'), 'utf8')
+      expect(JSON.parse(markerText)).toMatchObject({
+        schema: 1,
+        packageName: 'dingtalk-workspace-cli',
+        version: '1.0.74',
+      })
+      expect(JSON.stringify(JSON.parse(markerText))).not.toContain('dws-client-secret')
+      expect((await stat(join(sheHome, 'tools', 'dws', 'current.json'))).mode & 0o777).toBe(0o600)
+      expect(JSON.parse(await readFile(fakeNpmEnvLog, 'utf8'))).toMatchObject({ DWS_NO_SKILLS: '1' })
+      const npmInvocations = (await readFile(fakeNpmArgsLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[])
+      expect(npmInvocations.some(args => args.includes('--allow-scripts=dingtalk-workspace-cli'))).toBe(true)
+
+      const managedStatus = await fetch(`${base}/api/dws/status`, { headers: { accept: 'application/json' } })
+      const managedPayload = await managedStatus.json() as {
+        ok: boolean
+        value: { installed: boolean; version: string; managed: boolean; needsUpdate: boolean; targetVersion: string }
+      }
+      expect(managedPayload).toMatchObject({
+        ok: true,
+        value: {
+          installed: true,
+          version: '1.0.74',
+          managed: true,
+          needsUpdate: false,
+          targetVersion: '1.0.74',
+        },
+      })
+    }
 
     await rm(root, { recursive: true, force: true })
   }, 25_000)

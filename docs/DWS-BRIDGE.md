@@ -6,7 +6,7 @@
 
 ## 1. 结论
 
-1. **不需要特别的 sandbox。** 现有 Codex sandbox（`she-codex-acp-worker` / `codex-acp` recipe）直接复用，不预装 dws、不挂载钉钉凭据、不放桥接脚本。
+1. **dws CLI 与桥接脚本运行在宿主侧，不进入 sandbox。** 普通 Codex sandbox（`she-codex-acp-worker` / `codex-acp` recipe）直接复用，不预装 dws、不挂载钉钉凭据、不放桥接脚本。`dws-cli` 的一键安装只发生在宿主侧，不使用、也不需要 `dws-codex` 专用 sandbox 镜像。
 2. **dws daemon 与桥接脚本运行在宿主侧**，与 control-plane 同机，作为 Connector 层（类比 feishu4dsh / dingtalk4dsh），通过 SHE control-plane Unix socket 通信：
    - dws 负责钉钉 Stream 连接与机器人凭据；
    - `scripts/dws-she-bridge.mjs` 负责把一条钉钉消息转成一次 SHE gateway turn，并把最终回答打到 stdout；
@@ -45,7 +45,7 @@ dws 侧职责只有“机器人 Stream + 文本收发”；SHE 侧职责仍是�
 | 单实例语义 | 一个机器人一个 Connector，和 SHE Connector Registry 对齐 | 一个机器人绑定一个 sandbox；多 Agent/多 sandbox 无法共享，且与 sandbox 1:1 耦合 |
 | 控制面访问 | 直接使用 control-plane Unix socket | sandbox 内没有 control-plane socket（只有 model-proxy sidecar） |
 
-因此：**sandbox 模板不做任何改动**；dws 是宿主侧 Connector，Codex sandbox 继续只跑 Codex agent。sandbox 重建后，dws 仍在宿主运行，下一条消息由 SHE 路由到重建后的 Codex sandbox；多轮上下文由 SHE AgentSession/Codex 会话恢复负责。
+因此：**dws 是宿主侧 Connector，sandbox 只跑 Codex agent**。dws 与 Codex 是两个独立平面：宿主侧 dws CLI 连接钉钉 Stream，sandbox 侧只需普通 Codex runtime（`codex-acp`）。sandbox 重建后，dws 仍在宿主运行，下一条消息由 SHE 路由到重建后的 Codex sandbox；多轮上下文由 SHE AgentSession/Codex 会话恢复负责。
 
 ## 4. 凭证注入
 
@@ -197,7 +197,7 @@ SHE 现在可以在 PWA 的 Gateway 页面以 **钉钉 (dws)** 类型新增 Conn
 }
 ```
 
-- `command` 可选：显式 dws 可执行文件；省略时按 `SHE_DWS_BINARY` → `PATH` 的 `dws` → `~/.local/bin/dws` 解析；找不到时 PWA/进程管理给出安装提示（`npm install -g dingtalk-workspace-cli` 或填写 `command`）。
+- `command` 可选：显式 dws 可执行文件；省略时按 `SHE_DWS_BINARY` → companion 受管安装（`<SHE_HOME>/tools/dws/current.json` 指向的固定版本）→ `PATH` 的 `dws` → `~/.local/bin/dws` 解析；找不到时 PWA/进程管理给出安装提示。PWA Gateway 可一键运行 `dws-cli-install` job，把固定版本 `dingtalk-workspace-cli@1.0.74` 安装到当前用户目录（不执行 sudo、不进入 sandbox、不读写机器人 secret）；安装时设置 `DWS_NO_SKILLS=1`，跳过上游 postinstall 向各类 Agent home 安装 Skills 的副作用。
 - `channel` 必须是 `dws` 才会走 companion 的 dws launcher/env/健康探测；§5.1–§5.2 中手工配置的 `channel: "dingtalk", processMode: "external"` 仍保持外部手工启动 dws 的语义，可在 PWA 新建一个 `dws` Connector 后停止旧手工作业，或继续保留外部托管。
 - `groupConversationMode`（`per-user`/`shared`）在 PWA User Connector 表单中可选，语义同 §5.4。
 
@@ -235,7 +235,7 @@ DWS_ALLOWED_GROUPS=openConvId-1         # 可选；--allowed-groups
 
 - companion 优先通过 shim 执行 `dws dev connect status --json`，解析 `state`（`healthy`/`degraded`/`down`/`not_running`）、`pid`、`uptimeSec`/`connectedAgoSec`/`lastPushAgoSec`/`lastReplyAgoSec`、`lastError`、`supervised`、`detail`，并附带 `logPath`；结果进入 `/api/connectors/status` 与统一 operational-health 汇总（PWA Gateway 状态 pill/诊断）。
 - 若 status 探测失败且 Connector 配置了 `statusEndpoint`，回退到现有 loopback `/status` 探测；两者都不可用时展示明确探测错误。
-- PWA 的 dws CLI 状态（是否安装/版本/路径/安装提示）由 `GET /api/dws/status` 提供。dws 发行物默认复用用户已安装的 dws；本轮不实现自动下载安装（见 §8）。
+- PWA 的 dws CLI 状态（是否安装/版本/路径/是否 companion 受管/目标版本/安装提示）由 `GET /api/dws/status` 提供；Gateway 可一键运行 `dws-cli-install` job 安装固定版本（见 §8）。
 
 ## 6. 会话身份限制（dws v1.0.74 实测源码）
 
@@ -284,7 +284,7 @@ interface TaskWaitResultView {
 - **/compact 限制**：总结轮依赖当前 AgentSession 的 runtime 上下文（Codex thread）自行总结；`/compact` 经 bridge 同步执行，若 dws 侧对 `--agent-cmd` 有短于 180s 的超时，需要在 dws 侧放宽或依赖 `SHE_DWS_COMPACT_TIMEOUT_MS`；bridge 一次性进程无法 hold 钉钉侧消息，压缩期间到达的消息会收到“稍候再试”的拒绝提示而非自动挂起转发。
 - **审批**：Codex sandbox 权限仍由 SHE 控制；若任务等待人工审批，`/wait` 会按终态返回 `needs_attention`（或 wrapper 超时提示任务仍在执行），不会在钉钉弹审批卡。
 - **companion 托管**：Phase 2 已实现 `channel=dws` + `processMode=companion-managed` 的 env 模板、scoped token、进程拉起/重启/日志与健康探测；仍保留 `external` 兼容模式。真实钉钉凭据下的端到端联调未验证。
-- **dws 发行物自动安装**：默认复用已安装的 dws（`SHE_DWS_BINARY` → PATH → `~/.local/bin/dws`）；PWA 只做检测与手动安装提示（`npm install -g dingtalk-workspace-cli`），未实现自动 npm 下载/校验安装。
+- **dws 发行物安装**：默认优先复用显式 `command` / `SHE_DWS_BINARY`，其次使用 companion 一键安装并登记的固定版本（当前 `dingtalk-workspace-cli@1.0.74`，位于 `<SHE_HOME>/tools/dws/<version>`），最后回退 PATH 与 `~/.local/bin/dws`。安装 job 只落用户目录、不做 sudo、不把 dws 放进 sandbox；若需要完全离线或自管版本，仍可填写 `command` / `SHE_DWS_BINARY`。
 - **dws 凭据命令行暴露**：v1.0.74 的 `dws dev connect` 不接受 env 文件，也不从通用 env 读取 robot secret；使用 `DWS_CLIENT_ID/DWS_CLIENT_SECRET` 时 secret 会出现在 dws supervisor argv（`ps` 可见）。推荐使用 `DWS_UNIFIED_APP_ID`（dws 运行时取 secret），详见 §5.5。
 
 ## 9. 验证

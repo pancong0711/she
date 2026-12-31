@@ -163,6 +163,8 @@ docker images --format '{{.Repository}}:{{.Tag}}'
 
 ## 4. PWA
 
+Sandboxes 创建页与 Sandbox 工具面板的 Agent 镜像选择只直接展示四个常用项：`opencode`、`dsh-minimal`（`dsh-acp-minimal`）、`dsh-standard`（`dsh-acp`）、`codex`（`codex-acp`）。其他已审核 Agent recipe 收进“更多 Agent 镜像”下拉菜单（菜单固定高度、可滚轮滚动），避免首页直接铺开全部运行时。钉钉 (dws) 通道不需要专用 sandbox 镜像：dws CLI 与机器人凭据由宿主 companion/Connector 管理，直接绑定普通 `codex` sandbox 即可。
+
 Packages → Sandbox 镜像与默认资源：
 
 - 镜像下拉菜单；

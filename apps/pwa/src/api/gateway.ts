@@ -12,6 +12,7 @@ export type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol
 import { GATEWAY_PROTOCOL_VERSION } from '@she/protocol'
 import { apiBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 import type { ConnectorSetupDefaults } from '../connector-setup.js'
+import { startJob, type JobSummary } from './jobs.js'
 
 export const PWA_CONVERSATION_ID = 'pwa:local'
 
@@ -342,12 +343,21 @@ export interface DwsCliStatus {
   readonly installed: boolean
   readonly command: string | null
   readonly version: string | null
+  readonly targetVersion?: string
+  readonly installRoot?: string
+  readonly managed?: boolean
+  readonly needsUpdate?: boolean
   readonly error: string
   readonly installHint: string
 }
 
 export async function loadDwsCliStatus(signal?: AbortSignal): Promise<DwsCliStatus> {
   return await getResult<DwsCliStatus>('/api/dws/status', signal)
+}
+
+/** Install/update the pinned host-side dws CLI through the companion job runner. */
+export async function installDwsCli(version?: string): Promise<JobSummary> {
+  return await startJob('dws-cli-install', version === undefined || version.trim() === '' ? {} : { version: version.trim() })
 }
 
 export async function loadConnectorStatuses(signal?: AbortSignal): Promise<ConnectorStatusesView> {

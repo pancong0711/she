@@ -75,6 +75,7 @@ import {
 import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, isOpenCodeGoBaseUrl, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
 import { modelProxyProtocolLabel, type ModelProxyRecipeConstraint } from '../model-proxy-protocols'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
+import AgentRecipePicker from '../components/AgentRecipePicker.vue'
 import {
   appendModelProxyHeader,
   buildConvertModelProxySpec as buildConvertModelProxySpecValue,
@@ -1866,17 +1867,16 @@ onBeforeUnmount(() => {
           <div v-if="sandboxCreateOpen" class="sandbox-create-form">
             <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。egress recipe 会在容器启动时安装 agent；model-proxy recipe 必须使用已预装 Agent 的镜像并勾选跳过安装，因为 internal network 不能访问 npm registry。推荐一个 sandbox 只放一个 agent。</p>
             <div class="settings-grid">
-              <label>
-                Runtime 一级：Agent / 系统
-                <select v-model="sandboxAgentRecipeId" @change="applySandboxAgentRecipe">
-                  <option value="">系统镜像（不预装 Agent）</option>
-                  <optgroup label="Agent">
-                    <option v-for="recipe in sandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
-                      {{ recipe.label }} — {{ recipe.packageName }} · {{ recipe.runtimeStatus === 'chat-routable' ? '可路由 Chat/Task' : recipe.runtimeStatus === 'bridge-only' ? '桥接器，需要外部 runtime' : '仅安装 CLI' }}
-                    </option>
-                  </optgroup>
-                </select>
-              </label>
+              <div class="wide-label agent-recipe-field">
+                <span>Runtime 一级：Agent / 系统</span>
+                <AgentRecipePicker
+                  v-model="sandboxAgentRecipeId"
+                  :recipes="sandboxAgentRecipes"
+                  allow-system
+                  @change="applySandboxAgentRecipe"
+                />
+                <small class="muted small-note">常用镜像直接列出；其余 Agent 展开“更多 Agent 镜像”下拉菜单后可用滚轮查看。</small>
+              </div>
               <label v-if="selectedSandboxAgentRecipe">
                 Agent 二级：版本（可手填）
                 <input v-model="sandboxAgentVersion" list="create-agent-version-options" :placeholder="selectedSandboxAgentRecipe.version" />
