@@ -4,7 +4,7 @@
 > Companion: `0.8.87-dev.1`
 > Core: `0.4.84-dev.1`
 > 主题：SHE × dws-cli 钉钉通道接入 Codex sandbox（custom 桥接、`/session`、`/compact` 与 companion 纳管）
-> 状态：本地构建与门禁已通过；待上传 GitHub Release `dev` 并复核 Pages dev 在线资产。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；CI、Pages 与 Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -140,4 +140,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地构建与门禁通过：版本一致性、tracked release hygiene（1490 files）、第三方 notices、typecheck、PWA build、完整测试（263 files / 1677 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1645 files）均通过；
-- 待执行：GitHub fixed Release `dev` 资产上传、manifest 提交推送、Pages dev 在线资产复核与 CI/Pages/Platform Smoke 状态确认。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.87-dev.1`（prerelease，target `main`），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.87-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.84-dev.1` / `0.8.87-dev.1`（buildId `20261231214638`，source commit `68de7ac3`）；在线下载的 core、companion bundle 与 launcher SHA-256/bytes 均与 manifest 一致；在线解压 companion bundle 确认 `VERSION=0.8.87-dev.1`、包含 `scripts/dws-she-bridge.mjs` / `apps/companion/dws-connector.mjs` / `apps/companion/dws-connector-launcher.mjs`、PWA 构建版本为 `0.8.87-dev.1`，并内嵌 connector 0.31.2 资产；
+- Pages connector mirror 在线复核通过：`/connectors/0.31.2/feishu4dsh-0.31.2.tgz` 790,051 bytes / SHA-256 `0e109441471c53678a3e16bc1554c3b52cafd938cda8693e9ae3ef780465939a`，`she-client-0.1.6.tgz` 41,727 bytes / `ece643b6367fb1ed06f02cc218854ff1ef4e5b54eedd5a6aaeb56c4720e51cec`，`she-protocol-0.1.4.tgz` 88,021 bytes / `6456df3b787dca58f83e7aaec8d03913ea7944615cfcee4dcde72fe87bcd6f40`；
+- GitHub Actions：发布 manifests 提交 `50db3799` 的 CI run `52976002865` success（Node 22/24 均通过；Node 24 首轮 qoder runtime-sidecar cancel 时序测试偶发失败，重跑失败 job 后通过）、Pages run `52976002887` success、Platform Smoke run `52976002805`（Windows + macOS）均 success；
+- 发布前与发布后已完成去敏检查：tracked + generated release hygiene（1490 / 1645 files）、提交 diff 与发布说明未发现真实凭据、租户 ID、附件 ID 或开发者本地绝对路径。
