@@ -1,3 +1,28 @@
+## 0.8.87-dev.1 (2026-12-31)
+
+**SHE × dws-cli 钉钉通道接入 Codex sandbox：custom 桥接、会话/压缩与 companion 纳管**
+
+### Added
+
+- **DWS custom 桥接与任务结果等待**：新增 `scripts/dws-she-bridge.mjs`，作为 `dws dev connect --channel custom --agent-cmd` 的宿主侧适配器，通过 control-plane Unix socket + scoped connector token 把钉钉消息提交为 SHE gateway turn，并轮询 `GET /v1/tasks/:taskId/wait` 取最终文本回复；支持 `/...` 命令转发与卡片/字段/列表渲染回纯文本。
+- **`/session` 管理与群共享会话**：`/session list|new|use|resume` 支持显式切换 AgentSession；User Connector 新增 `groupConversationMode: per-user|shared`（仅群聊共享 route/AgentSession，发送者身份仍记录在 TaskOrigin/审计）。
+- **`/compact [N] [问题]`**：从 AgentSession 的 Task/EventStore 历史提取最近 N 轮原文，先在当前 runtime session 生成 Markdown 摘要，原子归档到 `<workspace>/.she/compact/` 后再创建新 AgentSession；摘要 + 可选 tail 通过一次性 handover metadata 注入新会话首轮，或作为带问题的首个任务提交；失败/超时/取消不破坏原会话。
+- **companion/PWA 纳管 dws Connector**：新增 `channel=dws` Connector 与环境模板（0600，secret 不进 registry/PWA 响应/日志）、`SHE_CONNECTOR_TOKEN_FILE` scoped token、进程监督 shim、`dws dev connect status --json` 健康探测与 `/api/dws/status`。
+- **安全与并发加固**：`/compact` 在首个 await 前同步占位实现单飞；压缩期间普通消息与 `/submit` 返回 conflict，`/stop`、`/cancel`、`/session new|use|resume`、`/connect`、`/agent <id>` 会中止进行中的压缩；`operationalHealthStatus` 与 `/api/connectors/status` 统一传递 companion `childEnv`。
+
+### Tests
+
+- 新增/扩展 `task-result-wait-service`、`dws-she-bridge`、`context-compaction-service`、`command-service`、`event-access`、`connector-access`、`connector-registry`、`dws-connector`、`dws-connector-server`、`connector-env`、`connector-process-manager`、`server`、PWA connector 表单测试。
+- `pnpm typecheck`、`pnpm test`、`pnpm pwa:build`、`pnpm security:check`、`pnpm notices:check`、`pnpm release:check-versions` 与 dev 发布门禁见 `docs/DEV-RELEASE-0.8.87-dev.1.md`。
+
+### Compatibility & limits
+
+- 无数据库迁移；新增 `GET /v1/tasks/:id/wait`、`TaskWaitResultView`、`client.waitTask` 与 Connector 可选字段，向后兼容。
+- dws v1.0.74 custom 渠道只把用户问题作为末参传入，不注入 conversationId/senderId/messageId；桥接兼容未来 `DWS_CONVERSATION_ID` 等 env，当前按 `SHE_DWS_CONVERSATION_KEY` 固定会话，建议配合 `--allowed-users`/`--allowed-groups` 使用。
+- dws 不接触模型 key，sandbox 不接触钉钉凭据；使用 Client ID/Secret 时 dws supervisor argv 会短暂出现 secret（已文档化），生产建议 `DWS_UNIFIED_APP_ID`。
+- 真实钉钉机器人凭据 + 真实 dws Stream + 真实 Codex sandbox 的端到端联调尚未执行；本轮验证覆盖单元/集成与 bundle 门禁。
+- 当前 dev 版本：Companion `0.8.87-dev.1` / Core `0.4.84-dev.1`。
+
 ## 0.8.86-dev.1 (2026-12-30)
 
 **dsh 多 Provider Route 生命周期加固：route 变更会话失效、Model Access 自动重启与配置健壮性**
