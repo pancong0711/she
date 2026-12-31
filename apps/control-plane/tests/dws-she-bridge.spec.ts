@@ -230,6 +230,50 @@ describe('dws-she-bridge', () => {
     })
   })
 
+  it('renders semantic card intents as plain text for read-only commands', async () => {
+    const mock = await startMockShe([
+      {
+        method: 'POST',
+        pathPrefix: '/v1/commands',
+        respond: () => ({
+          body: {
+            ok: true,
+            value: {
+              accepted: true,
+              requestId: 'r-card',
+              commandResult: {
+                renderIntents: [{
+                  kind: 'card',
+                  renderId: 'r-card:0',
+                  sequence: 1,
+                  title: 'SHE task status',
+                  subtitle: '当前会话',
+                  blocks: [
+                    { type: 'fields', fields: [{ label: 'Status', value: 'running' }, { label: 'Task ID', value: 'task-9' }] },
+                    { type: 'text', text: '最近任务如下：', format: 'markdown' },
+                    { type: 'list', items: [{ id: 'task-9', primary: 'task-9 · running', secondary: 'seq 1 · agent codex' }] },
+                    { type: 'divider' },
+                    { type: 'text', text: '使用 /status <task-id> 查看详情。', format: 'plain' },
+                  ],
+                }],
+              },
+            },
+          },
+        }),
+      },
+    ])
+    const result = await runBridge(['/status'], bridgeEnv(mock.socketPath, mock.tokenPath))
+    expect(result.code).toBe(0)
+    expect(result.stdout).toContain('SHE task status')
+    expect(result.stdout).toContain('当前会话')
+    expect(result.stdout).toContain('Status: running')
+    expect(result.stdout).toContain('Task ID: task-9')
+    expect(result.stdout).toContain('- task-9 · running')
+    expect(result.stdout).toContain('  seq 1 · agent codex')
+    expect(result.stdout).toContain('---')
+    expect(result.stdout).toContain('使用 /status <task-id> 查看详情。')
+  })
+
   it('truncates oversized replies and reports a missing connector token without crashing', async () => {
     const longReply = 'x'.repeat(400)
     const mock = await startMockShe([

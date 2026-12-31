@@ -866,7 +866,7 @@ async function operationalHealthStatus() {
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/status') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/capabilities') : Promise.reject(new Error('control plane unreachable')),
     brokerProbe.reachable === true ? requestBrokerJson('GET', '/v1/sandboxes') : Promise.reject(new Error('broker unreachable')),
-    connectorStatuses(connectorsPath),
+    connectorStatuses(connectorsPath, { env: childEnv }),
   ])
   const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult]
   const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes', 'connectors']

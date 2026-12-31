@@ -247,6 +247,67 @@ function logLine(config, line) {
   void appendFile(config.logFile, entry, { encoding: 'utf8', mode: 0o600 }).catch(() => undefined)
 }
 
+function renderCardBlock(block) {
+  if (block === null || typeof block !== 'object') return ''
+  switch (block.type) {
+    case 'text':
+      return typeof block.text === 'string' ? block.text.trim() : ''
+    case 'fields': {
+      if (!Array.isArray(block.fields)) return ''
+      return block.fields
+        .filter(field => field !== null && typeof field === 'object')
+        .map(field => {
+          const label = typeof field.label === 'string' ? field.label.trim() : ''
+          const value = typeof field.value === 'string' ? field.value.trim() : ''
+          if (label === '') return value
+          if (value === '') return label
+          return `${label}: ${value}`
+        })
+        .filter(Boolean)
+        .join('\n')
+    }
+    case 'list': {
+      if (!Array.isArray(block.items)) return ''
+      return block.items
+        .filter(item => item !== null && typeof item === 'object')
+        .map(item => {
+          const primary = typeof item.primary === 'string' ? item.primary.trim() : ''
+          const secondary = typeof item.secondary === 'string' ? item.secondary.trim() : ''
+          if (primary === '' && secondary === '') return ''
+          if (primary === '') return `- ${secondary}`
+          if (secondary === '') return `- ${primary}`
+          return `- ${primary}\n  ${secondary.replace(/\n/g, '\n  ')}`
+        })
+        .filter(Boolean)
+        .join('\n')
+    }
+    case 'divider':
+      return '---'
+    default:
+      return typeof block.text === 'string' ? block.text.trim() : ''
+  }
+}
+
+/** Flatten a semantic card into readable plain text for text-only channels. */
+function renderCardToText(card) {
+  const sections = []
+  if (typeof card.title === 'string' && card.title.trim() !== '') sections.push(card.title.trim())
+  if (typeof card.subtitle === 'string' && card.subtitle.trim() !== '') sections.push(card.subtitle.trim())
+  if (Array.isArray(card.blocks)) {
+    for (const block of card.blocks) {
+      const rendered = renderCardBlock(block)
+      if (rendered !== '') sections.push(rendered)
+    }
+  }
+  if (sections.length === 0 && Array.isArray(card.actions)) {
+    const labels = card.actions
+      .filter(action => action !== null && typeof action === 'object' && typeof action.label === 'string' && action.label.trim() !== '')
+      .map(action => action.label.trim())
+    if (labels.length > 0) sections.push(`可选操作：${labels.join(' / ')}`)
+  }
+  return sections.join('\n\n').trim()
+}
+
 function renderIntentsToText(intents) {
   if (!Array.isArray(intents)) return ''
   const blocks = []
@@ -256,6 +317,11 @@ function renderIntentsToText(intents) {
       case 'text':
         if (typeof intent.text === 'string' && intent.text.trim() !== '') blocks.push(intent.text.trim())
         break
+      case 'card': {
+        const rendered = renderCardToText(intent)
+        if (rendered !== '') blocks.push(rendered)
+        break
+      }
       case 'status': {
         const label = typeof intent.label === 'string' && intent.label.trim() !== '' ? intent.label.trim() : String(intent.status ?? '')
         const detail = typeof intent.detail === 'string' && intent.detail.trim() !== '' ? `\n${intent.detail.trim()}` : ''

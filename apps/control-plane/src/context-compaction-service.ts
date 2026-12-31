@@ -361,34 +361,42 @@ export class ContextCompactionService {
     if (this.active.has(scopeKey)) {
       return { status: 'busy', message: '当前会话正忙（压缩进行中或上一轮未结束），稍候再试 /compact。' }
     }
-    const target = await this.deps.resolveTarget(command)
-    if (target.agentId === undefined || target.agentId.trim() === ''
-      || target.sessionId === undefined || target.sessionId.trim() === '') {
-      return { status: 'no_session', message: '当前没有可压缩的会话，请先发送一条消息。' }
-    }
-    const sessionId = target.sessionId.trim()
-    const session = await this.deps.sessions.get(sessionId)
-    if (session === undefined) {
-      return { status: 'no_session', message: '当前没有可压缩的会话，请先发送一条消息。' }
-    }
-    const sessionTasks = await this.deps.tasks.listByAgentSession(sessionId)
-    if (sessionTasks.some(task => task.status === 'queued' || task.status === 'dispatching'
-      || task.status === 'submitted' || task.status === 'running')) {
-      return { status: 'busy', message: '当前会话正忙（压缩进行中或上一轮未结束），稍候再试 /compact。' }
-    }
-    const turns = await extractSessionCompactTurns({ tasks: this.deps.tasks, events: this.deps.events }, sessionId)
-    if (turns.length === 0) {
-      return { status: 'no_history', message: '当前会话没有可压缩的历史对话。' }
-    }
-    const keepTurns = Math.min(this.maxTailTurns, Math.max(0, Math.trunc(options.keepTurns)))
-    // R46: read the verbatim tail BEFORE the summarization turn appends to the session.
-    const tails = buildCompactTailTexts(turns, keepTurns)
-    const question = options.question.trim()
-
+    // Reserve single-flight synchronously before any await so concurrent
+    // /compact requests and ordinary messages cannot race through the
+    // history/session preflight window.
     const entry: ActiveCompaction = { controller: new AbortController(), canceled: false }
     this.active.set(scopeKey, entry)
-    const baseRoute = this.routeForSession(route, target, sessionId)
     try {
+      if (entry.controller.signal.aborted) {
+        return { status: 'canceled', message: '压缩已被取消。' }
+      }
+      const target = await this.deps.resolveTarget(command)
+      if (entry.controller.signal.aborted) {
+        return { status: 'canceled', message: '压缩已被取消。' }
+      }
+      if (target.agentId === undefined || target.agentId.trim() === ''
+        || target.sessionId === undefined || target.sessionId.trim() === '') {
+        return { status: 'no_session', message: '当前没有可压缩的会话，请先发送一条消息。' }
+      }
+      const sessionId = target.sessionId.trim()
+      const session = await this.deps.sessions.get(sessionId)
+      if (session === undefined) {
+        return { status: 'no_session', message: '当前没有可压缩的会话，请先发送一条消息。' }
+      }
+      const sessionTasks = await this.deps.tasks.listByAgentSession(sessionId)
+      if (sessionTasks.some(task => task.status === 'queued' || task.status === 'dispatching'
+        || task.status === 'submitted' || task.status === 'running')) {
+        return { status: 'busy', message: '当前会话正忙（压缩进行中或上一轮未结束），稍候再试 /compact。' }
+      }
+      const turns = await extractSessionCompactTurns({ tasks: this.deps.tasks, events: this.deps.events }, sessionId)
+      if (turns.length === 0) {
+        return { status: 'no_history', message: '当前会话没有可压缩的历史对话。' }
+      }
+      const keepTurns = Math.min(this.maxTailTurns, Math.max(0, Math.trunc(options.keepTurns)))
+      // R46: read the verbatim tail BEFORE the summarization turn appends to the session.
+      const tails = buildCompactTailTexts(turns, keepTurns)
+      const question = options.question.trim()
+      const baseRoute = this.routeForSession(route, target, sessionId)
       if (entry.controller.signal.aborted) {
         return { status: 'canceled', message: '压缩已被取消。' }
       }
@@ -562,7 +570,7 @@ export class ContextCompactionService {
         }
       }
     } finally {
-      this.active.delete(scopeKey)
+      if (this.active.get(scopeKey) === entry) this.active.delete(scopeKey)
     }
   }
 

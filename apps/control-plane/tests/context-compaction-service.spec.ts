@@ -476,6 +476,36 @@ describe('ContextCompactionService', () => {
     expect(waiting.service.isCompacting(route)).toBe(false)
   })
 
+  it('enforces single-flight before the first await', async () => {
+    let release!: (value: TaskWaitResultView) => void
+    let waitStarted!: () => void
+    const waitStartedPromise = new Promise<void>(resolve => { waitStarted = resolve })
+    const h = await createHarness({
+      wait: async taskId => await new Promise<TaskWaitResultView>(resolve => {
+        release = resolve
+        waitStarted()
+        void taskId
+      }),
+    })
+    await h.recordTurn('问题', '回答')
+    const route: CompactionRoute = {
+      conversationKey: 'chat-1',
+      agentId: 'agent-1',
+      access: h.access,
+    }
+    const first = h.service.compact(makeCommand(), route, { keepTurns: 0, question: '' })
+    await expect(h.service.compact(makeCommand({ requestId: 'req-concurrent' }), route, { keepTurns: 0, question: '' }))
+      .resolves.toMatchObject({ status: 'busy' })
+    await waitStartedPromise
+    release({
+      task: { taskId: 'task-summary-1', status: 'succeeded' } as never,
+      terminal: true,
+      timedOut: false,
+      replyText: '# 摘要\n\n内容',
+    })
+    await expect(first).resolves.toMatchObject({ status: 'compacted' })
+  })
+
   it('cancel aborts an in-flight compaction, cancels the summary task and keeps the session', async () => {
     const h = await createHarness({
       wait: async (taskId, signal) => await new Promise<TaskWaitResultView>((resolve, reject) => {

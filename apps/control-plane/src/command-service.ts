@@ -718,6 +718,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
       }
+      this.cancelCompaction(command, route, 'agent')
       // Canonical entry-switch path. Kept as a compatibility alias for older
       // clients that still send /agent <id>; /connect is the documented form.
       return this.ownerConnect(command, renderId, args.slice('agent'.length).trim(), access)
