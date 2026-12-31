@@ -126,8 +126,12 @@ export interface AgentSessionChangedPayload {
 }
 
 export interface AgentSessionCommandAuditPayload {
-  readonly action: 'list' | 'create' | 'use' | 'resume'
+  readonly action: 'list' | 'create' | 'use' | 'resume' | 'compact'
   readonly sessionId?: string
+  readonly sourceSessionId?: string
+  readonly newSessionId?: string
+  readonly summaryTaskId?: string
+  readonly archivePath?: string
   readonly topicId?: string
   readonly agentId?: string
   readonly connectorId?: string

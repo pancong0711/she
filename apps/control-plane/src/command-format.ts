@@ -83,12 +83,13 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     id: 'sessions',
     title: 'Sessions',
     summary: '管理当前 Agent 的 AgentSession',
-    topLevelCommands: ['/session'],
+    topLevelCommands: ['/session', '/compact'],
     commands: [
       { usage: '/session', description: '列出当前会话与 Agent 的 sessions' },
-      { usage: '/session new', description: '创建新的 session 并设为 active' },
+      { usage: '/session new', description: '创建新的 session 并设为 active（群共享模式下全群共享新会话）' },
       { usage: '/session use <session-id>', description: '选择已有 session' },
       { usage: '/session resume <session-id>', description: '恢复已关闭的 session 并设为 active' },
+      { usage: '/compact [N] [问题]', description: '压缩上下文：旧历史总结为摘要文件（.she/compact/）并开启新会话；N=最近 N 轮原文随行；问题=新会话首问' },
     ],
   },
   {

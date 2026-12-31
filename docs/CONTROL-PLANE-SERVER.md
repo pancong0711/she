@@ -83,6 +83,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |
 | GET | `/v1/tasks` | 按 topicId/status/limit/offset 查询 Task |
 | GET | `/v1/tasks/:id` | Task 详情、session、artifact、事件时间线 |
+| GET | `/v1/tasks/:id/wait` | 有界等待 Task 终态并返回最后一轮 assistant 文本（connector token 需任务归属授权） |
 | POST | `/v1/tasks/:id/cancel` | 取消 queued/running Task |
 | POST | `/v1/tasks/:id/retry` | 重试为新的 Task |
 | GET | `/v1/sessions` | 按 workspaceId/topicId/agentId 查询；conversationKey 经 ConversationRoute 解析 |
@@ -121,6 +122,17 @@ SHE_SCHEDULER_LEASE_TTL_MS
 - `refreshSharedMounts=true` 仅允许 `mode=recreate`；
 - 响应逐项返回 `ok/skipped/failed`、`reason`、`action` 等；
 - 审计事件：`sandbox.batch_lifecycle.started`、`sandbox.batch_lifecycle.item`、`sandbox.batch_lifecycle.finished`，可通过 `/v1/admin/events?aggregateType=sandbox&aggregateId=<batchId>` 查询。
+
+### 3.2 任务终态与最后一轮回答等待
+
+`GET /v1/tasks/:id/wait?timeoutMs=30000` 面向无头通道桥接（例如 dws custom `--agent-cmd`）：
+
+- `timeoutMs` 范围 1–120000，默认 30000；只阻塞一个受限窗口，任务未终态时返回 `terminal:false, timedOut:true`；
+- 终态含 `succeeded / failed / interrupted / cancelled / needs_attention`；
+- `replyText` 从持久化 `task.agent_event` text-delta 重建，仅取最后一个 `task.user_message` 之后的内容，超过 32000 字符时 `replyTruncated:true`；
+- connector scoped token 只允许访问通过 `eventAuthorization` 的任务，owner token 绕过该检查；
+- 客户端方法：`SheClient.waitTask(taskId, { timeoutMs }, signal?)`；
+- 详细设计与 dws 部署见 `docs/DWS-BRIDGE.md`。
 
 认证：配置 token 时，所有请求都需要：
 
@@ -163,12 +175,16 @@ gateway 收到 `cursor_expired` 后必须调用 `/v1/snapshot` 重建状态，�
 /status <task-id>
 /submit <request>
 /cancel <task-id>
+/session [list|new|use <session-id>|resume <session-id>]
+/compact [N] [问题]
 ```
 
 旧的 `/she <command>` 输入仍作为兼容别名被解析，但不再要求、也不再出现在帮助中。
 
 - 只读命令同步返回 `commandResult.renderIntents`；
 - `submit` 返回 accepted/taskId，后续状态通过事件流；
+- `/compact [N] [问题]` 同步执行 摘要→归档（`<workspace>/.she/compact/`）→新会话→交接，归档落盘成功后才切换 route；带问题时返回新会话首个任务的 taskId；同一会话同时只允许一个 compaction，进行中拒绝普通消息与 `/submit`；
+- `/session new` 为当前会话（私聊 per-user / 群共享 route）创建并切换新的 `AgentSession`；
 - 未知命令返回 `accepted: false` + 文本帮助；
 - 所有渲染均为平台无关 `RenderIntent`，飞书卡片由 feishu4dsh 转换。
 

@@ -636,6 +636,14 @@ export interface CommunicationMessageDetailView extends CommunicationMessageView
 
 export type ConnectorAccessRoleView = 'owner' | 'user'
 export type ConnectorAccessModeView = 'owner-only' | 'allowlist' | 'open' | 'legacy-grant'
+/**
+ * Conversation routing mode for user connectors (`accessRole: 'user'`).
+ * `per-user` (default) isolates each sender's route inside a platform chat;
+ * `shared` makes group conversations fall back to the platform conversation id
+ * so every member shares one ConversationRoute/AgentSession (sender identity is
+ * still recorded on messages, tasks and audits).
+ */
+export type ConnectorGroupConversationModeView = 'per-user' | 'shared'
 
 export interface ConnectorInstanceView {
   readonly id: string
@@ -678,6 +686,12 @@ export interface ConnectorInstanceView {
   readonly allowedPlatformUserIds?: readonly string[]
   /** Legacy shared-bot switch used only by accessMode `legacy-grant`. */
   readonly allowUserAccess?: boolean
+  /**
+   * Group-chat routing mode for user connectors. Omitted/per-user keeps the
+   * legacy per-principal conversation key; shared makes group chats use the
+   * platform conversation id (one shared AgentSession for all members).
+   */
+  readonly groupConversationMode?: ConnectorGroupConversationModeView
   /** Optional external actor allowed to manage this connector's group. */
   readonly ownerActorId?: string
   /** Optional loopback connector status URL; secrets never belong here. */
@@ -1395,6 +1409,25 @@ export interface TaskDetailView {
   readonly events: readonly TaskTimelineEventView[]
   /** Host-aggregated tool activity (bounded, no raw tool args/results). */
   readonly toolActivity?: TaskToolActivitySummary
+}
+
+/**
+ * Bounded result of waiting for one Task to reach a terminal status.
+ *
+ * Channel adapters that render plain text (for example a headless bridge)
+ * submit a gateway message and then call `GET /v1/tasks/:id/wait` to obtain the
+ * latest assistant reply without consuming the event stream.
+ */
+export interface TaskWaitResultView {
+  readonly task: GatewayTaskSnapshot
+  /** True when the task reached a terminal status (including `needs_attention`). */
+  readonly terminal: boolean
+  /** True when this wait window elapsed before the task became terminal. */
+  readonly timedOut: boolean
+  /** Assistant-visible text of the task's final turn, when persisted. */
+  readonly replyText?: string
+  /** True when `replyText` was truncated to the host bound. */
+  readonly replyTruncated?: boolean
 }
 
 export interface CancelTaskRequest {

@@ -37,6 +37,12 @@ import { TaskService, TaskServiceError, TopicManagementError } from '@she/contro
 import type { ControlPlaneHandlers } from './server.js'
 import type { ControlPlaneAuthContext } from './routes/types.js'
 import type { GatewayAccessContext } from './gateway-principal-resolver.js'
+import {
+  parseCompactCommandArgs,
+  type CompactCommandOptions,
+  type CompactionRoute,
+  type ContextCompactionOutcome,
+} from './context-compaction-service.js'
 
 export interface GatewayMessageRoute {
   readonly agentId?: string
@@ -50,6 +56,8 @@ export interface GatewayMessageRoute {
   readonly routeId?: string
   /** Principal-scoped Topic/conversation key. Absent means the platform id. */
   readonly conversationKey?: string
+  /** Group-shared user route: all members share one conversation/session. */
+  readonly groupShared?: boolean
   /** Resolved owner/user principal for command and message authorization. */
   readonly access?: GatewayAccessContext
 }
@@ -145,6 +153,21 @@ export interface GatewayAgentModeView {
   readonly connectorPreset?: string
   /** Agent-level default for new sessions. */
   readonly agentPreset?: string
+}
+
+/** `/compact` context compaction backed by the AgentSession/EventStore history. */
+export interface GatewayContextCompactionCommands {
+  compact(
+    command: GatewayCommandInvocation,
+    route: CompactionRoute,
+    options: CompactCommandOptions,
+  ): Promise<ContextCompactionOutcome>
+  isCompacting(route: CompactionRoute, command?: { readonly connectorId?: string; readonly conversation: { readonly id: string } }): boolean
+  cancel(
+    route: CompactionRoute,
+    reason?: string,
+    command?: { readonly connectorId?: string; readonly conversation: { readonly id: string } },
+  ): boolean
 }
 
 export interface GatewayAgentModeCommands {
@@ -293,6 +316,8 @@ export interface SheCommandServiceDeps {
   readonly resolveTeamAgentGroups?: (command: GatewayCommandInvocation) => Promise<readonly GatewayTeamAgentGroupView[] | undefined>
   /** Session list/create/select/resume operations for the current connector conversation. */
   readonly agentSessions?: GatewayAgentSessionCommands
+  /** `/compact` summarize/archive/reset/handover flow. */
+  readonly contextCompaction?: GatewayContextCompactionCommands
   /** Read/update the dsh Agent composition mode for this conversation. */
   readonly agentModes?: GatewayAgentModeCommands
   /** Optional Topic label commands; labels never affect execution or permissions. */
@@ -639,8 +664,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const access = route.access
     if (args === 'list') return this.list(command, renderId, access, route)
-    if (args === 'stop') return this.stopLatest(command, renderId, access, route)
+    if (args === 'stop') {
+      this.cancelCompaction(command, route, 'stop')
+      return this.stopLatest(command, renderId, access, route)
+    }
     if (args.startsWith('stop ')) {
+      this.cancelCompaction(command, route, 'stop')
       return this.cancelById(command.requestId, renderId, args.slice('stop '.length).trim(), access, route, 'gateway /stop', '/stop [task-id]')
     }
     if (args === 'status' || args.startsWith('status ')) {
@@ -649,8 +678,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route, auth)
     // Bare /cancel is the documented alias of /stop: cancel the latest active
     // task in this conversation. Exact cancellation uses /cancel <task-id>.
-    if (args === 'cancel') return this.stopLatest(command, renderId, access, route)
+    if (args === 'cancel') {
+      this.cancelCompaction(command, route, 'stop')
+      return this.stopLatest(command, renderId, access, route)
+    }
     if (args.startsWith('cancel ')) {
+      this.cancelCompaction(command, route, 'stop')
       return this.cancelById(command.requestId, renderId, args.slice('cancel '.length).trim(), access, route, 'gateway /cancel', '/cancel [task-id]')
     }
     if (args === 'agent' || args === 'model agent') {
@@ -678,6 +711,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
       }
+      this.cancelCompaction(command, route, 'agent')
       return this.agent(command, renderId, args.slice('agent'.length).trim())
     }
     if (args.startsWith('agent ')) {
@@ -688,10 +722,27 @@ export class SheCommandService implements ControlPlaneHandlers {
       // clients that still send /agent <id>; /connect is the documented form.
       return this.ownerConnect(command, renderId, args.slice('agent'.length).trim(), access)
     }
+    if (args === 'compact' || args.startsWith('compact ')) {
+      return await this.compactCommand(
+        command,
+        renderId,
+        args === 'compact' ? '' : args.slice('compact '.length).trim(),
+        route,
+      )
+    }
     if (args === 'session' || args === 'sessions' || args === 'session list') return this.sessionCommand(command, renderId, 'list')
-    if (args === 'session new' || args === 'new') return this.sessionCommand(command, renderId, 'create')
-    if (args.startsWith('session use ')) return this.sessionCommand(command, renderId, 'use', args.slice('session use '.length).trim())
-    if (args.startsWith('session resume ')) return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
+    if (args === 'session new' || args === 'new') {
+      this.cancelCompaction(command, route, 'session')
+      return this.sessionCommand(command, renderId, 'create')
+    }
+    if (args.startsWith('session use ')) {
+      this.cancelCompaction(command, route, 'session')
+      return this.sessionCommand(command, renderId, 'use', args.slice('session use '.length).trim())
+    }
+    if (args.startsWith('session resume ')) {
+      this.cancelCompaction(command, route, 'session')
+      return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
+    }
     if (args.startsWith('session ')) return this.invalid(command.requestId, renderId, '/session [list|new|use <session-id>|resume <session-id>]')
     if (args === 'tag' || args.startsWith('tag ')) {
       return await this.topicTagCommand(
@@ -719,7 +770,10 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args === 'backup' || args.startsWith('backup ')) return this.backup(command, renderId, args.slice('backup'.length).trim(), access)
     if (args === 'update' || args.startsWith('update ')) return await this.updateCommand(command, renderId, args.slice('update'.length).trim(), access)
     if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
-    if (args.startsWith('connect ')) return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
+    if (args.startsWith('connect ')) {
+      this.cancelCompaction(command, route, 'agent')
+      return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
+    }
     return {
       accepted: false,
       requestId: command.requestId,
@@ -752,6 +806,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     const route = this.deps.resolveMessageRoute === undefined
       ? {}
       : await this.deps.resolveMessageRoute(effectiveMessage)
+    if (this.deps.contextCompaction?.isCompacting(route, effectiveMessage) === true) {
+      throw new TaskServiceError('conflict', '当前会话正在压缩上下文（/compact 进行中），请稍候再发消息。')
+    }
     if (this.deps.submitMessage !== undefined) {
       const submitted = await this.deps.submitMessage(effectiveMessage, route, auth)
       return {
@@ -1296,6 +1353,66 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  private cancelCompaction(
+    command: GatewayCommandInvocation,
+    route: GatewayMessageRoute,
+    reason: string,
+  ): boolean {
+    const compaction = this.deps.contextCompaction
+    if (compaction === undefined) return false
+    const merged: CompactionRoute = {
+      ...route,
+      conversationKey: route.conversationKey?.trim() || command.conversation.id,
+    }
+    return compaction.cancel(merged, reason, command)
+  }
+
+  private async compactCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    rawArgs: string,
+    route: GatewayMessageRoute,
+  ): Promise<GatewayCommandResult> {
+    const compaction = this.deps.contextCompaction
+    if (compaction === undefined) {
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, 'Context compaction is not configured.')] },
+      }
+    }
+    const options = parseCompactCommandArgs(rawArgs)
+    const merged: CompactionRoute = {
+      ...route,
+      conversationKey: route.conversationKey?.trim() || command.conversation.id,
+    }
+    try {
+      const outcome = await compaction.compact(command, merged, options)
+      if (outcome.status === 'compacted') {
+        const tailNote = outcome.tailTurns > 0 ? `与最近 ${String(outcome.tailTurns)} 轮原文` : ''
+        const text = outcome.taskId === undefined
+          ? `已压缩并开启新会话。摘要文件：${outcome.archivePath}（新会话：${outcome.newSessionId}）。下一条消息会自动带入摘要${tailNote}。`
+          : `已压缩并开启新会话并提交交接问题。摘要文件：${outcome.archivePath}（新会话：${outcome.newSessionId}，taskId: ${outcome.taskId}）。`
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          ...(outcome.taskId === undefined ? {} : { taskId: outcome.taskId }),
+          commandResult: { renderIntents: [textRender(renderId, text)] },
+        }
+      }
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, outcome.message)] },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
+
   private async sessionCommand(
     command: GatewayCommandInvocation,
     renderId: string,
@@ -1401,15 +1518,18 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (userScoped) {
       const access = route.access!
       const originConversationKey = route.conversationKey?.trim() || undefined
+      // Group-shared user routes review one shared conversation across all
+      // members; sender identity stays on each TaskOrigin/audit row.
+      const principalFilter = route.groupShared === true ? undefined : access.principalId
       if (this.deps.tasks.listByOrigin !== undefined) {
         add(await this.deps.tasks.listByOrigin({
           connectorId: access.connectorId,
-          principalId: access.principalId,
+          ...(principalFilter === undefined ? {} : { principalId: principalFilter }),
           ...(originConversationKey === undefined ? {} : { conversationKey: originConversationKey }),
         }))
       } else {
         add((await this.deps.tasks.listAll()).filter(task =>
-          task.originPrincipalId === access.principalId
+          (principalFilter === undefined || task.originPrincipalId === principalFilter)
           && (task.originConnectorId === undefined || task.originConnectorId === access.connectorId)
           && (originConversationKey === undefined
             || task.originConversationKey === undefined
@@ -1653,6 +1773,9 @@ export class SheCommandService implements ControlPlaneHandlers {
   ): Promise<GatewayCommandResult> {
     if (requestText.trim() === '') return this.invalid(command.requestId, renderId, '/submit <request>')
     try {
+      if (this.deps.contextCompaction?.isCompacting(route, command) === true) {
+        return this.error(command.requestId, renderId, 'conflict', '当前会话正在压缩上下文（/compact 进行中），请稍候再提交。')
+      }
       const submitted = this.deps.submitCommand === undefined
         ? await this.deps.commands.submit({
             ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
@@ -3119,9 +3242,20 @@ export class SheCommandService implements ControlPlaneHandlers {
   ): boolean {
     if (access?.kind !== 'user') return true
     if (task.originPrincipalId !== undefined) {
+      const routeConversationKey = route.conversationKey?.trim()
+      if (route.groupShared === true) {
+        // Shared group route: every member of this conversation may inspect
+        // and cancel its tasks; sender identity remains on TaskOrigin.
+        if (task.originConnectorId !== undefined && task.originConnectorId !== access.connectorId) return false
+        if (routeConversationKey !== undefined
+          && task.originConversationKey !== undefined
+          && task.originConversationKey !== routeConversationKey) {
+          return false
+        }
+        return true
+      }
       if (task.originPrincipalId !== access.principalId) return false
       if (task.originConnectorId !== undefined && task.originConnectorId !== access.connectorId) return false
-      const routeConversationKey = route.conversationKey?.trim()
       if (routeConversationKey !== undefined
         && task.originConversationKey !== undefined
         && task.originConversationKey !== routeConversationKey) {

@@ -50,6 +50,10 @@ export interface EventAccessConnector {
   readonly id: string
   readonly groupId?: string
   readonly ownerPlatformUserId?: string
+  readonly accessRole?: 'owner' | 'user'
+  readonly accessMode?: 'owner-only' | 'allowlist' | 'open' | 'legacy-grant'
+  readonly allowedPlatformUserIds?: readonly string[]
+  readonly groupConversationMode?: 'per-user' | 'shared'
 }
 
 export interface EventAccessDeps {
@@ -131,9 +135,21 @@ function routeAllowsAuth(
   if (auth.principalId === undefined) return true
   if (connector?.ownerPlatformUserId === auth.principalId) return true
   const parsed = parsePrincipalConversationKey(route.conversationKey)
-  return parsed !== undefined
-    && parsed.connectorId === auth.connectorId
-    && parsed.principalId === auth.principalId
+  if (parsed !== undefined) {
+    return parsed.connectorId === auth.connectorId
+      && parsed.principalId === auth.principalId
+  }
+  // Group-shared user connector routes intentionally drop the per-principal
+  // prefix (connectorId + conversationId). Allowlisted/open members of the
+  // connector may read the shared conversation; private routes keep using the
+  // principal-scoped prefix branch above.
+  if (connector?.accessRole === 'user' && connector.groupConversationMode === 'shared') {
+    if (connector.accessMode === 'open') return true
+    if (connector.accessMode === 'allowlist') {
+      return connector.allowedPlatformUserIds?.includes(auth.principalId) === true
+    }
+  }
+  return false
 }
 
 function entryRouteAllowsAuth(

@@ -21,7 +21,7 @@ import {
   type SubmitTaskRequest,
   type UpdateTopicRequest,
 } from '@she/protocol'
-import { AttachmentStore, ControlPlaneServer, attachmentConnectorScope, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
+import { AttachmentStore, ControlPlaneServer, attachmentConnectorScope, mapDomainEventToGateway, type EventAuthorizationInput, type TopicQueryHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -45,6 +45,7 @@ function domainTaskEvent(eventId: string, sequence: number): SheDomainEvent {
 async function harness(options: {
   readonly scopedTokens?: readonly { readonly connectorId: string; readonly tokenHash: string; readonly principalId?: string }[]
   readonly artifactAuthorization?: (auth: { readonly kind: 'owner' | 'connector'; readonly connectorId?: string; readonly principalId?: string }, input: { readonly taskId?: string; readonly artifactId?: string }) => Promise<boolean> | boolean
+  readonly eventAuthorization?: (auth: { readonly kind: 'owner' | 'connector'; readonly connectorId?: string; readonly principalId?: string }, input: EventAuthorizationInput) => Promise<boolean> | boolean
 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'she-server-'))
   const socketPath = join(dir, 'control.sock')
@@ -332,6 +333,7 @@ async function harness(options: {
         return [GATEWAY_V1_FIXTURES.snapshot.tasks[0]!]
       },
       async getTask(taskId: string) {
+        if (taskId === 'task-missing') return undefined
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId },
           topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const },
@@ -339,6 +341,16 @@ async function harness(options: {
           lease: null,
           artifacts: [],
           events: [{ eventId: 'event-1', sequence: 1, cursor: 'evt:1', type: 'task.enqueued', occurredAt: 1_700_000_000_000, payload: { taskId } }],
+        }
+      },
+      async waitTask(taskId: string, options: { readonly timeoutMs: number }) {
+        expect(options.timeoutMs).toBeGreaterThan(0)
+        return {
+          task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId, status: 'succeeded', error: undefined },
+          terminal: true,
+          timedOut: false,
+          replyText: `reply:${taskId}`,
+          replyTruncated: false,
         }
       },
       async cancelTask(taskId: string) {
@@ -429,6 +441,7 @@ async function harness(options: {
     artifactRoot,
     artifactFilesRoot,
     ...(options.artifactAuthorization === undefined ? {} : { artifactAuthorization: options.artifactAuthorization }),
+    ...(options.eventAuthorization === undefined ? {} : { eventAuthorization: options.eventAuthorization }),
     attachments: {
       upload: async input => (await attachmentStore.put(input)).ref,
     },
@@ -1385,6 +1398,50 @@ describe('control-plane gateway.v1 server', () => {
       type: 'task.enqueued',
     }])
     await expect(client.inspectEvents({ limit: 0 })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('waits for a task terminal result for owner callers', async () => {
+    const { client } = await harness()
+    const result = await client.waitTask('task-1', { timeoutMs: 5_000 })
+    expect(result).toMatchObject({
+      terminal: true,
+      timedOut: false,
+      replyText: 'reply:task-1',
+      task: { taskId: 'task-1', status: 'succeeded' },
+    })
+    await expect(client.task('task-1')).resolves.toMatchObject({ task: { taskId: 'task-1' } })
+    await expect(client.waitTask('task-1', { timeoutMs: 0 })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(client.waitTask('task-1', { timeoutMs: 120_001 })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('limits connector tokens to authorized task result waits', async () => {
+    const tokenA = 'connector-wait-token-a'
+    const tokenB = 'connector-wait-token-b'
+    const h = await harness({
+      scopedTokens: [
+        { connectorId: 'dingtalk-a', tokenHash: createHash('sha256').update(tokenA).digest('hex') },
+        { connectorId: 'dingtalk-b', tokenHash: createHash('sha256').update(tokenB).digest('hex') },
+      ],
+      eventAuthorization: (auth, input) => auth.kind === 'connector'
+        && auth.connectorId === 'dingtalk-a'
+        && input.taskId === 'task-1',
+    })
+    const allowed = new SheClient({ socketPath: h.socketPath, token: tokenA, timeoutMs: 1_000 })
+    await expect(allowed.waitTask('task-1', { timeoutMs: 5_000 })).resolves.toMatchObject({
+      terminal: true,
+      replyText: 'reply:task-1',
+    })
+    const denied = new SheClient({ socketPath: h.socketPath, token: tokenB, timeoutMs: 1_000 })
+    await expect(denied.waitTask('task-1', { timeoutMs: 5_000 })).rejects.toMatchObject({
+      code: 'forbidden',
+      message: expect.stringContaining('not authorized'),
+    })
+    await expect(allowed.waitTask('task-missing', { timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'not_found' })
+    // Owner-only task detail stays closed to connector tokens.
+    await expect(allowed.task('task-1')).rejects.toMatchObject({
+      code: 'forbidden',
+      message: expect.stringContaining('gateway endpoints'),
+    })
   })
 
 })

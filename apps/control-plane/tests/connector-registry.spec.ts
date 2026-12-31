@@ -107,6 +107,55 @@ describe('connector registry', () => {
       schema: 1,
       connectors: [{ id: 'user', channel: 'feishu', label: 'A', accessRole: 'user', accessMode: 'allowlist', capabilities: [] }],
     })).toThrow(/allowedPlatformUserIds/)
+    expect(parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'group-shared',
+        channel: 'feishu',
+        label: 'Shared groups',
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['ou_a', 'ou_b'],
+        groupConversationMode: 'shared',
+        capabilities: [],
+      }],
+    }).connectors[0]).toMatchObject({ groupConversationMode: 'shared' })
+    expect(parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'group-default',
+        channel: 'feishu',
+        label: 'Default groups',
+        accessRole: 'user',
+        accessMode: 'open',
+        groupConversationMode: 'per-user',
+        capabilities: [],
+      }],
+    }).connectors[0]).toMatchObject({ groupConversationMode: 'per-user' })
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'bad-mode',
+        channel: 'feishu',
+        label: 'Bad',
+        accessRole: 'user',
+        accessMode: 'open',
+        groupConversationMode: 'channel',
+        capabilities: [],
+      }],
+    })).toThrow(/groupConversationMode/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'owner-shared',
+        channel: 'feishu',
+        label: 'Owner',
+        accessRole: 'owner',
+        ownerPlatformUserId: 'ou_owner',
+        groupConversationMode: 'shared',
+        capabilities: [],
+      }],
+    })).toThrow(/accessRole user/)
     expect(() => parseConnectorRegistry({
       schema: 1,
       connectors: [{ id: 'owner', channel: 'feishu', label: 'A', accessRole: 'owner', capabilities: [] }],

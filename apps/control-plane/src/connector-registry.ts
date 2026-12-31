@@ -121,6 +121,16 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     } else if (accessMode !== undefined && accessMode !== 'legacy-grant') {
       throw new Error(`connectors[${String(index)}].accessMode requires accessRole unless it is legacy-grant`)
     }
+    let groupConversationMode: ConnectorInstanceView['groupConversationMode']
+    if (row.groupConversationMode !== undefined && row.groupConversationMode !== null) {
+      if (row.groupConversationMode !== 'per-user' && row.groupConversationMode !== 'shared') {
+        throw new Error(`connectors[${String(index)}].groupConversationMode must be per-user or shared`)
+      }
+      if (accessRole !== 'user') {
+        throw new Error(`connectors[${String(index)}].groupConversationMode requires accessRole user`)
+      }
+      groupConversationMode = row.groupConversationMode
+    }
     if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
       throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
     }
@@ -165,6 +175,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       ...(accessMode === undefined ? {} : { accessMode }),
       ...(allowedPlatformUserIds.length === 0 ? {} : { allowedPlatformUserIds }),
       ...(allowUserAccess ? { allowUserAccess: true } : {}),
+      ...(groupConversationMode === undefined ? {} : { groupConversationMode }),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
       ...(envFile === undefined ? {} : { envFile }),

@@ -58,6 +58,7 @@ import type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TaskWaitResultView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -160,6 +161,11 @@ export interface AgentTaskManagementHandlers {
     readonly offset?: number
   }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
+  /** Optional bounded wait for a task terminal result; connector tokens are authorized here. */
+  waitTask?(
+    taskId: string,
+    options: { readonly timeoutMs: number; readonly signal?: AbortSignal },
+  ): Promise<TaskWaitResultView>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
   clarifyTask(taskId: string, input: import('@she/protocol').ClarifyTaskRequest): Promise<TaskDetailView>
@@ -450,6 +456,7 @@ function cursorSequence(cursor: string | null): number | null {
 
 function isConnectorGatewayEndpoint(method: string | undefined, pathname: string): boolean {
   if (method === 'GET' && pathname === '/v1/events') return true
+  if (method === 'GET' && /^\/v1\/tasks\/[^/]+\/wait$/.test(pathname)) return true
   if (method === 'GET' && (pathname === '/v1/health' || pathname === '/v1/snapshot')) return true
   if (method === 'GET' && (pathname === '/v1/artifacts' || /^\/v1\/artifacts\/[^/]+\/download$/.test(pathname))) return true
   if (method === 'POST' && ['/v1/hello', '/v1/messages', '/v1/commands', '/v1/interactions', '/v1/attachments'].includes(pathname)) return true
@@ -1226,7 +1233,10 @@ export class ControlPlaneServer {
       if (await handleSharedTopologyRoutes(routeContext, this.sharedTopology)) return
       if (await handleSandboxRoutes(routeContext, this.sandboxes)) return
       if (await handleWorkspaceRoutes(routeContext, this.workspaces)) return
-      if (await handleTaskRoutes(routeContext, this.agentTasks)) return
+      if (await handleTaskRoutes(routeContext, this.agentTasks, {
+        auth,
+        authorizeTask: async task => await this.authorizeTaskSnapshot(auth, task),
+      })) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {
         if (this.agentStatus === undefined) {
@@ -1268,19 +1278,7 @@ export class ControlPlaneServer {
         const snapshot = await this.handlers.snapshot()
         const allowedTasks: GatewaySnapshot['tasks'][number][] = []
         for (const task of snapshot.tasks) {
-          const input: EventAuthorizationInput = {
-            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
-            taskId: task.taskId,
-            ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
-            ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
-            ...(task.agentSessionId === undefined ? {} : { agentSessionId: task.agentSessionId }),
-          }
-          const allowed = this.eventAuthorization !== undefined
-            ? await this.eventAuthorization(auth, input)
-            : this.eventTopicAuthorization === undefined
-              ? false
-              : await this.eventTopicAuthorization(auth, task.topicId, task.taskId)
-          if (allowed) allowedTasks.push(task)
+          if (await this.authorizeTaskSnapshot(auth, task)) allowedTasks.push(task)
         }
         jsonWrite(response, 200, resultOk({ ...snapshot, tasks: allowedTasks }))
         return
@@ -1679,6 +1677,27 @@ export class ControlPlaneServer {
     } finally {
       this.scheduleEventPoll(this.eventPollIntervalMs)
     }
+  }
+
+  /**
+   * Authorize one task-scoped read for a connector principal. Shared by the
+   * snapshot filter and `GET /v1/tasks/:id/wait`; owner callers bypass it.
+   */
+  private async authorizeTaskSnapshot(
+    auth: ControlPlaneAuthContext,
+    task: Pick<GatewayTaskSnapshot, 'taskId' | 'topicId' | 'workspaceId' | 'teamGroupId' | 'agentSessionId'>,
+  ): Promise<boolean> {
+    if (auth.kind === 'owner') return true
+    const input: EventAuthorizationInput = {
+      ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+      taskId: task.taskId,
+      ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+      ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+      ...(task.agentSessionId === undefined ? {} : { agentSessionId: task.agentSessionId }),
+    }
+    if (this.eventAuthorization !== undefined) return await this.eventAuthorization(auth, input)
+    if (this.eventTopicAuthorization !== undefined) return await this.eventTopicAuthorization(auth, task.topicId, task.taskId)
+    return false
   }
 
   /** Constant-time bearer authentication with optional connector scoping. */

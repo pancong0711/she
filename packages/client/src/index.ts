@@ -72,6 +72,7 @@ import type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TaskWaitResultView,
   TeamLeadGrantView,
   CreateTeamLeadGrantRequest,
   RevokeTeamLeadGrantRequest,
@@ -967,6 +968,30 @@ export class SheClient {
     return unwrapResult<TaskDetailView>(response, 'task detail failed')
   }
 
+  /**
+   * Wait up to a bounded window for a Task to reach a terminal status and read
+   * the latest assistant reply. Intended for headless channel bridges.
+   */
+  async waitTask(
+    taskId: string,
+    options: { readonly timeoutMs?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<TaskWaitResultView> {
+    const params = new URLSearchParams()
+    if (options.timeoutMs !== undefined) params.set('timeoutMs', String(options.timeoutMs))
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const requestTimeoutMs = Math.max(this.timeoutMs, (options.timeoutMs ?? 30_000) + 5_000)
+    const response = await this.requestJson<unknown>(
+      'GET',
+      `/v1/tasks/${encodeURIComponent(taskId)}/wait${suffix}`,
+      undefined,
+      signal,
+      undefined,
+      { timeoutMs: requestTimeoutMs },
+    )
+    return unwrapResult<TaskWaitResultView>(response, 'task result wait failed')
+  }
+
   async cancelTask(taskId: string, input: CancelTaskRequest = {}, signal?: AbortSignal): Promise<TaskDetailView> {
     const response = await this.requestJson<unknown>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/cancel`, input, signal)
     return unwrapResult<TaskDetailView>(response, 'task cancel failed')
@@ -1266,8 +1291,12 @@ export class SheClient {
     body: unknown,
     signal?: AbortSignal,
     extraHeaders?: Readonly<Record<string, string>>,
+    options: { readonly timeoutMs?: number } = {},
   ): Promise<T> {
-    const response = await this.openRequest(method, path, body, signal, extraHeaders === undefined ? {} : { headers: extraHeaders })
+    const response = await this.openRequest(method, path, body, signal, {
+      ...(extraHeaders === undefined ? {} : { headers: extraHeaders }),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    })
     const chunks: Buffer[] = []
     for await (const chunk of response) chunks.push(Buffer.from(chunk))
     const text = Buffer.concat(chunks).toString('utf8')

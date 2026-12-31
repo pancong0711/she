@@ -189,3 +189,55 @@ describe('event access hard-scope authorization', () => {
     })).resolves.toBeUndefined()
   })
 })
+
+describe('group-shared user connector event access', () => {
+  it('authorizes allowlisted members on a shared group route and rejects others', async () => {
+    const base = deps({
+      extraRoutes: [{
+        connectorId: 'feishu-users',
+        conversationKey: 'oc_group',
+        workspaceId: 'ws-group',
+        activeAgentId: 'agent-root',
+        activeAgentSessionId: 'session-group',
+      }],
+      extraTasks: [{
+        id: 'task-group',
+        workspaceId: 'ws-group',
+        agentId: 'agent-root',
+        agentSessionId: 'session-group',
+      }],
+    })
+    const access = createEventStreamAccess({
+      ...base,
+      connectors: () => [{
+        id: 'feishu-users',
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['alice'],
+        groupConversationMode: 'shared',
+      }],
+    })
+    const aliceToken: ControlPlaneAuthContext = { kind: 'connector', connectorId: 'feishu-users', principalId: 'alice' }
+    const bobToken: ControlPlaneAuthContext = { kind: 'connector', connectorId: 'feishu-users', principalId: 'bob' }
+    await expect(access.eventAuthorization(aliceToken, { agentSessionId: 'session-group' })).resolves.toBe(true)
+    await expect(access.eventAuthorization(aliceToken, { taskId: 'task-group' })).resolves.toBe(true)
+    await expect(access.eventAuthorization(bobToken, { agentSessionId: 'session-group' })).resolves.toBe(false)
+    await expect(access.eventAuthorization(bobToken, { taskId: 'task-group' })).resolves.toBe(false)
+  })
+
+  it('keeps private principal-scoped routes restricted to their owner principal', async () => {
+    const base = deps()
+    const access = createEventStreamAccess({
+      ...base,
+      connectors: () => [{
+        id: 'feishu-1',
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['alice', 'bob'],
+        groupConversationMode: 'shared',
+      }],
+    })
+    const bobToken: ControlPlaneAuthContext = { kind: 'connector', connectorId: 'feishu-1', principalId: 'bob' }
+    await expect(access.eventAuthorization(bobToken, { agentSessionId: 'session-root' })).resolves.toBe(false)
+  })
+})

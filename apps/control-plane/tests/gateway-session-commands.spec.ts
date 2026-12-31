@@ -335,6 +335,56 @@ describe('GatewaySessionCommandService', () => {
     expect(listed.preferredSessionId).toBe(created.sessionId)
   })
 
+  it('shares one route and AgentSession for group-shared users on /session new', async () => {
+    const setup = harness()
+    // Simulate a user connector with groupConversationMode='shared': the bound
+    // route key degenerates to connectorId+conversationId for both members and
+    // the deterministic Workspace fallback is shared by the group.
+    setup.userKeys.set('user-a', 'chat-group')
+    setup.userKeys.set('user-b', 'chat-group')
+    const sharedCommand = (requestId: string, actorId: string) => ({
+      ...command({
+        text: '/session new',
+        actorId,
+        connectorId: 'conn-1',
+        conversationId: 'chat-group',
+        requestId,
+      }),
+      conversation: { id: 'chat-group', kind: 'group' as const },
+    })
+    const createdA = await setup.service.create(sharedCommand('req-group-a-create', 'user-a'))
+    expect(await setup.routeRepo.get('conn-1', 'chat-group')).toMatchObject({
+      activeAgentId: worker.id,
+      activeAgentSessionId: createdA.sessionId,
+    })
+    expect(await setup.routeRepo.get('conn-1', setup.userKeys.get('user-a')!)).toMatchObject({
+      activeAgentSessionId: createdA.sessionId,
+    })
+
+    // Any allowlisted member may open a fresh session for the shared group.
+    const createdB = await setup.service.create(sharedCommand('req-group-b-create', 'user-b'))
+    expect(createdB.sessionId).not.toBe(createdA.sessionId)
+    expect(await setup.routeRepo.get('conn-1', 'chat-group')).toMatchObject({
+      activeAgentSessionId: createdB.sessionId,
+    })
+
+    // user-a immediately resolves the shared route created by user-b.
+    const listedA = await setup.service.list({
+      ...command({
+        text: '/session',
+        actorId: 'user-a',
+        connectorId: 'conn-1',
+        conversationId: 'chat-group',
+        requestId: 'req-group-a-list',
+      }),
+      conversation: { id: 'chat-group', kind: 'group' as const },
+    })
+    expect(listedA.preferredSessionId).toBe(createdB.sessionId)
+    expect(listedA.sessions.map(item => item.sessionId)).toEqual(
+      expect.arrayContaining([createdA.sessionId, createdB.sessionId]),
+    )
+  })
+
   it('never resolves a user session from another user scoped Workspace', async () => {
     const setup = harness()
     await setup.service.create(command({

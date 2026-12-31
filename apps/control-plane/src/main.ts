@@ -50,8 +50,9 @@ import { normalizeTopicTagRef } from './topic-tag-ref.js'
 import { ConversationEntryRouteService } from './conversation-entry-route-service.js'
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
-import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
-import { connectorConversationKey } from './connector-access.js'
+import { GatewayPrincipalResolver, type GatewayAccessContext } from './gateway-principal-resolver.js'
+import { connectorConversationKey, isGroupSharedConversation } from './connector-access.js'
+import { ContextCompactionService, consumeSessionCompactHandover } from './context-compaction-service.js'
 import { resolveConnectorWorkspace } from './connector-workspace-routing.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
@@ -62,6 +63,7 @@ import { GatewaySessionCommandService } from './gateway-session-commands.js'
 import { FederationService } from './federation-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
+import { TaskTerminalResultService } from './task-result-wait-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
@@ -1391,10 +1393,24 @@ async function main(): Promise<void> {
     getGroupTopicId: async (groupId: string) => (await store.agentGroups.get(groupId))?.topicId,
   }
 
+  const conversationKeyForConversation = (input: {
+    readonly connectorId: string
+    readonly conversation: { readonly id: string; readonly kind?: import('@she/protocol').ConversationKind }
+    readonly access: GatewayAccessContext
+  }): string => {
+    const connector = connectorRegistry.connectors.find(item => item.id === input.connectorId)
+    return connectorConversationKey({
+      connectorId: input.connectorId,
+      conversationId: input.conversation.id,
+      ...(input.conversation.kind === undefined ? {} : { conversationKind: input.conversation.kind }),
+      ...(connector?.groupConversationMode === undefined ? {} : { groupConversationMode: connector.groupConversationMode }),
+      access: input.access,
+    })
+  }
   const resolveBoundConnectorRoute = async (event: {
     readonly connectorId?: string
     readonly actor?: { readonly id: string }
-    readonly conversation: { readonly id: string }
+    readonly conversation: { readonly id: string; readonly kind?: import('@she/protocol').ConversationKind }
   }, options: { readonly allowUnavailableAgent?: boolean } = {}) => {
     const connectorId = event.connectorId?.trim()
     if (connectorId === undefined || connectorId === '') return undefined
@@ -1484,7 +1500,18 @@ async function main(): Promise<void> {
     // ConversationRoute is authoritative for both owner and user connectors.
     // User routes are keyed by the principal-scoped conversation key, so two
     // humans sharing a platform chat still cannot leak context into each other.
-    const principalConversationKey = connectorConversationKey({ connectorId, conversationId, access })
+    // Explicit group-shared user connectors opt group chats into the platform
+    // conversation id so every member shares one route/AgentSession while each
+    // message still records its sender (actor.id / TaskOrigin).
+    const groupShared = access.kind === 'user' && isGroupSharedConversation({
+      ...(event.conversation.kind === undefined ? {} : { conversationKind: event.conversation.kind }),
+      ...(connector.groupConversationMode === undefined ? {} : { groupConversationMode: connector.groupConversationMode }),
+    })
+    const principalConversationKey = conversationKeyForConversation({
+      connectorId,
+      conversation: event.conversation,
+      access,
+    })
     const activeRoute = await conversationRouteService.get(
       connectorId,
       access.kind === 'owner' ? conversationId : principalConversationKey,
@@ -1504,7 +1531,11 @@ async function main(): Promise<void> {
       // User connectors are principal-isolated. Auto-created default
       // Workspaces must not collapse two external users into one session
       // preference scope when an explicit route Workspace is not yet present.
-      ...(access.kind === 'user' ? { fallbackScopeKey: `principal:${access.principalId}` } : {}),
+      // Group-shared conversations intentionally share one deterministic scope
+      // for the whole group.
+      ...(access.kind === 'user'
+        ? { fallbackScopeKey: groupShared ? `conversation:${conversationId}` : `principal:${access.principalId}` }
+        : {}),
     }, connectorWorkspaceDeps)
     return {
       agentId,
@@ -1515,6 +1546,7 @@ async function main(): Promise<void> {
       ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
       conversationKey: principalConversationKey,
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
+      ...(groupShared ? { groupShared: true } : {}),
       access,
     }
   }
@@ -1689,7 +1721,17 @@ async function main(): Promise<void> {
       .join('\n\n') || undefined
   }
   async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
-    return await promptContextForAgent(task.agentId ?? agentId, task.id, task.workspaceId, task.title, task.resultPath)
+    const base = await promptContextForAgent(task.agentId ?? agentId, task.id, task.workspaceId, task.title, task.resultPath)
+    // `/compact` handover: the fresh AgentSession's first turn receives the
+    // archived summary (+ optional verbatim tail) exactly once as prompt
+    // context, so the user's own message stays unmodified in the transcript.
+    const handover = task.agentSessionId === null || task.agentSessionId === undefined
+      ? undefined
+      : await consumeSessionCompactHandover({ sessions: store.agentSessions, clock }, task.agentSessionId)
+          .catch(() => undefined)
+    return [handover, base]
+      .filter((value): value is string => value !== undefined && value !== '')
+      .join('\n\n') || undefined
   }
   /**
    * Compact completion report for delegated Team tasks. Details live in the
@@ -2071,6 +2113,82 @@ async function main(): Promise<void> {
 
   let gatewayApprovalCommands: import('./command-service.js').GatewayApprovalCommands | undefined
   let taskLifecycleForCommands: TaskLifecycleService | undefined
+
+  const compactTaskWait = new TaskTerminalResultService({
+    tasks: store.tasks,
+    events: store.events,
+    clock,
+    maxTimeoutMs: 180_000,
+  })
+  const submitCompactionTask = async (
+    command: GatewayCommandInvocation,
+    route: import('./context-compaction-service.js').CompactionRoute,
+    request: string,
+  ): Promise<{ readonly taskId: string; readonly topicId?: string; readonly agentSessionId?: string }> => {
+    const connectorId = command.connectorId?.trim() || route.access?.connectorId?.trim() || undefined
+    const originConversationKey = route.conversationKey?.trim()
+      || (route.access?.kind === 'user' && connectorId !== undefined
+        ? conversationKeyForConversation({
+            connectorId,
+            conversation: command.conversation,
+            access: route.access,
+          })
+        : command.conversation.id)
+    const submitted = await taskSubmission.submit({
+      ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
+      ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
+      request,
+      ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+      ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
+      sessionMode: 'reuse',
+    }, {
+      ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
+      requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
+      ...(connectorId === undefined ? {} : { originConnectorId: connectorId }),
+      ...(route.access?.principalId === undefined ? {} : { originPrincipalId: route.access.principalId }),
+      originConversationKey,
+      ...(route.workspaceId === undefined ? {} : { originWorkspaceId: route.workspaceId }),
+      ...(route.agentSessionId === undefined ? {} : { originAgentSessionId: route.agentSessionId }),
+    })
+    return {
+      taskId: submitted.task.taskId,
+      ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
+      ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
+    }
+  }
+  const compactArchiveDirFor = async (input: {
+    readonly workspaceId?: string
+    readonly sessionId: string
+  }): Promise<string> => {
+    if (input.workspaceId !== undefined && input.workspaceId !== '') {
+      const view = await workspaceRuntime.routeHandlers.get(input.workspaceId).catch(() => undefined)
+      if (view?.mountPath !== undefined && view.mountPath !== '') {
+        return join(view.mountPath, '.she', 'compact')
+      }
+    }
+    const scope = (input.workspaceId ?? 'default').replace(/[^A-Za-z0-9._-]/g, '_')
+    return join(workspacePath, '.she', 'compact', scope)
+  }
+  const contextCompaction = new ContextCompactionService({
+    sessions: store.agentSessions,
+    tasks: store.tasks,
+    events: store.events,
+    clock,
+    ids,
+    resolveTarget: async command => await sessionCommands.targetForCommand(command),
+    createSession: async command => {
+      const created = await sessionCommands.create(command)
+      return { sessionId: created.sessionId }
+    },
+    submitTask: submitCompactionTask,
+    waitTask: async (taskId, options) => await compactTaskWait.wait(taskId, options),
+    cancelTask: async (taskId, reason) => {
+      if (taskLifecycleForCommands === undefined) return
+      await taskLifecycleForCommands.cancel(taskId, { reason })
+    },
+    archiveDirFor: compactArchiveDirFor,
+  })
+
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -2163,6 +2281,7 @@ async function main(): Promise<void> {
     },
     resolveTeamAgentGroups: resolveTeamAgentGroupsForCommand,
     agentSessions: sessionCommands,
+    contextCompaction,
     agentModes,
     resolveModelCatalog: async command => {
       const context = await modelContextForCommand(command)
@@ -2401,9 +2520,9 @@ async function main(): Promise<void> {
             ? bound.conversationKey
             : connectorId === undefined
               ? command.conversation.id
-              : connectorConversationKey({
+              : conversationKeyForConversation({
                   connectorId,
-                  conversationId: command.conversation.id,
+                  conversation: command.conversation,
                   access,
                 }))
         : command.conversation.id
@@ -2429,9 +2548,9 @@ async function main(): Promise<void> {
       const originConnectorId = message.connectorId?.trim() || route.access?.connectorId?.trim() || undefined
       const originConversationKey = route.conversationKey?.trim()
         || (route.access?.kind === 'user' && originConnectorId !== undefined
-          ? connectorConversationKey({
+          ? conversationKeyForConversation({
               connectorId: originConnectorId,
-              conversationId: message.conversation.id,
+              conversation: message.conversation,
               access: route.access,
             })
           : message.conversation.id)
@@ -2465,9 +2584,9 @@ async function main(): Promise<void> {
           ? route.conversationKey
             ?? (connectorId === undefined
               ? message.conversation.id
-              : connectorConversationKey({
+              : conversationKeyForConversation({
                   connectorId,
-                  conversationId: message.conversation.id,
+                  conversation: message.conversation,
                   access: route.access,
                 }))
           : message.conversation.id
@@ -2494,9 +2613,9 @@ async function main(): Promise<void> {
       const originConnectorId = command.connectorId?.trim() || route.access?.connectorId?.trim() || undefined
       const originConversationKey = route.conversationKey?.trim()
         || (route.access?.kind === 'user' && originConnectorId !== undefined
-          ? connectorConversationKey({
+          ? conversationKeyForConversation({
               connectorId: originConnectorId,
-              conversationId: command.conversation.id,
+              conversation: command.conversation,
               access: route.access,
             })
           : command.conversation.id)
@@ -2582,6 +2701,11 @@ async function main(): Promise<void> {
     unitOfWork: store,
   })
   taskLifecycleForCommands = taskLifecycle
+  const taskTerminalResult = new TaskTerminalResultService({
+    tasks: store.tasks,
+    events: store.events,
+    clock,
+  })
   const federationService = new FederationService({
     clock,
     ids,
@@ -2851,6 +2975,7 @@ async function main(): Promise<void> {
       readonly offset?: number
     }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
+    waitTask: (taskId: string, options: { readonly timeoutMs: number; readonly signal?: AbortSignal }) => taskTerminalResult.wait(taskId, options),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
     clarifyTask: (taskId: string, input: import('@she/protocol').ClarifyTaskRequest) => taskLifecycle.clarify(taskId, input),

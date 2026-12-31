@@ -84,7 +84,7 @@ describe('SheCommandService', () => {
       '**Agents** · `agents` — `/agent`',
       '**Mailbox** · `mailbox` — `/mailbox`',
       '**Models** · `models` — `/model`',
-      '**Sessions** · `sessions` — `/session`',
+      '**Sessions** · `sessions` — `/session` `/compact`',
       '**Topic tags** · `tags` — `/tag`',
       '**Owner routing** · `routing` — `/connect`',
       '**System updates** · `updates` — `/update`',
@@ -2133,6 +2133,133 @@ describe('resolveControlPlaneConfig', () => {
     expect(JSON.stringify(card)).toContain('workspace-only')
     expect(JSON.stringify(card)).toContain('session-1')
     expect(JSON.stringify(card)).not.toContain('No active Workspace or Topic')
+  })
+
+  it('dispatches /compact with parsed keep-turns/question and returns the handover taskId', async () => {
+    const captured: Array<{ readonly options: { readonly keepTurns: number; readonly question: string }; readonly conversationKey?: string }> = []
+    const { service } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        conversationKey: 'chat-1',
+        access: { kind: 'user', principalId: 'user-1', connectorId: 'conn-1', boundAgentId: 'worker-1' },
+      }),
+      contextCompaction: {
+        compact: async (_command, route, options) => {
+          captured.push({ options, ...(route.conversationKey === undefined ? {} : { conversationKey: route.conversationKey }) })
+          return {
+            status: 'compacted' as const,
+            archivePath: '/workspace/.she/compact/20261231-000000-session-1.md',
+            newSessionId: 'session-2',
+            sourceSessionId: 'session-1',
+            handoverPath: '/workspace/.she/compact/20261231-000000-session-1.handover.json',
+            taskId: 'task-opener-1',
+            tailTurns: 2,
+          }
+        },
+        isCompacting: () => false,
+        cancel: () => false,
+      },
+    })
+    const result = await service.command(createCommand('/compact 2 下一步做什么', 'req-compact-q'))
+    expect(captured).toEqual([{ options: { keepTurns: 2, question: '下一步做什么' }, conversationKey: 'chat-1' }])
+    expect(result.accepted).toBe(true)
+    expect(result.taskId).toBe('task-opener-1')
+    const intent = result.commandResult?.renderIntents[0]
+    if (intent?.kind !== 'text') throw new Error('text intent expected')
+    expect(intent.text).toContain('/workspace/.she/compact/20261231-000000-session-1.md')
+    expect(intent.text).toContain('session-2')
+  })
+
+  it('maps /compact busy/failure outcomes to readable command replies', async () => {
+    const { service } = createService(undefined, {
+      contextCompaction: {
+        compact: async () => ({ status: 'busy' as const, message: '当前会话正忙（压缩进行中），稍候再试 /compact。' }),
+        isCompacting: () => false,
+        cancel: () => false,
+      },
+    })
+    const result = await service.command(createCommand('/compact'))
+    expect(result.accepted).toBe(false)
+    const intent = result.commandResult?.renderIntents[0]
+    if (intent?.kind !== 'text') throw new Error('text intent expected')
+    expect(intent.text).toContain('当前会话正忙')
+  })
+
+  it('holds ordinary messages and /submit while a compaction is in flight', async () => {
+    const { service } = createService(undefined, {
+      resolveMessageRoute: async () => ({
+        workspaceId: 'workspace-1',
+        conversationKey: 'chat-1',
+      }),
+      contextCompaction: {
+        compact: async () => ({ status: 'busy' as const, message: 'busy' }),
+        isCompacting: () => true,
+        cancel: () => false,
+      },
+    })
+    await expect(service.message(createMessage('在压缩期间到达的消息'))).rejects.toThrow(/压缩/)
+    const submitted = await service.command(createCommand('/submit 压缩期间提交', 'req-submit-hold'))
+    expect(submitted.accepted).toBe(false)
+    const intent = submitted.commandResult?.renderIntents[0]
+    if (intent?.kind !== 'text') throw new Error('text intent expected')
+    expect(intent.text).toContain('压缩')
+  })
+
+  it('cancels an in-flight compaction on /stop and /session new', async () => {
+    const reasons: string[] = []
+    const { service } = createService(undefined, {
+      resolveCommandRoute: async () => ({ workspaceId: 'workspace-1', conversationKey: 'chat-1' }),
+      contextCompaction: {
+        compact: async () => ({ status: 'busy' as const, message: 'busy' }),
+        isCompacting: () => false,
+        cancel: (_route, reason) => {
+          reasons.push(reason ?? '')
+          return true
+        },
+      },
+    })
+    await service.command(createCommand('/stop', 'req-stop-cancel'))
+    await service.command(createCommand('/session new', 'req-session-cancel'))
+    expect(reasons).toEqual(['stop', 'session'])
+  })
+
+  it('shows shared group tasks to every member while private user routes stay isolated', async () => {
+    const { service, commands } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        workspaceId: 'workspace-group',
+        conversationKey: 'chat-group',
+        groupShared: true,
+        access: { kind: 'user', principalId: 'user-1', connectorId: 'conn-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    const sharedTask = await commands.submit({
+      workspaceId: 'workspace-group',
+      request: 'from bob in the group',
+      agentId: 'worker-1',
+      originConnectorId: 'conn-1',
+      originPrincipalId: 'user-2',
+      originConversationKey: 'chat-group',
+    })
+    const listed = await service.command(createCommand('/list', 'req-group-list'))
+    expect(listed.accepted).toBe(true)
+    expect(JSON.stringify(listed)).toContain(sharedTask.task.id)
+
+    const { service: privateService, commands: privateCommands } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        workspaceId: 'workspace-private',
+        conversationKey: 'connector:conn-1:user:user-1:conversation:chat-dm',
+        access: { kind: 'user', principalId: 'user-1', connectorId: 'conn-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    const otherUserTask = await privateCommands.submit({
+      workspaceId: 'workspace-private',
+      request: 'bob private task',
+      agentId: 'worker-1',
+      originConnectorId: 'conn-1',
+      originPrincipalId: 'user-2',
+      originConversationKey: 'connector:conn-1:user:user-2:conversation:chat-dm',
+    })
+    const privateList = await privateService.command(createCommand('/list', 'req-private-list'))
+    expect(JSON.stringify(privateList)).not.toContain(otherUserTask.task.id)
   })
 
   it('denies team backup commands to external users', async () => {
