@@ -4,7 +4,7 @@
 > Companion: `0.8.88-dev.1`
 > Core: `0.4.85-dev.1`
 > 主题：宿主侧 dws-cli 一键安装 + Sandbox Agent 镜像选择精简
-> 状态：已构建并完成本地门禁；GitHub Release `dev` 与 Pages dev 在线复核结果见文末“发布状态”。
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；CI、Pages 与 Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -137,6 +137,10 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地构建与门禁已完成；重建 bundle 的 source commit 为 `d8b82e23aa7c711a18b368aa89ab7782a3ca29a3`（包含已并入 main 的 PWA Workspace/Topic/Tag 概念收敛提交），待更新 GitHub Release `dev` 资产、推送 manifests 并完成 Pages/CI 在线复核。
-- 发布前继续使用 tracked + generated release hygiene 检查真实凭据、租户 ID、附件 ID 与开发者本地绝对路径；当前未在变更中发现敏感信息。
+- 本地构建与门禁通过：版本一致性、tracked release hygiene（1497 files）、第三方 notices、typecheck、PWA build、完整测试（265 files / 1685 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与生成产物 release hygiene（1652 files）均通过。
+- 重建 bundle 的 source commit 为 `d8b82e23aa7c711a18b368aa89ab7782a3ca29a3`（包含已并入 main 的 PWA Workspace/Topic/Tag 概念收敛提交）；发布 manifests 提交为 `88a5cc58db4de06884a841f0a0c7fb539dc59dc1`。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.88-dev.1`（prerelease，target `main`），上传并覆盖 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.88-dev.1.md` 与 `DEV-RELEASE.md` 共 10 个当前资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致。
+- Pages dev 在线复核通过：`/dev/companion-release-manifest.json` 与 `/dev/core-release-manifest.json` 返回 `0.8.88-dev.1` / `0.4.85-dev.1`（buildId `20270101000214`，source commit `d8b82e23`）；在线下载的 companion bundle、core bundle 与 launcher SHA-256/bytes 均与 manifest 一致；在线解压 companion bundle 确认 `VERSION=0.8.88-dev.1`、包含 `dws-cli-install`、`DWS_NO_SKILLS`、`scripts/dws-she-bridge.mjs`、内嵌 connector 0.31.2 资产，并包含 PWA“更多 Agent 镜像”与“安装/更新 dws CLI”构建产物。
+- GitHub Actions（manifests 提交 `88a5cc58`）：CI run `52996118600` success、Pages run `52996118678` success、Platform Smoke run `52996118632`（Windows + macOS）success。
+- 发布前与发布后已完成去敏检查：tracked + generated release hygiene（1497 / 1652 files）未发现真实凭据、租户 ID、附件 ID 或开发者本地绝对路径。
 - 真实钉钉机器人凭据 + 真实 dws Stream + 真实 Codex sandbox 的端到端联调仍需在真实环境完成。
