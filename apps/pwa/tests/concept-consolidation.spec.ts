@@ -17,6 +17,15 @@ describe('PWA concept consolidation', () => {
     expect(chat).not.toContain('Workspace sessions')
   })
 
+  it('keeps project creation reachable from Chat without exposing Workspace jargon', () => {
+    const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
+    expect(chat).toContain('＋ 新建项目')
+    expect(chat).toContain('新项目名称')
+    expect(chat).toContain("from '../project-scope'")
+    const helper = readFileSync(join(SRC, 'project-scope.ts'), 'utf8')
+    expect(helper).toContain('createManagedWorkspace')
+  })
+
   it('uses user-facing session wording in the session strip', () => {
     const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
     expect(chat).toContain('项目会话')

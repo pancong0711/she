@@ -40,6 +40,7 @@ import {
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance, terminalEnvelopeForTaskEvent as terminalEnvelopeForTaskEventFields } from '../chat'
 import { chatSubmitTarget, resolveChatScope } from '../chat-scope'
 import { filterTopicsByQuery, topicOptionLabel } from '../topic-labels'
+import { createProject } from '../project-scope'
 import { sessionStyle, type ChatMessage } from '../chat-message'
 import ChatMessageItem from '../components/ChatMessageItem.vue'
 import { formatBytes, relativeTime } from '../format'
@@ -87,6 +88,10 @@ const topicOptions = computed(() => {
 })
 const workspaceLoading = ref(true)
 const workspaceError = ref('')
+const projectCreateOpen = ref(false)
+const projectCreateName = ref('')
+const projectCreateBusy = ref(false)
+const projectCreateError = ref('')
 const sessions = ref<readonly AgentSessionView[]>([])
 const selectedSessionId = ref('')
 const sessionMode = ref<'new' | 'reuse' | 'resume'>('new')
@@ -446,6 +451,35 @@ async function changeTag(): Promise<void> {
     artifacts.value = []
     taskId.value = null
     await loadSessions()
+  }
+}
+
+async function createProjectAction(): Promise<void> {
+  const name = projectCreateName.value.trim()
+  if (name === '' || projectCreateBusy.value) return
+  projectCreateBusy.value = true
+  projectCreateError.value = ''
+  try {
+    const created = await createProject(name)
+    workspaces.value = [...workspaces.value, created]
+    activeWorkspaceId.value = created.id
+    tagTopicId.value = ''
+    projectCreateName.value = ''
+    projectCreateOpen.value = false
+    emit('workspaceChanged', created.id)
+    emit('topicChanged', '')
+    autoSelectSession = true
+    selectedSessionId.value = ''
+    sessionMode.value = 'new'
+    sessionAgentPreset.value = ''
+    messages.value = []; resetStreamState()
+    artifacts.value = []
+    taskId.value = null
+    await loadSessions()
+  } catch (cause) {
+    projectCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    projectCreateBusy.value = false
   }
 }
 
@@ -1046,6 +1080,9 @@ onBeforeUnmount(() => {
             </span>
           </label>
           <div class="chat-scope-actions">
+            <button type="button" class="secondary" :disabled="workspaceLoading || projectCreateBusy" @click="projectCreateOpen = !projectCreateOpen">
+              {{ projectCreateOpen ? '收起新建' : '＋ 新建项目' }}
+            </button>
             <button class="secondary" :disabled="workspaceLoading" @click="loadWorkspaceReferences().then(() => loadSessions(false))">
               {{ workspaceLoading ? '刷新中…' : '刷新项目' }}
             </button>
@@ -1065,7 +1102,18 @@ onBeforeUnmount(() => {
           <button class="secondary" :disabled="topicCreateBusy" @click="topicCreateOpen = false">取消</button>
         </div>
         <p v-if="topicCreateError" class="error-text">{{ topicCreateError }}</p>
+        <div v-if="projectCreateOpen" class="chat-scope-create">
+          <label>新项目名称
+            <input v-model="projectCreateName" maxlength="120" placeholder="例如：my-web-project" @keyup.enter="createProjectAction" />
+          </label>
+          <button class="primary" :disabled="projectCreateBusy || projectCreateName.trim() === ''" @click="createProjectAction">
+            {{ projectCreateBusy ? '创建中…' : '创建并选中' }}
+          </button>
+          <button class="secondary" :disabled="projectCreateBusy" @click="projectCreateOpen = false">取消</button>
+        </div>
+        <p v-if="projectCreateError" class="error-text">{{ projectCreateError }}</p>
         <p v-if="workspaceError" class="error-text">{{ workspaceError }}</p>
+        <p v-if="!workspaceLoading && workspaces.length === 0 && !projectCreateOpen" class="muted small-note">还没有项目/分组，点击“新建项目”开始。</p>
         <p class="muted small-note">标签仅用于归类和检索，不影响执行与文件。</p>
       </div>
 
