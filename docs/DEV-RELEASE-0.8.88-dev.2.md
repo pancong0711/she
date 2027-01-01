@@ -4,7 +4,7 @@
 > Companion: `0.8.88-dev.2`
 > Core: `0.4.85-dev.2`
 > 主题：PWA Workspace/Topic/Tag 概念收敛与 Chat 新建项目入口修复
-> 状态：本地门禁通过，待上传 GitHub Release `dev` 与 Pages dev 复核
+> 状态：已发布并完成 GitHub Release `dev` 资产与 Pages dev 在线 manifest/bundle/launcher 复核；CI、Pages 与 Platform Smoke 均 success。
 
 ## 发布内容
 
@@ -45,7 +45,7 @@ pnpm notices:check                       ✓
 pnpm typecheck                           ✓
 pnpm test                                ✓ 265 files / 1686 tests
 pnpm pwa:build                           ✓
-pnpm security:check                      ✓ release hygiene ok: 1498 files scanned
+pnpm security:check                      ✓ release hygiene ok: 1499 files scanned
 bash scripts/build-dev-release.sh artifacts/dev-build-0.8.88-dev.2  ✓
 core bundle smoke                        ✓ 0.4.85-dev.2 (control=ok, broker=ok)
 companion bundle verify                  ✓ 0.8.88-dev.2
@@ -54,7 +54,7 @@ runtime image manifest                   ✓ 10/10 present
 
 补充核对：
 
-- 生成产物 release hygiene：`1638 files scanned`（构建脚本阶段）；
+- 生成产物 release hygiene：`1649 files scanned`（tracked + build 产物 + staged 发布目录）；
 - 内置 PWA 构建产物确认包含“项目 / 分组”“＋ 新建项目”“新项目名称”“标签仅用于归类和检索，不影响执行与文件。”；
 - companion bundle 确认 `VERSION=0.8.88-dev.2`，包含 `scripts/dws-she-bridge.mjs` 与内嵌 connector 0.31.2 三项资产（`feishu4dsh`、`@she/client`、`@she/protocol`）；
 - 本机无 Chrome/Chromium，未在本地执行 `pnpm e2e:pwa-layout`；由 GitHub Actions CI 执行完整 PWA layout smoke。
@@ -114,5 +114,10 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地构建与门禁通过：版本一致性、tracked release hygiene（1498 files）、第三方 notices、typecheck、PWA build、完整测试（265 files / 1686 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）均通过。
-- 待上传 GitHub Release `dev` 并完成 Pages 在线复核。
+- 本地构建与门禁通过：版本一致性、tracked release hygiene（1499 files）、第三方 notices、typecheck、PWA build、完整测试（265 files / 1686 tests）、dev release bundle、core bundle smoke、companion bundle verify、runtime image manifest（10/10）与 staged release hygiene（1509 files）均通过；tracked + generated + staged 最终 hygiene 为 1649 files scanned。
+- 重建 bundle 的 source commit 为 `72a782f530aae8a0aa63424b5c3251597614d656`；发布 manifests 提交为 `96027edc`。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.88-dev.2`（prerelease，target `main`），上传并覆盖 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.88-dev.2.md` 与 `DEV-RELEASE.md` 共 10 个当前资产；Release asset size 与 SHA-256 digest 和本地 staging 逐一一致。
+- Pages dev 在线复核通过：`/dev/companion-release-manifest.json` 与 `/dev/core-release-manifest.json` 返回 `0.8.88-dev.2` / `0.4.85-dev.2`（buildId `20270101083037`，source commit `72a782f5`），与仓库内 manifests 完全一致；在线下载的 companion bundle、core bundle 与 launcher SHA-256/bytes 均与 manifest 一致；在线解压 companion bundle 确认 `VERSION=0.8.88-dev.2`、包含 `dws-cli-install`、`DWS_NO_SKILLS`、`scripts/dws-she-bridge.mjs`、内嵌 connector 0.31.2 三项资产，并包含 PWA“项目 / 分组”“＋ 新建项目”“新项目名称”“标签仅用于归类和检索，不影响执行与文件。”构建产物。
+- GitHub Actions（manifests 提交 `96027edc`）：CI run `53062926389` success（Node 22 通过；Node 24 首轮 PWA layout smoke 的本地 mock server 出现 `ECONNREFUSED` 偶发失败，重跑失败 job 后通过）、Pages run `53062926333` success、Platform Smoke run `53062926450`（Windows + macOS）success。
+- 发布前与发布后已完成去敏检查：tracked / generated+staged / staged release hygiene（1499 / 1649 / 1509 files）未发现真实凭据或开发者本地绝对路径。
+- 真实钉钉机器人凭据 + 真实 dws Stream + 真实 Codex sandbox 的端到端联调仍需在真实环境完成；本版未改动该链路。
