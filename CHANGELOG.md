@@ -1,3 +1,28 @@
+## 0.8.88-dev.2 (2027-01-01)
+
+**PWA Workspace/Topic/Tag 概念收敛与 Chat 新建项目入口修复**
+
+### Changed
+
+- **PWA 显示概念统一**：Chat 顶部改为“项目/分组”加可选“标签”，不再向用户暴露 Workspace/Topic/session 等实现术语；标签明确仅用于归类和检索，不影响执行、队列、权限或文件。
+- **导航与标签页收敛**：`Topics` 导航改为“标签”，`Workspaces` 导航改为“共享区与授权”；Topics 页面改为“标签”管理，旧 conversation 绑定、preferred session 与 Agent 会话管理折叠进“高级”区域。
+- **会话文案统一**：Chat 的会话条、新建/选择会话与系统提示统一使用“项目 / 标签 / 会话”，同时保留内部 AgentSession/Workspace API 兼容。
+
+### Fixed
+
+- **保留 Chat 新建项目能力**：审核发现 worker patch 移除 Chat 内新建 Workspace 入口后，空 Workspace 新用户将无法在 PWA 创建首个项目并发送任务。新增 `project-scope.ts` 领域适配层和“新建项目”入口，继续通过既有 `POST /v1/workspaces` 创建并自动选中，避免 PWA 首次使用被阻断，同时不把 Workspace 术语暴露到界面。
+
+### Tests
+
+- 新增并扩展 `apps/pwa/tests/concept-consolidation.spec.ts`：验证项目/分组与可选标签文案、无 Workspace 术语泄漏、标签页高级折叠区以及 Chat 新建项目入口仍可达。
+- `pnpm typecheck`、`pnpm test`（265 files / 1686 tests）、`pnpm pwa:build` 通过。
+
+### Compatibility
+
+- 不修改控制面协议、SQLite schema、Broker 或外部 API；PWA 仅新增 UI 领域适配层与文案收敛。
+- 本版同时更新 companion `0.8.88-dev.2` 与 core `0.4.85-dev.2`；继承 `0.8.88-dev.1` 的 dws-cli 一键安装与 Sandbox Agent 镜像入口精简。
+- 当前 dev 版本：Companion `0.8.88-dev.2` / Core `0.4.85-dev.2`。
+
 ## 0.8.88-dev.1 (2026-12-31)
 
 **宿主侧 dws-cli 一键安装与 Sandbox Agent 镜像入口精简**
